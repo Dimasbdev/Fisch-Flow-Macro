@@ -1,0 +1,504 @@
+"""
+FischFlow Configuration
+Cross-platform defaults (Linux-first & Windows) for screen regions, color profiles,
+PD controller parameters, timing delays, safety handlers, and minimalist HUD geometry.
+"""
+
+import math
+
+# Screen & Window Dimensions (1920x1080 Fullscreen / Dynamic Windowed e.g. 1920x1060)
+SCREEN_WIDTH = 1920
+SCREEN_HEIGHT = 1080
+WINDOW_X = 0
+WINDOW_Y = 0
+
+# Minigame Bar Bounding Box (scaled proportionally to target window/screen)
+BAR_LEFT = int(round(SCREEN_WIDTH / 3.3160))      # ~579
+BAR_RIGHT = int(round(SCREEN_WIDTH / 1.4317))     # ~1341
+BAR_TOP = int(round(SCREEN_HEIGHT / 1.1871))      # ~910
+BAR_BOTTOM = int(round(SCREEN_HEIGHT / 1.1512))   # ~938
+BAR_WIDTH = BAR_RIGHT - BAR_LEFT                  # ~762
+BAR_HEIGHT = BAR_BOTTOM - BAR_TOP                 # ~28
+
+# Capture region (includes 18px overhead for top fish markers / Tryhard indicator)
+BAR_TOP_EXTRA = 18
+MONITOR_BAR = {
+    "left": BAR_LEFT,
+    "top": BAR_TOP - BAR_TOP_EXTRA,
+    "width": BAR_WIDTH,
+    "height": BAR_HEIGHT + BAR_TOP_EXTRA,
+}
+
+# Extended capture region for standard/themed rods (covers classic ~910 and newer ~937..976 bar positions)
+STANDARD_BAR_BOTTOM_EXTRA = int(round(44 * (SCREEN_HEIGHT / 1080.0)))
+MONITOR_BAR_STANDARD = {
+    "left": BAR_LEFT,
+    "top": BAR_TOP - BAR_TOP_EXTRA,
+    "width": BAR_WIDTH,
+    "height": BAR_HEIGHT + BAR_TOP_EXTRA + STANDARD_BAR_BOTTOM_EXTRA,
+}
+
+# Ruinous Oath capture region (excludes lower white progress bar at y~978)
+MONITOR_BAR_RUINOUS = {
+    "left": BAR_LEFT,
+    "top": BAR_TOP - BAR_TOP_EXTRA,
+    "width": BAR_WIDTH,
+    "height": BAR_HEIGHT + BAR_TOP_EXTRA + int(round(12 * (SCREEN_HEIGHT / 1080.0))),
+}
+
+BAR_LOST_TIMEOUT = 0.75   # Consecutive bar-absent duration before minigame ends (seconds)
+NO_BAR_TIMEOUT = 2.0      # Failsafe duration without bar detection before aborting (seconds)
+MINIGAME_TIMEOUT = 50.0   # Maximum single minigame loop duration failsafe (seconds)
+
+# Reference RGB Colors
+COLOR_FISH = (67, 75, 91)
+COLOR_FISH_TOLERANCE = 15
+
+COLOR_BAR = (241, 241, 241)
+COLOR_BAR_TOLERANCE = 25
+
+COLOR_ARROW = (132, 133, 135)
+COLOR_ARROW_TOLERANCE = 15
+
+# Active Special Rod Profile
+SPECIAL_ROD = "None"
+
+# Ruinous Oath Parameters
+RUINOUS_MIN_BAR_WIDTH = 8
+RUINOUS_STOPPING_DISTANCE_MULTIPLIER = 3.2
+
+# Special Rod Stopping Distance Multipliers
+SANGUINE_STOPPING_DISTANCE_MULTIPLIER = 2.0
+RAINBOW_STOPPING_DISTANCE_MULTIPLIER = 2.4
+TOXINBURST_STOPPING_DISTANCE_MULTIPLIER = 2.2
+FABULOUS_STOPPING_DISTANCE_MULTIPLIER = 2.6
+EVIL_PITCHFORK_STOPPING_DISTANCE_MULTIPLIER = 2.4
+TOXIC_SPIRE_STOPPING_DISTANCE_MULTIPLIER = 2.3
+ONIRIFALX_STOPPING_DISTANCE_MULTIPLIER = 2.4
+VERDANT_OATH_STOPPING_DISTANCE_MULTIPLIER = 2.6
+BLADE_GLORP_STOPPING_DISTANCE_MULTIPLIER = 2.6
+
+# Tryhard Rod Parameters
+TRYHARD_BAR_COLORS = ""
+TRYHARD_BAR_TOLERANCE = 20
+TRYHARD_FISH_COLORS = ""
+TRYHARD_FISH_TOLERANCE = 14
+TRYHARD_TRACK_COLORS = ""
+TRYHARD_TRACK_TOLERANCE = 20
+TRYHARD_STOPPING_DISTANCE_MULTIPLIER = 3.0
+
+# Pinions Aria Parameters
+NOTE_COLOR = "0xB2CFFF"
+NOTE_COLOR_TOLERANCE = 15
+NOTE_BIAS = 100
+NOTE_REGION_HEIGHT = 1000
+NOTE_HANDOFF = 50
+
+NOTE_SEARCH_AREA_LEFT_PCT = 21
+NOTE_SEARCH_AREA_RIGHT_PCT = 79
+NOTE_SEARCH_AREA_TOP_PCT = 25
+NOTE_SEARCH_AREA_BOTTOM_PCT = 88
+
+PINION_PROGRESS_WHITE = "0xDEE4FA"
+PINION_PROGRESS_PURPLE = "0x998FE4"
+PINION_MARKER_MAGENTA = "0xC580FC"
+PINION_MARKER_CYAN = "0x5AF7F9"
+
+BAR_BOTTOM_EXTRA = 65
+MONITOR_BAR_PINION = {
+    "left": BAR_LEFT,
+    "top": BAR_TOP - BAR_TOP_EXTRA,
+    "width": BAR_WIDTH,
+    "height": BAR_HEIGHT + BAR_TOP_EXTRA + BAR_BOTTOM_EXTRA,
+}
+
+NOTE_INDEP = True
+NOTE_LEFT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
+NOTE_RIGHT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
+NOTE_TOP = int(round(SCREEN_HEIGHT * (NOTE_SEARCH_AREA_TOP_PCT / 100.0)))
+NOTE_BOTTOM = BAR_TOP
+NOTE_WIDTH = max(20, NOTE_RIGHT - NOTE_LEFT)
+NOTE_HEIGHT = max(40, NOTE_BOTTOM - NOTE_TOP)
+
+MONITOR_NOTE_REGION = {
+    "left": NOTE_LEFT,
+    "top": NOTE_TOP,
+    "width": NOTE_WIDTH,
+    "height": NOTE_HEIGHT,
+}
+
+
+def update_note_region(height=None, left_pct=None, right_pct=None, top_pct=None, bottom_pct=None):
+    """Dynamically recalculate the Pinions Aria falling-notes capture bounding box."""
+    global NOTE_REGION_HEIGHT, NOTE_TOP, NOTE_BOTTOM, NOTE_HEIGHT, NOTE_LEFT, NOTE_RIGHT, NOTE_WIDTH, MONITOR_NOTE_REGION
+    global NOTE_SEARCH_AREA_LEFT_PCT, NOTE_SEARCH_AREA_RIGHT_PCT, NOTE_SEARCH_AREA_TOP_PCT, NOTE_SEARCH_AREA_BOTTOM_PCT
+
+    if left_pct is not None:
+        NOTE_SEARCH_AREA_LEFT_PCT = float(left_pct)
+    if right_pct is not None:
+        NOTE_SEARCH_AREA_RIGHT_PCT = float(right_pct)
+    if top_pct is not None:
+        NOTE_SEARCH_AREA_TOP_PCT = float(top_pct)
+    if bottom_pct is not None:
+        NOTE_SEARCH_AREA_BOTTOM_PCT = float(bottom_pct)
+
+    if height is not None:
+        NOTE_REGION_HEIGHT = int(height)
+
+    if height is not None and 0 < height < BAR_TOP:
+        NOTE_HEIGHT = height
+        NOTE_TOP = max(0, BAR_TOP - height)
+        NOTE_LEFT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
+        NOTE_RIGHT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
+        NOTE_WIDTH = max(20, NOTE_RIGHT - NOTE_LEFT)
+    else:
+        NOTE_LEFT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
+        NOTE_RIGHT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
+        NOTE_TOP = int(round(SCREEN_HEIGHT * (NOTE_SEARCH_AREA_TOP_PCT / 100.0)))
+        NOTE_BOTTOM = BAR_TOP
+        NOTE_WIDTH = max(20, NOTE_RIGHT - NOTE_LEFT)
+        NOTE_HEIGHT = max(40, NOTE_BOTTOM - NOTE_TOP)
+
+    MONITOR_NOTE_REGION = {
+        "left": NOTE_LEFT,
+        "top": NOTE_TOP,
+        "width": NOTE_WIDTH,
+        "height": NOTE_HEIGHT,
+    }
+    return MONITOR_NOTE_REGION
+
+
+# Astraeus Serenade Parameters
+ASTRAEUS_BAR_LEFT_COLOR = (216, 197, 91)
+ASTRAEUS_BAR_RIGHT_COLOR = (158, 89, 255)
+ASTRAEUS_BAR_TOLERANCE = 10
+ASTRAEUS_BAR_LEFT_COLORS = "0xD8C55B, 0xCCC19A"
+ASTRAEUS_BAR_RIGHT_COLORS = "0x9E59FF, 0x845AC0"
+
+ASTRAEUS_FISH_COLOR = (152, 129, 110)
+ASTRAEUS_FISH_TOLERANCE = 20
+ASTRAEUS_FISH_COLORS = "0x98816E, 0x8C7A7E, 0x434B5B"
+
+ASTRAEUS_ARROW_COLOR = (132, 133, 135)
+ASTRAEUS_ARROW_TOLERANCE = 15
+ASTRAEUS_STAR_CORE_COLOR = (225, 189, 251)
+
+TRACK_LEFT_OFFSET = 70
+TRACK_RIGHT_OFFSET = 692
+
+# Bellona's Waraxe Parameters (90% screen width dual-bar layout)
+BELLONA_LEFT_PCT = 0.05
+BELLONA_RIGHT_PCT = 0.95
+BELLONA_BAR_LEFT = int(round(SCREEN_WIDTH * BELLONA_LEFT_PCT))
+BELLONA_BAR_RIGHT = int(round(SCREEN_WIDTH * BELLONA_RIGHT_PCT))
+BELLONA_BAR_WIDTH = BELLONA_BAR_RIGHT - BELLONA_BAR_LEFT
+BELLONA_BAR_TOP = BAR_TOP
+BELLONA_BAR_BOTTOM = BAR_BOTTOM
+BELLONA_BAR_HEIGHT = BAR_HEIGHT
+
+MONITOR_BAR_BELLONA = {
+    "left": BELLONA_BAR_LEFT,
+    "top": BELLONA_BAR_TOP - BAR_TOP_EXTRA,
+    "width": BELLONA_BAR_WIDTH,
+    "height": BELLONA_BAR_HEIGHT + BAR_TOP_EXTRA,
+}
+
+BELLONA_STEP = 4
+BELLONA_BASE_DUTY = 0.463
+BELLONA_KP_BASE = 0.0122
+BELLONA_KD_BASE = 0.00488
+BELLONA_MAX_BIAS = 0.2
+BELLONA_ZONE_E = 36
+BELLONA_ZONE_REL = 120
+BELLONA_FAILSAFE_NO_STRONG = 150
+BELLONA_FAILSAFE_LOST = 8
+
+# Black Fairy Parameters
+FAIRY_KEY_MS = 0
+FAIRY_KEY = "shift"
+FAIRY_STAR_MAROON_DIFF = 4
+FAIRY_CHECK_MAROON = False
+
+
+def fairy_track_top(screen_width=None, screen_height=None):
+    w = screen_width if screen_width is not None else SCREEN_WIDTH
+    h = screen_height if screen_height is not None else SCREEN_HEIGHT
+    return 0.88251 * h - 14.63 - 0.01548 * w
+
+
+def fairy_top_y(screen_width=None, screen_height=None):
+    w = screen_width if screen_width is not None else SCREEN_WIDTH
+    h = screen_height if screen_height is not None else SCREEN_HEIGHT
+    y = fairy_track_top(w, h) - 0.2154 * w
+    return max(0.0, y)
+
+
+FAIRY_NOTE_H = int(math.ceil(BAR_TOP - fairy_top_y(SCREEN_WIDTH, SCREEN_HEIGHT))) + 4
+FAIRY_NOTE_TOP = max(0, BAR_TOP - FAIRY_NOTE_H)
+FAIRY_NOTE_LEFT = BAR_LEFT
+FAIRY_NOTE_WIDTH = BAR_WIDTH
+FAIRY_NOTE_HEIGHT = FAIRY_NOTE_H
+
+MONITOR_FAIRY_REGION = {
+    "left": FAIRY_NOTE_LEFT,
+    "top": FAIRY_NOTE_TOP,
+    "width": FAIRY_NOTE_WIDTH,
+    "height": FAIRY_NOTE_HEIGHT,
+}
+
+MONITOR_FAIRY_COMBINED = {
+    "left": BAR_LEFT,
+    "top": FAIRY_NOTE_TOP,
+    "width": BAR_WIDTH,
+    "height": max(BAR_HEIGHT + BAR_TOP_EXTRA, (BAR_BOTTOM - FAIRY_NOTE_TOP)),
+}
+
+
+def get_fairy_monitor(screen_width=None, screen_height=None, bar_top=None, bar_left=None, bar_width=None):
+    w = screen_width if screen_width is not None else SCREEN_WIDTH
+    h = screen_height if screen_height is not None else SCREEN_HEIGHT
+    bt = bar_top if bar_top is not None else BAR_TOP
+    bl = bar_left if bar_left is not None else BAR_LEFT
+    bw = bar_width if bar_width is not None else BAR_WIDTH
+    top_y = fairy_top_y(w, h)
+    nh = int(math.ceil(bt - top_y)) + 4
+    nt = max(0, bt - nh)
+    return {
+        "left": bl,
+        "top": nt,
+        "width": bw,
+        "height": nh,
+    }
+
+
+def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
+    """
+    Dynamically update target screen/window resolution and recalculate all
+    minigame bar and special-rod capture bounding boxes.
+    """
+    global SCREEN_WIDTH, SCREEN_HEIGHT, WINDOW_X, WINDOW_Y
+    global BAR_LEFT, BAR_RIGHT, BAR_TOP, BAR_BOTTOM, BAR_WIDTH, BAR_HEIGHT, MONITOR_BAR
+    global STANDARD_BAR_BOTTOM_EXTRA, MONITOR_BAR_STANDARD, MONITOR_BAR_RUINOUS
+    global BAR_BOTTOM_EXTRA, MONITOR_BAR_PINION, MONITOR_BAR_BELLONA
+    global BELLONA_BAR_LEFT, BELLONA_BAR_RIGHT, BELLONA_BAR_WIDTH, BELLONA_BAR_TOP, BELLONA_BAR_BOTTOM, BELLONA_BAR_HEIGHT
+    global NOTE_LEFT, NOTE_RIGHT, NOTE_TOP, NOTE_BOTTOM, NOTE_WIDTH, NOTE_HEIGHT, MONITOR_NOTE_REGION
+    global FAIRY_NOTE_H, FAIRY_NOTE_TOP, FAIRY_NOTE_LEFT, FAIRY_NOTE_WIDTH, FAIRY_NOTE_HEIGHT, MONITOR_FAIRY_REGION, MONITOR_FAIRY_COMBINED
+    global CAST_POS_X, CAST_POS_Y
+
+    if width is not None and width > 0:
+        SCREEN_WIDTH = int(width)
+    if height is not None and height > 0:
+        SCREEN_HEIGHT = int(height)
+    WINDOW_X = int(window_x)
+    WINDOW_Y = int(window_y)
+
+    w = SCREEN_WIDTH
+    h = SCREEN_HEIGHT
+
+    BAR_LEFT = WINDOW_X + int(round(w / 3.3160))
+    BAR_RIGHT = WINDOW_X + int(round(w / 1.4317))
+    BAR_TOP = WINDOW_Y + int(round(h / 1.1871))
+    BAR_BOTTOM = WINDOW_Y + int(round(h / 1.1512))
+    BAR_WIDTH = BAR_RIGHT - BAR_LEFT
+    BAR_HEIGHT = BAR_BOTTOM - BAR_TOP
+
+    MONITOR_BAR = {
+        "left": BAR_LEFT,
+        "top": BAR_TOP - BAR_TOP_EXTRA,
+        "width": BAR_WIDTH,
+        "height": BAR_HEIGHT + BAR_TOP_EXTRA,
+    }
+
+    STANDARD_BAR_BOTTOM_EXTRA = int(round(44 * (h / 1080.0)))
+    MONITOR_BAR_STANDARD = {
+        "left": BAR_LEFT,
+        "top": BAR_TOP - BAR_TOP_EXTRA,
+        "width": BAR_WIDTH,
+        "height": BAR_HEIGHT + BAR_TOP_EXTRA + STANDARD_BAR_BOTTOM_EXTRA,
+    }
+
+    MONITOR_BAR_RUINOUS = {
+        "left": BAR_LEFT,
+        "top": BAR_TOP - BAR_TOP_EXTRA,
+        "width": BAR_WIDTH,
+        "height": BAR_HEIGHT + BAR_TOP_EXTRA + int(round(12 * (h / 1080.0))),
+    }
+
+    MONITOR_BAR_PINION = {
+        "left": BAR_LEFT,
+        "top": BAR_TOP - BAR_TOP_EXTRA,
+        "width": BAR_WIDTH,
+        "height": BAR_HEIGHT + BAR_TOP_EXTRA + BAR_BOTTOM_EXTRA,
+    }
+
+    BELLONA_BAR_LEFT = WINDOW_X + int(round(w * BELLONA_LEFT_PCT))
+    BELLONA_BAR_RIGHT = WINDOW_X + int(round(w * BELLONA_RIGHT_PCT))
+    BELLONA_BAR_WIDTH = BELLONA_BAR_RIGHT - BELLONA_BAR_LEFT
+    BELLONA_BAR_TOP = BAR_TOP
+    BELLONA_BAR_BOTTOM = BAR_BOTTOM
+    BELLONA_BAR_HEIGHT = BAR_HEIGHT
+
+    MONITOR_BAR_BELLONA = {
+        "left": BELLONA_BAR_LEFT,
+        "top": BELLONA_BAR_TOP - BAR_TOP_EXTRA,
+        "width": BELLONA_BAR_WIDTH,
+        "height": BELLONA_BAR_HEIGHT + BAR_TOP_EXTRA,
+    }
+
+    NOTE_LEFT = WINDOW_X + int(round(w * (NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
+    NOTE_RIGHT = WINDOW_X + int(round(w * (NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
+    NOTE_TOP = WINDOW_Y + int(round(h * (NOTE_SEARCH_AREA_TOP_PCT / 100.0)))
+    NOTE_BOTTOM = BAR_TOP
+    NOTE_WIDTH = max(20, NOTE_RIGHT - NOTE_LEFT)
+    NOTE_HEIGHT = max(40, NOTE_BOTTOM - NOTE_TOP)
+    MONITOR_NOTE_REGION = {
+        "left": NOTE_LEFT,
+        "top": NOTE_TOP,
+        "width": NOTE_WIDTH,
+        "height": NOTE_HEIGHT,
+    }
+
+    top_y = fairy_top_y(w, h)
+    FAIRY_NOTE_H = int(math.ceil(int(round(h / 1.1871)) - top_y)) + 4
+    FAIRY_NOTE_TOP = max(WINDOW_Y, BAR_TOP - FAIRY_NOTE_H)
+    FAIRY_NOTE_LEFT = BAR_LEFT
+    FAIRY_NOTE_WIDTH = BAR_WIDTH
+    FAIRY_NOTE_HEIGHT = FAIRY_NOTE_H
+
+    MONITOR_FAIRY_REGION = {
+        "left": FAIRY_NOTE_LEFT,
+        "top": FAIRY_NOTE_TOP,
+        "width": FAIRY_NOTE_WIDTH,
+        "height": FAIRY_NOTE_HEIGHT,
+    }
+
+    MONITOR_FAIRY_COMBINED = {
+        "left": BAR_LEFT,
+        "top": FAIRY_NOTE_TOP,
+        "width": BAR_WIDTH,
+        "height": max(BAR_HEIGHT + BAR_TOP_EXTRA, (BAR_BOTTOM - FAIRY_NOTE_TOP)),
+    }
+
+    CAST_POS_X = WINDOW_X + int(w * 0.5)
+    CAST_POS_Y = WINDOW_Y + int(h * 0.5)
+
+    return {
+        "width": w,
+        "height": h,
+        "window_x": WINDOW_X,
+        "window_y": WINDOW_Y,
+        "bar_left": BAR_LEFT,
+        "bar_top": BAR_TOP,
+        "bar_width": BAR_WIDTH,
+        "bar_height": BAR_HEIGHT,
+        "monitor_bar": MONITOR_BAR,
+        "monitor_fairy": MONITOR_FAIRY_REGION,
+    }
+
+
+update_resolution = update_screen_resolution
+
+
+def detect_roblox_window():
+    """Detect Roblox / Sober window geometry via cross-platform backend."""
+    from fischflow.platform import detect_roblox_window as _detect_win
+    return _detect_win()
+
+
+def auto_detect_resolution(update_config=True):
+    """
+    Auto-detect target resolution: prioritizes active Roblox/Sober window,
+    falling back to primary monitor dimensions via MSS.
+    """
+    win = detect_roblox_window()
+    if win is not None:
+        if update_config:
+            update_screen_resolution(
+                width=win["width"],
+                height=win["height"],
+                window_x=win["x"],
+                window_y=win["y"],
+            )
+        return win
+    try:
+        import mss
+        sct_factory = getattr(mss, "MSS", mss.mss)
+        with sct_factory() as sct:
+            mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            if update_config:
+                update_screen_resolution(
+                    width=mon["width"],
+                    height=mon["height"],
+                    window_x=mon["left"],
+                    window_y=mon["top"],
+                )
+            return {
+                "x": mon["left"],
+                "y": mon["top"],
+                "width": mon["width"],
+                "height": mon["height"],
+            }
+    except Exception:
+        pass
+    return {"x": 0, "y": 0, "width": SCREEN_WIDTH, "height": SCREEN_HEIGHT}
+
+
+# Black Fairy Color & Velocity Thresholds
+FAIRY_NEEDLE_GREEN_GB_DIFF = 28
+FAIRY_NEEDLE_GREEN_GR_DIFF = 8
+FAIRY_KNIFE_CORE_MAX = 75
+FAIRY_STAR_DARK_MAX = 16
+FAIRY_STAR_WIDE_DARK_MAX = 20
+FAIRY_STAR_WIDE_BRIGHT_MIN = 50
+FAIRY_NOMINAL_SPEED_FAST = 443.0
+FAIRY_NOMINAL_SPEED_SLOW = 221.5
+FAIRY_SPEED_THRESHOLD = 313.0
+
+# PD Controller Tuning Parameters
+KP = 0.5
+KD = 0.05
+VELOCITY_SMOOTHING = 0.55
+STOPPING_DISTANCE_MULTIPLIER = 3.0
+STOPPING_DISTANCE_SCALE = 0.032
+SIDE_BAR_RATIO = 0.8
+
+# Camera Behavior
+AUTO_LOOK_DOWN_CAMERA = False
+AUTO_ZOOM_CAMERA = False
+
+# Action Timings & Delays (seconds)
+RESTART_DELAY = 1.0
+CAST_HOLD_DURATION = 1.0
+BOBBER_WAIT_DELAY = 1.0
+SHAKE_SPAM_INTERVAL = 0.010
+SHAKE_TIMEOUT = 25.0
+NO_SHAKE = False
+UNSTICK_AFTER = 2
+
+# Safety & Usability Handlers
+AUTO_EQUIP_ON_START = False      # Require user to hold/equip their rod first instead of blindly pressing Slot 1
+REQUIRE_EQUIPPED_ROD = True      # Warn/block start if hotbar is visible with no slot equipped
+FOCUS_GUARD_ENABLED = True       # Auto-pause & release inputs if Roblox loses window focus
+MAX_CONSECUTIVE_FAILS = 6        # Safety pause after N consecutive failures (disconnect/no-water guard)
+ALWAYS_ON_TOP = True
+
+# Hotbar Slots (used only during unstick recovery when configured)
+ROD_SLOT_KEY = "1"
+BAG_SLOT_KEY = ""
+SLOT_SWAP_DELAY_1 = 0.20
+SLOT_SWAP_DELAY_2 = 0.35
+
+# Safe Cast Cursor Position
+CAST_POS_X = int(SCREEN_WIDTH * 0.5)
+CAST_POS_Y = int(SCREEN_HEIGHT * 0.5)
+
+# Global Hotkeys
+HOTKEY_START_PAUSE = "F5"
+HOTKEY_EXIT = "F6"
+
+# Minimalist On-Screen HUD & Minigame Bar Overlay
+ENABLE_SCREEN_OVERLAY = True
+OVERLAY_HUD_X = 18
+OVERLAY_HUD_Y = 38
+OVERLAY_HUD_WIDTH = 240
+OVERLAY_HUD_HEIGHT = 56

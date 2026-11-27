@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fischflow"
+version = "1.0.0"
+description = "Cross-platform open-source computer-vision fishing automation for Roblox Fisch (Linux-first & Windows)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PyQt5>=5.15",
+    "opencv-python>=4.8",
+    "numpy>=1.24",
+    "mss>=9.0",
+    "pynput>=1.7",
+    "python-xlib>=0.33; sys_platform == 'linux'",
+]
+
+[project.scripts]
+fischflow = "fischflow.app.cli:entry_point"
+
+[tool.setuptools.packages.find]
+include = ["fischflow*"]
+
+[tool.setuptools.package-data]
+"fischflow.ui" = ["assets/*.png"]

@@ -1,0 +1,6 @@
+PyQt5>=5.15
+opencv-python>=4.8
+numpy>=1.24
+mss>=9.0
+pynput>=1.7
+python-xlib>=0.33; sys_platform == "linux"

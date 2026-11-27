@@ -1,0 +1,253 @@
+"""
+Central Rod Registry for FischFlow.
+Consolidates all fishing rod profiles, CLI aliases, GUI labels, controller tuning
+attributes, and overlay visual themes in a single declarative structure.
+"""
+
+from dataclasses import dataclass
+from typing import Optional, Tuple, List
+from fischflow.core import config
+
+
+@dataclass(frozen=True)
+class RodProfile:
+    name: str
+    gui_label: str
+    cli_flags: Tuple[str, ...]
+    match_tokens: Tuple[str, ...]
+    stop_mult_attr: str = "STOPPING_DISTANCE_MULTIPLIER"
+    accent_hex: str = "#14b8a6"
+    fill_rgba: Tuple[int, int, int, int] = (20, 184, 166, 55)
+    gradient_stops: Optional[Tuple[Tuple[float, Tuple[int, int, int, int]], ...]] = None
+    status_label: str = ""
+    has_tuning_panel: Optional[str] = None
+    is_bellona: bool = False
+    is_fairy: bool = False
+    is_pinion: bool = False
+    is_astraeus: bool = False
+    is_tryhard: bool = False
+    is_ruinous: bool = False
+
+
+ROD_PROFILES: Tuple[RodProfile, ...] = (
+    RodProfile(
+        name="None",
+        gui_label="Standard Rod (Default / Carbon / Steady / Rapid / Depths)",
+        cli_flags=(),
+        match_tokens=("none", "standard", "default"),
+        accent_hex="#10b981",
+        fill_rgba=(16, 185, 129, 50),
+        status_label="Standard Tracking",
+    ),
+    RodProfile(
+        name="Black Fairy",
+        gui_label="Black Fairy (Knife Needle & Ability Key)",
+        cli_flags=("--fairy", "--blackfairy"),
+        match_tokens=("fairy",),
+        accent_hex="#10b981",
+        fill_rgba=(16, 185, 129, 55),
+        status_label="Black Fairy",
+        has_tuning_panel="fairy",
+        is_fairy=True,
+    ),
+    RodProfile(
+        name="Bellona's Waraxe",
+        gui_label="Bellona's Waraxe (Dual-Bar & Dual-Click Actuation)",
+        cli_flags=("--bellona", "--waraxe"),
+        match_tokens=("bellona", "waraxe"),
+        accent_hex="#f59e0b",
+        fill_rgba=(245, 158, 11, 60),
+        status_label="Bellona: Side 1 [LClick] | Side 2 [RClick]",
+        has_tuning_panel="bellona",
+        is_bellona=True,
+    ),
+    RodProfile(
+        name="Astraeus Serenade",
+        gui_label="Astraeus Serenade (Golden-Purple Gradient Bar)",
+        cli_flags=("--astraeus", "--astra"),
+        match_tokens=("astra",),
+        accent_hex="#d8c55b",
+        fill_rgba=(216, 197, 91, 75),
+        gradient_stops=((0.0, (216, 197, 91, 85)), (1.0, (158, 89, 255, 85))),
+        status_label="Astraeus: Dual-Edge Gradient",
+        has_tuning_panel="astraeus",
+        is_astraeus=True,
+    ),
+    RodProfile(
+        name="Pinions Aria",
+        gui_label="Pinions Aria (Falling Notes & Resonance Planning)",
+        cli_flags=("--pinion", "--pinions"),
+        match_tokens=("pinion",),
+        accent_hex="#38bdf8",
+        fill_rgba=(56, 189, 248, 55),
+        status_label="Pinions Aria",
+        has_tuning_panel="pinion",
+        is_pinion=True,
+    ),
+    RodProfile(
+        name="Tryhard Rod",
+        gui_label="Tryhard Rod (Precision Red Bar & Marker Tracking)",
+        cli_flags=("--tryhard",),
+        match_tokens=("tryhard",),
+        stop_mult_attr="TRYHARD_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#f43f5e",
+        fill_rgba=(244, 63, 94, 60),
+        status_label="Tryhard: Precision Tracking",
+        has_tuning_panel="tryhard",
+        is_tryhard=True,
+    ),
+    RodProfile(
+        name="Ruinous Oath",
+        gui_label="Ruinous Oath (Shrinking Red Bar & Perfect Catch)",
+        cli_flags=("--ruinous", "--oath"),
+        match_tokens=("ruinous",),
+        stop_mult_attr="RUINOUS_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#fb7185",
+        fill_rgba=(244, 63, 94, 55),
+        status_label="Ruinous Oath: Perfect Tracking",
+        is_ruinous=True,
+    ),
+    RodProfile(
+        name="Sanguine Spire",
+        gui_label="Sanguine Spire (Crimson Blood Bar & Outline Fish)",
+        cli_flags=("--sanguine", "--spire"),
+        match_tokens=("sanguine",),
+        stop_mult_attr="SANGUINE_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#dc143c",
+        fill_rgba=(150, 12, 22, 85),
+        status_label="Sanguine Spire: Crimson Tracking",
+    ),
+    RodProfile(
+        name="Rainbow Cluster",
+        gui_label="Rainbow Cluster (Pastel Rainbow Bar & Glowing Fish)",
+        cli_flags=("--rainbow", "--cluster"),
+        match_tokens=("rainbow", "cluster"),
+        stop_mult_attr="RAINBOW_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#e8dff5",
+        fill_rgba=(218, 194, 145, 85),
+        gradient_stops=(
+            (0.0, (237, 144, 141, 95)),
+            (0.35, (218, 194, 145, 95)),
+            (0.65, (178, 220, 227, 95)),
+            (1.0, (147, 129, 199, 95)),
+        ),
+        status_label="Rainbow Cluster: Pastel Gradient",
+    ),
+    RodProfile(
+        name="Toxinburst",
+        gui_label="Toxinburst (Toxic Purple Burst & Translucent Bar)",
+        cli_flags=("--toxinburst", "--toxin"),
+        match_tokens=("toxin",),
+        stop_mult_attr="TOXINBURST_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#ce93d8",
+        fill_rgba=(156, 62, 245, 70),
+        status_label="Toxinburst: Toxic Purple",
+    ),
+    RodProfile(
+        name="Fabulous Rod",
+        gui_label="Fabulous Rod (Pink/Lilac Burst & Dynamic Control)",
+        cli_flags=("--fabulous", "--fab"),
+        match_tokens=("fabulous",),
+        stop_mult_attr="FABULOUS_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#f48fb1",
+        fill_rgba=(248, 187, 208, 90),
+        gradient_stops=((0.0, (248, 187, 208, 95)), (1.0, (206, 147, 216, 95))),
+        status_label="Fabulous Rod: Lilac Burst",
+    ),
+    RodProfile(
+        name="Evil Pitchfork",
+        gui_label="Evil Pitchfork (Crimson Line, Claws & Stab Passive)",
+        cli_flags=("--evil-pitchfork", "--pitchfork", "--evil"),
+        match_tokens=("pitchfork", "evil"),
+        stop_mult_attr="EVIL_PITCHFORK_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#ef4444",
+        fill_rgba=(183, 28, 28, 85),
+        status_label="Evil Pitchfork: Crimson & Claws",
+    ),
+    RodProfile(
+        name="Toxic Spire",
+        gui_label="Toxic Spire (Time-Shifting Violet Fish & Toxic Strike)",
+        cli_flags=("--toxic-spire", "--toxicspire", "--toxic"),
+        match_tokens=("toxic",),
+        stop_mult_attr="TOXIC_SPIRE_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#b388ff",
+        fill_rgba=(124, 77, 255, 85),
+        status_label="Toxic Spire: Violet Tracking",
+    ),
+    RodProfile(
+        name="Onirifalx",
+        gui_label="Onirifalx (Sky-Blue Gradient & Black Indicator)",
+        cli_flags=("--onirifalx", "--oni"),
+        match_tokens=("oniri",),
+        stop_mult_attr="ONIRIFALX_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#81d4fa",
+        fill_rgba=(180, 222, 246, 95),
+        gradient_stops=((0.0, (180, 222, 246, 95)), (1.0, (125, 161, 200, 95))),
+        status_label="Onirifalx: Sky-Blue Gradient",
+    ),
+    RodProfile(
+        name="Verdant Oath",
+        gui_label="Verdant Oath (Emerald Center, Wood Wings & Slate Line)",
+        cli_flags=("--verdant-oath", "--verdantoath", "--verdant"),
+        match_tokens=("verdant",),
+        stop_mult_attr="VERDANT_OATH_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#4ade80",
+        fill_rgba=(56, 142, 60, 85),
+        status_label="Verdant Oath: Emerald & Blossom",
+    ),
+    RodProfile(
+        name="Blade of Glorp",
+        gui_label="Blade of Glorp (Alien Lime Bar, UFO Laser & Shrink)",
+        cli_flags=("--blade-of-glorp", "--glorp", "--blade"),
+        match_tokens=("glorp", "blade"),
+        stop_mult_attr="BLADE_GLORP_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#bef264",
+        fill_rgba=(175, 232, 95, 85),
+        status_label="Blade of Glorp: Alien Lime",
+    ),
+)
+
+_BY_NAME = {p.name: p for p in ROD_PROFILES}
+
+
+def list_rod_profiles() -> List[RodProfile]:
+    return list(ROD_PROFILES)
+
+
+def resolve_rod_name(raw_name: Optional[str]) -> str:
+    """Resolve any rod string/alias/GUI label into the canonical rod profile name."""
+    if not raw_name:
+        return "None"
+    raw_l = str(raw_name).strip().lower()
+    if not raw_l or raw_l in ("none", "standard", "standard rod", "default"):
+        return "None"
+
+    # Specific disambiguation rules (Toxic Spire vs Sanguine Spire, Verdant Oath vs Ruinous Oath)
+    if "toxic" in raw_l and "burst" not in raw_l:
+        return "Toxic Spire"
+    if "verdant" in raw_l:
+        return "Verdant Oath"
+    if "ruinous" in raw_l or ("oath" in raw_l and "verdant" not in raw_l):
+        return "Ruinous Oath"
+    if "sanguine" in raw_l or ("spire" in raw_l and "toxic" not in raw_l):
+        return "Sanguine Spire"
+
+    for profile in ROD_PROFILES:
+        if raw_l == profile.name.lower() or raw_l == profile.gui_label.lower():
+            return profile.name
+        for tok in profile.match_tokens:
+            if tok and tok in raw_l:
+                return profile.name
+
+    return str(raw_name).strip()
+
+
+def get_rod_profile(rod_name: Optional[str]) -> RodProfile:
+    canonical = resolve_rod_name(rod_name)
+    return _BY_NAME.get(canonical, ROD_PROFILES[0])
+
+
+def get_stopping_multiplier(rod_name: Optional[str]) -> float:
+    profile = get_rod_profile(rod_name)
+    default_mult = getattr(config, "STOPPING_DISTANCE_MULTIPLIER", 3.0)
+    return float(getattr(config, profile.stop_mult_attr, default_mult))

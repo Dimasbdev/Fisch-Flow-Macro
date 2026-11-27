@@ -1,0 +1,628 @@
+"""
+Test suite for FischFlow rebranding, cross-platform display/window checks,
+persistent settings, rod-equipped preflight, focus guard, safety pauses,
+minimalist HUD, and modular Rod Registry.
+"""
+
+import glob
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from PyQt5.QtWidgets import QApplication
+from PyQt5.QtGui import QPainter, QImage
+
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_DIR not in sys.path:
+    sys.path.insert(0, PROJECT_DIR)
+
+from fischflow.core import config
+from fischflow.core import rods
+from fischflow import platform as platform_support
+from fischflow.app import settings as settings_manager
+from fischflow.vision import GameVision
+from main import FischFlowCLI, run_display_check
+from fischflow.ui.overlay import MiniHudOverlay
+from fischflow.ui.main_window import MainWindow
+
+app = QApplication.instance() or QApplication(sys.argv)
+
+
+class TestRebrandAndGitignore(unittest.TestCase):
+    def test_no_legacy_brand_strings_anywhere_in_repo(self):
+        files = (
+            [os.path.join(PROJECT_DIR, "main.py"), os.path.join(PROJECT_DIR, "README.md")]
+            + sorted(glob.glob(os.path.join(PROJECT_DIR, "fischflow", "**", "*.py"), recursive=True))
+            + sorted(glob.glob(os.path.join(PROJECT_DIR, "tools", "*.py")))
+            + sorted(glob.glob(os.path.join(PROJECT_DIR, "tests", "*.py")))
+        )
+
+        forbidden_a = "deep" + "fish"
+        forbidden_b = "pe" + "arl"
+        forbidden_c = "macro" + "fisch"
+        for path in files:
+            with open(path, "r", encoding="utf-8") as f:
+                content = f.read().lower()
+            self.assertNotIn(forbidden_a, content, f"Found '{forbidden_a}' in {path}")
+            self.assertNotIn(forbidden_b, content, f"Found '{forbidden_b}' in {path}")
+            self.assertNotIn(forbidden_c, content, f"Found leftover '{forbidden_c}' in {path}")
+
+    def test_gitignore_excludes_sensitive_and_runtime_files(self):
+        gi_path = os.path.join(PROJECT_DIR, ".gitignore")
+        self.assertTrue(os.path.exists(gi_path))
+        with open(gi_path, "r", encoding="utf-8") as f:
+            gi = f.read()
+        for entry in (".omop/", "__pycache__/", "fischflow_settings.json", ".env", "debug_*.png"):
+            self.assertIn(entry, gi)
+
+
+class TestRodRegistry(unittest.TestCase):
+    def test_disambiguation_and_resolution(self):
+        self.assertEqual(rods.resolve_rod_name(None), "None")
+        self.assertEqual(rods.resolve_rod_name(""), "None")
+        self.assertEqual(rods.resolve_rod_name("Standard Rod"), "None")
+        self.assertEqual(rods.resolve_rod_name("toxic spire"), "Toxic Spire")
+        self.assertEqual(rods.resolve_rod_name("sanguine spire"), "Sanguine Spire")
+        self.assertEqual(rods.resolve_rod_name("verdant oath"), "Verdant Oath")
+        self.assertEqual(rods.resolve_rod_name("ruinous oath"), "Ruinous Oath")
+        self.assertEqual(rods.resolve_rod_name("glorp"), "Blade of Glorp")
+        self.assertEqual(rods.resolve_rod_name("fairy"), "Black Fairy")
+        self.assertGreater(rods.get_stopping_multiplier("Ruinous Oath"), 2.0)
+
+
+class TestDisplayAndWindowCheck(unittest.TestCase):
+    def test_1080p_fullscreen_100pct_scaling(self):
+        env = platform_support.inspect_display_environment(
+            win_info={"x": 0, "y": 0, "width": 1920, "height": 1080, "fullscreen": True, "title": "Roblox"},
+            monitor_info={"left": 0, "top": 0, "width": 1920, "height": 1080},
+            scale_pct=100,
+        )
+        self.assertTrue(env["roblox_found"])
+        self.assertTrue(env["scale_ok"])
+        self.assertTrue(env["is_fullscreen"])
+        self.assertEqual(env["resolution_tier"], "1920x1080 Fullscreen")
+        self.assertEqual(env["warnings"], [])
+
+    def test_1920x1060_windowed_and_125pct_scaling_warnings(self):
+        env = platform_support.inspect_display_environment(
+            win_info={"x": 0, "y": 20, "width": 1920, "height": 1060, "fullscreen": False, "title": "Sober"},
+            monitor_info={"left": 0, "top": 0, "width": 1920, "height": 1080},
+            scale_pct=125,
+        )
+        self.assertTrue(env["roblox_found"])
+        self.assertFalse(env["scale_ok"])
+        self.assertFalse(env["is_fullscreen"])
+        self.assertEqual(env["resolution_tier"], "1920x1060 Windowed")
+        self.assertTrue(any("125%" in w for w in env["warnings"]))
+        self.assertTrue(any("1920x1060" in w for w in env["warnings"]))
+
+    def test_no_roblox_window_fallback(self):
+        with patch.object(platform_support, "detect_roblox_window", return_value=None):
+            env = platform_support.inspect_display_environment(
+                win_info=None,
+                monitor_info={"left": 0, "top": 0, "width": 1920, "height": 1080},
+                scale_pct=100,
+            )
+        self.assertFalse(env["roblox_found"])
+        self.assertEqual(env["width"], 1920)
+        self.assertEqual(env["height"], 1080)
+        self.assertTrue(len(env["warnings"]) >= 1)
+
+    def test_cli_display_check_runs(self):
+        orig_w, orig_h, orig_wx, orig_wy = config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y
+        try:
+            env = run_display_check()
+            self.assertIn("os_label", env)
+            self.assertIn("scale_pct", env)
+        finally:
+            config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
+
+
+class TestPersistentSettings(unittest.TestCase):
+    def setUp(self):
+        self._orig = settings_manager.snapshot_config()
+
+    def tearDown(self):
+        settings_manager.apply_settings_dict(self._orig)
+
+    def test_save_load_and_clamp_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "settings.json")
+            config.CAST_HOLD_DURATION = 1.75
+            config.BOBBER_WAIT_DELAY = 0.65
+            config.RESTART_DELAY = 1.45
+            config.SPECIAL_ROD = "Black Fairy"
+            config.FAIRY_KEY = "space"
+            config.FAIRY_KEY_MS = -35
+            config.NO_SHAKE = True
+            config.FOCUS_GUARD_ENABLED = False
+
+            self.assertTrue(settings_manager.save_settings(path=path))
+            self.assertTrue(os.path.exists(path))
+
+            # Reset in memory, then reload from file
+            settings_manager.reset_to_defaults(persist=False)
+            self.assertEqual(config.SPECIAL_ROD, "None")
+            self.assertAlmostEqual(config.CAST_HOLD_DURATION, 1.0)
+
+            loaded = settings_manager.load_settings(path=path)
+            self.assertAlmostEqual(loaded["cast_hold_duration"], 1.75)
+            self.assertAlmostEqual(config.CAST_HOLD_DURATION, 1.75)
+            self.assertAlmostEqual(config.BOBBER_WAIT_DELAY, 0.65)
+            self.assertAlmostEqual(config.RESTART_DELAY, 1.45)
+            self.assertEqual(config.SPECIAL_ROD, "Black Fairy")
+            self.assertEqual(config.FAIRY_KEY, "space")
+            self.assertEqual(config.FAIRY_KEY_MS, -35)
+            self.assertTrue(config.NO_SHAKE)
+            self.assertFalse(config.FOCUS_GUARD_ENABLED)
+
+            # Out-of-bounds values get clamped safely
+            settings_manager.apply_settings_dict({"cast_hold_duration": 999.0, "fairy_key_ms": -9999})
+            self.assertEqual(config.CAST_HOLD_DURATION, 10.0)
+            self.assertEqual(config.FAIRY_KEY_MS, -500)
+
+
+class TestRodEquippedPreflightAndSafetyHandlers(unittest.TestCase):
+    def setUp(self):
+        self._orig = settings_manager.snapshot_config()
+        self._orig_res = (config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y)
+
+    def tearDown(self):
+        settings_manager.apply_settings_dict(self._orig)
+        config.update_screen_resolution(*self._orig_res)
+
+    def test_detect_hotbar_state_all_cases(self):
+        gv = GameVision()
+        # 1. Empty hotbar visible (dark boxes at bottom, no white selection border)
+        f_empty_hb = np.full((1080, 1920, 3), (90, 105, 120), dtype=np.uint8)
+        f_empty_hb[1010:1065, 650:1270] = (28, 30, 34)
+        hb_empty = gv.detect_hotbar_state(f_empty_hb)
+        self.assertTrue(hb_empty["hotbar_visible"])
+        self.assertFalse(hb_empty["any_equipped"])
+        self.assertIsNone(hb_empty["equipped_slot"])
+
+        # 2. Slot 3 equipped (white top border on slot 3)
+        f_slot3 = f_empty_hb.copy()
+        x0 = int(1920 * (0.338 + 2 * 0.036))
+        x1 = int(1920 * (0.338 + 2 * 0.036 + 0.034))
+        f_slot3[1008:1016, x0:x1] = (240, 240, 240)
+        hb_s3 = gv.detect_hotbar_state(f_slot3)
+        self.assertTrue(hb_s3["hotbar_visible"])
+        self.assertTrue(hb_s3["any_equipped"])
+        self.assertEqual(hb_s3["equipped_slot"], 3)
+        self.assertTrue(gv.is_hotbar_slot_equipped(3, f_slot3))
+        self.assertFalse(gv.is_hotbar_slot_equipped(1, f_slot3))
+        self.assertFalse(gv.is_hotbar_slot_equipped(0, f_slot3))
+        self.assertFalse(gv.is_hotbar_slot_equipped(10, f_slot3))
+
+    def test_start_macro_blocks_when_hotbar_has_no_equipped_rod_and_never_blind_presses_slot1(self):
+        cli = FischFlowCLI()
+        pressed = []
+        cli.kb_ctrl.press = lambda k: pressed.append(("press", k))
+        cli.kb_ctrl.release = lambda k: pressed.append(("release", k))
+        cli.mouse_ctrl.release = lambda *a: None
+
+        # Case A: Hotbar visible with no rod equipped -> start blocked!
+        cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
+        with patch.object(cli.engine, "check_display_environment", return_value={"summary": "ok", "warnings": [], "roblox_found": False, "width": 1920, "height": 1080}):
+            cli.start_macro()
+        self.assertFalse(cli.running)
+        self.assertEqual(pressed, [])
+
+        # Case B: Rod is equipped in slot 2 -> start succeeds without pressing slot 1!
+        cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": True, "equipped_slot": 2}
+        with patch.object(cli.engine, "check_display_environment", return_value={"summary": "ok", "warnings": [], "roblox_found": False, "width": 1920, "height": 1080}):
+            cli.start_macro()
+        self.assertTrue(cli.running)
+        self.assertEqual(pressed, [])
+
+    def test_focus_guard_pauses_and_releases_inputs(self):
+        cli = FischFlowCLI()
+        cli.running = True
+        cli.engine._roblox_window_present = True
+        cli.engine._last_focus_check = 0.0
+        cli.reel_ctrl.is_holding = True
+        released = []
+        cli.reel_ctrl.mouse.release = lambda b: released.append(b)
+        cli.mouse_ctrl.release = lambda b: released.append(b)
+        cli.kb_ctrl.release = lambda k: released.append(k)
+
+        config.FOCUS_GUARD_ENABLED = True
+        with patch("fischflow.app.engine.is_roblox_focused", return_value=False):
+            triggered = cli.engine._check_focus_guard(force=True)
+        self.assertTrue(triggered)
+        self.assertFalse(cli.running)
+        self.assertFalse(cli.reel_ctrl.is_holding)
+        self.assertGreater(len(released), 0)
+
+    def test_minigame_loop_releases_inputs_on_exception(self):
+        cli = FischFlowCLI(special_rod="None")
+        cli.running = True
+        cli.reel_ctrl.is_holding = True
+        released = []
+        cli.reel_ctrl.mouse.release = lambda b: released.append(b)
+        cli.mouse_ctrl.release = lambda b: released.append(b)
+        cli.kb_ctrl.release = lambda k: released.append(k)
+        cli.vision.grab_frame = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("grab failed"))
+
+        with self.assertRaises(RuntimeError):
+            cli.minigame_loop()
+        self.assertFalse(cli.reel_ctrl.is_holding)
+        self.assertGreater(len(released), 0)
+
+
+class TestMinimalistHudAndGui(unittest.TestCase):
+    def setUp(self):
+        self._orig_res = (config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y)
+
+    def tearDown(self):
+        config.update_screen_resolution(*self._orig_res)
+
+    def test_minimalist_hud_render_and_states(self):
+        hud = MiniHudOverlay()
+        try:
+            hud.update_profile("Pinions Aria")
+            hud.set_running(True)
+            hud.update_state("Playing minigame")
+            hud.update_stats(12, 10, 2)
+            self.assertEqual(hud._short_state(), "REELING")
+            img = QImage(hud.size(), QImage.Format_ARGB32)
+            painter = QPainter(img)
+            hud.render(painter)
+            painter.end()
+            self.assertFalse(img.isNull())
+        finally:
+            hud.close()
+
+    def test_main_window_new_controls_and_settings_buttons(self):
+        win = MainWindow(persist_settings=False)
+        try:
+            self.assertTrue(hasattr(win, "btn_resync"))
+            self.assertTrue(hasattr(win, "btn_save_settings"))
+            self.assertTrue(hasattr(win, "btn_reset_settings"))
+            self.assertTrue(hasattr(win, "chk_focus_guard"))
+            self.assertFalse(hasattr(win, "chk_require_rod"))
+            self.assertTrue(config.REQUIRE_EQUIPPED_ROD)
+            self.assertTrue(hasattr(win, "lbl_display_pill"))
+            win.refresh_display_check(log_result=False)
+            self.assertTrue(len(win.lbl_display_pill.text()) > 0)
+        finally:
+            win.close()
+
+    def test_reset_user_settings_resets_all_fields_without_signal_clobbering(self):
+        orig = settings_manager.snapshot_config()
+        win = MainWindow(persist_settings=False)
+        try:
+            win.spin_cast.setValue(2.5)
+            win.spin_bobber.setValue(3.5)
+            win.spin_restart.setValue(2.0)
+            win.spin_max_fails.setValue(12)
+            win.chk_no_shake.setChecked(True)
+            win.chk_focus_guard.setChecked(False)
+            win.txt_try_bar_col.setText("0x112233")
+            win.spin_note_bias.setValue(42)
+            win.combo_fairy_key.setCurrentText("Space")
+            win.spin_fairy_key_ms.setValue(125)
+            win.combo_rod.setCurrentIndex(1)
+
+            win.reset_user_settings()
+
+            self.assertAlmostEqual(win.spin_cast.value(), 1.0)
+            self.assertAlmostEqual(config.CAST_HOLD_DURATION, 1.0)
+            self.assertAlmostEqual(win.spin_bobber.value(), 1.0)
+            self.assertAlmostEqual(config.BOBBER_WAIT_DELAY, 1.0)
+            self.assertAlmostEqual(win.spin_restart.value(), 1.0)
+            self.assertAlmostEqual(config.RESTART_DELAY, 1.0)
+            self.assertEqual(win.spin_max_fails.value(), 6)
+            self.assertFalse(win.chk_no_shake.isChecked())
+            self.assertFalse(config.NO_SHAKE)
+            self.assertTrue(win.chk_focus_guard.isChecked())
+            self.assertTrue(config.FOCUS_GUARD_ENABLED)
+            self.assertTrue(config.REQUIRE_EQUIPPED_ROD)
+            self.assertEqual(win.txt_try_bar_col.text(), "")
+            self.assertEqual(win.spin_note_bias.value(), 100)
+            self.assertEqual(win.combo_fairy_key.currentText(), "Shift")
+            self.assertEqual(win.spin_fairy_key_ms.value(), 0)
+            self.assertEqual(win.combo_rod.currentIndex(), 0)
+            self.assertEqual(config.SPECIAL_ROD, "None")
+        finally:
+            win.close()
+            settings_manager.apply_settings_dict(orig)
+
+    def test_start_macro_focus_grace_from_gui_and_slot_remembered_for_unstick(self):
+        orig = settings_manager.snapshot_config()
+        cli = FischFlowCLI()
+        try:
+            pressed = []
+            cli.kb_ctrl.press = lambda k: pressed.append(("press", k))
+            cli.kb_ctrl.release = lambda k: pressed.append(("release", k))
+            cli.mouse_ctrl.release = lambda *a: None
+            cli.mouse_ctrl.click = lambda *a: None
+            cli.mouse_ctrl.position = (960, 540)
+            cli.vision.is_pause_menu_open = lambda *a, **kw: False
+            cli.vision.is_hotbar_slot_equipped = lambda *a, **kw: False
+            cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": True, "equipped_slot": 3}
+
+            config.FOCUS_GUARD_ENABLED = True
+            with patch(
+                "fischflow.app.engine.inspect_display_environment",
+                return_value={"summary": "ok", "warnings": [], "roblox_found": True, "width": 1920, "height": 1080, "window_x": 0, "window_y": 0},
+            ), patch("fischflow.app.engine.is_roblox_focused", return_value=False):
+                cli.start_macro()
+
+            self.assertTrue(cli.running)
+            self.assertGreater(cli.engine._waiting_for_focus_until, 0.0)
+            self.assertEqual(cli.engine._last_equipped_slot, "3")
+
+            # Unstick recovery should toggle slot 3 (user's equipped slot), not slot 1
+            cli.force_unstick_recovery()
+            self.assertIn(("press", "3"), pressed)
+            self.assertNotIn(("press", "1"), pressed)
+        finally:
+            cli.stop()
+            cli.vision.close()
+            settings_manager.apply_settings_dict(orig)
+
+    def test_win32_input_struct_has_full_union_size_and_hud_tracks_window_offset(self):
+        import ctypes
+        self.assertGreaterEqual(ctypes.sizeof(platform_support._WIN32_INPUT), 28)
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            self.assertEqual(ctypes.sizeof(platform_support._WIN32_INPUT), 40)
+
+        orig_wx, orig_wy = config.WINDOW_X, config.WINDOW_Y
+        hud = MiniHudOverlay()
+        try:
+            config.WINDOW_X, config.WINDOW_Y = 1920, 40
+            hud.recalculate_geometry()
+            self.assertEqual(hud.x(), 1920 + config.OVERLAY_HUD_X)
+            self.assertEqual(hud.y(), 40 + config.OVERLAY_HUD_Y)
+        finally:
+            config.WINDOW_X, config.WINDOW_Y = orig_wx, orig_wy
+            hud.close()
+
+    def test_unstick_skips_slot_toggle_when_slot_unknown_and_auto_equip_disabled(self):
+        orig = settings_manager.snapshot_config()
+        orig_auto = config.AUTO_EQUIP_ON_START
+        orig_bag = config.BAG_SLOT_KEY
+        orig_rod = config.ROD_SLOT_KEY
+        cli = FischFlowCLI()
+        try:
+            pressed = []
+            clicked = []
+            cli.kb_ctrl.press = lambda k: pressed.append(("press", k))
+            cli.kb_ctrl.release = lambda k: pressed.append(("release", k))
+            cli.mouse_ctrl.release = lambda *a: None
+            cli.mouse_ctrl.click = lambda btn: clicked.append(btn)
+            cli.mouse_ctrl.position = (960, 540)
+            cli.vision.is_pause_menu_open = lambda *a, **kw: False
+            cli.vision.is_hotbar_slot_equipped = lambda *a, **kw: False
+            cli.cast_fail_count = 2
+            cli.engine._last_equipped_slot = None
+
+            config.AUTO_EQUIP_ON_START = False
+            config.BAG_SLOT_KEY = "9"
+            config.ROD_SLOT_KEY = "1"
+            cli.force_unstick_recovery()
+
+            self.assertEqual(pressed, [])
+            self.assertEqual(len(clicked), 1)
+            self.assertEqual(cli.cast_fail_count, 0)
+
+            # When AUTO_EQUIP_ON_START is explicitly enabled, fallback to ROD_SLOT_KEY is allowed
+            config.AUTO_EQUIP_ON_START = True
+            config.BAG_SLOT_KEY = ""
+            cli.cast_fail_count = 2
+            cli.force_unstick_recovery()
+            self.assertIn(("press", "1"), pressed)
+            self.assertEqual(cli.cast_fail_count, 0)
+
+            # When detected_slot="3" is currently UNEQUIPPED, press "3" only once to re-equip (not twice!)
+            pressed.clear()
+            config.AUTO_EQUIP_ON_START = False
+            config.BAG_SLOT_KEY = ""
+            cli.engine._last_equipped_slot = "3"
+            cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
+            cli.force_unstick_recovery()
+            self.assertEqual(pressed, [("press", "3"), ("release", "3")])
+
+            # When BAG_SLOT_KEY="9" swaps away from slot "3", press "9" once then "3" once (not "3" twice!)
+            pressed.clear()
+            config.BAG_SLOT_KEY = "9"
+            cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": True, "equipped_slot": 3}
+            cli.force_unstick_recovery()
+            self.assertEqual(
+                pressed,
+                [("press", "9"), ("release", "9"), ("press", "3"), ("release", "3")],
+            )
+
+            # Disabling REQUIRE_EQUIPPED_ROD clears stale _last_equipped_slot on preflight
+            config.REQUIRE_EQUIPPED_ROD = False
+            self.assertTrue(cli.engine.verify_rod_equipped_preflight())
+            self.assertIsNone(cli.engine._last_equipped_slot)
+        finally:
+            config.AUTO_EQUIP_ON_START = orig_auto
+            config.BAG_SLOT_KEY = orig_bag
+            config.ROD_SLOT_KEY = orig_rod
+            cli.stop()
+            cli.vision.close()
+            settings_manager.apply_settings_dict(orig)
+
+    def test_game_vision_sct_per_thread_and_override_and_close(self):
+        import threading
+
+        created = []
+
+        class _FakeSct:
+            def __init__(self, tid):
+                self.tid = tid
+                self.closed = False
+
+            def grab(self, mon):
+                if self.tid != threading.get_ident():
+                    raise AttributeError("srcdc")
+                return np.zeros((mon["height"], mon["width"], 4), dtype=np.uint8)
+
+            def close(self):
+                self.closed = True
+
+        def _make_fake_sct():
+            inst = _FakeSct(threading.get_ident())
+            created.append(inst)
+            return inst
+
+        gv = GameVision()
+        try:
+            with patch("fischflow.vision.detector.mss.MSS", side_effect=_make_fake_sct):
+                main_sct_1 = gv.sct
+                main_sct_2 = gv.sct
+                self.assertIs(main_sct_1, main_sct_2)
+
+                worker_results = []
+
+                def _worker():
+                    s1 = gv.sct
+                    s2 = gv.sct
+                    frame = gv.grab_frame(special_rod="None")
+                    worker_results.append((s1, s2, frame.shape))
+
+                t = threading.Thread(target=_worker)
+                t.start()
+                t.join(timeout=5.0)
+
+                self.assertEqual(len(worker_results), 1)
+                w_sct_1, w_sct_2, shape = worker_results[0]
+                self.assertIs(w_sct_1, w_sct_2)
+                self.assertIsNot(w_sct_1, main_sct_1)
+                self.assertEqual(len(created), 2)
+                self.assertEqual(shape[1], config.MONITOR_BAR_STANDARD["width"])
+
+                # Closing GameVision closes all thread-local sct instances
+                gv.close()
+                self.assertTrue(all(inst.closed for inst in created))
+
+            # Explicit override (vision.sct = mock) works across threads and skips mss creation
+            mock_sct = _FakeSct(threading.get_ident())
+            mock_sct.grab = lambda mon: np.zeros((mon["height"], mon["width"], 4), dtype=np.uint8)
+            gv.sct = mock_sct
+            self.assertIs(gv.sct, mock_sct)
+            override_seen = []
+            t2 = threading.Thread(target=lambda: override_seen.append(gv.sct))
+            t2.start()
+            t2.join(timeout=5.0)
+            self.assertEqual(override_seen, [mock_sct])
+            gv.close()
+            self.assertTrue(mock_sct.closed)
+        finally:
+            gv.close()
+
+    def test_window_class_priority_and_stale_fullscreen_flag_and_idle_sync(self):
+        # 1. Non-game classes (terminals/browsers) titled "Roblox"/"Sober" are ignored; native game wins
+        self.assertEqual(platform_support._classify_window_candidate("kitty.kitty", "roblox test"), 0)
+        self.assertEqual(platform_support._classify_window_candidate("firefox.Firefox", "Roblox - Home"), 0)
+        self.assertEqual(platform_support._classify_window_candidate("sober.org.vinegarhq.Sober", "Sober"), 2)
+
+        wm_x_out = (
+            "0x04000022  0 kitty.kitty                 t480  roblox ~/dev\n"
+            "0x02a00011  0 sober.org.vinegarhq.Sober   t480  Sober\n"
+        )
+        xwi_game = (
+            "  Absolute upper-left X:  954\n"
+            "  Absolute upper-left Y:  130\n"
+            "  Width: 800\n"
+            "  Height: 600\n"
+            "  Map State: IsViewable\n"
+        )
+        # Even if WM still reports _NET_WM_STATE_FULLSCREEN on an 800x600 window, monitor size check guards it
+        xprop_stale_fs = "_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN\n"
+
+        def _fake_check_output(cmd, **kwargs):
+            if cmd[:3] == ["wmctrl", "-l", "-x"]:
+                return wm_x_out.encode()
+            if cmd[:2] == ["xwininfo", "-id"]:
+                return xwi_game.encode()
+            if cmd[:2] == ["xprop", "-id"]:
+                return xprop_stale_fs.encode()
+            raise AssertionError(f"Unexpected cmd: {cmd}")
+
+        from fischflow.platform import common as platform_common, linux_x11
+        with patch.object(linux_x11.subprocess, "check_output", side_effect=_fake_check_output), patch.object(
+            platform_common, "_get_monitor_rect_for_point", return_value={"left": 0, "top": 0, "width": 1920, "height": 1080}
+        ):
+            win = platform_support._detect_roblox_window_linux()
+
+        self.assertIsNotNone(win)
+        self.assertEqual(win["win_id"], "0x02a00011")
+        self.assertEqual(win["width"], 800)
+        self.assertEqual(win["height"], 600)
+        self.assertFalse(win["fullscreen"])
+
+        # 2. Idle sync updates config & emits display update when Roblox changes from fullscreen to windowed
+        cli = FischFlowCLI()
+        emitted = []
+        cli.engine._on_display = lambda env: emitted.append(env["summary"])
+        try:
+            env_fs = {
+                "os_label": "Linux (X11)", "roblox_found": True, "roblox_title": "Sober",
+                "width": 1920, "height": 1080, "window_x": 0, "window_y": 0,
+                "monitor_width": 1920, "monitor_height": 1080, "scale_pct": 100,
+                "scale_ok": True, "is_fullscreen": True, "resolution_tier": "1920x1080 Fullscreen",
+                "warnings": [], "summary": "Roblox: 1920x1080 Fullscreen | Scale: 100%",
+            }
+            env_win = {
+                "os_label": "Linux (X11)", "roblox_found": True, "roblox_title": "Sober",
+                "width": 800, "height": 600, "window_x": 954, "window_y": 130,
+                "monitor_width": 1920, "monitor_height": 1080, "scale_pct": 100,
+                "scale_ok": True, "is_fullscreen": False, "resolution_tier": "800x600 Windowed",
+                "warnings": ["Roblox is windowed (800x600); fullscreen gives the most consistent bar tracking."],
+                "summary": "Roblox: 800x600 Windowed | Scale: 100%",
+            }
+            with patch("fischflow.app.engine.inspect_display_environment", side_effect=[env_fs, env_fs, env_win]):
+                self.assertTrue(cli.engine.sync_display_if_changed())
+                self.assertFalse(cli.engine.sync_display_if_changed())
+                self.assertTrue(cli.engine.sync_display_if_changed())
+
+            self.assertEqual(len(emitted), 2)
+            self.assertEqual(emitted[-1], "Roblox: 800x600 Windowed | Scale: 100%")
+            self.assertEqual(config.SCREEN_WIDTH, 800)
+            self.assertEqual(config.WINDOW_X, 954)
+        finally:
+            cli.stop()
+            cli.vision.close()
+
+    def test_frozen_exe_paths_and_crash_log_helper(self):
+        from fischflow.app.cli import write_crash_log
+        from fischflow.ui.styles import get_check_icon_url
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_exe = os.path.join(tmpdir, "FischFlow.exe")
+            bundle_dir = os.path.join(tmpdir, "bundle")
+            bundled_asset = os.path.join(bundle_dir, "fischflow", "ui", "assets", "check.png")
+            os.makedirs(os.path.dirname(bundled_asset), exist_ok=True)
+            with open(bundled_asset, "wb") as f:
+                f.write(b"png")
+
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                sys, "executable", fake_exe
+            ), patch.object(sys, "_MEIPASS", bundle_dir, create=True):
+                self.assertEqual(settings_manager.get_runtime_base_dir(), tmpdir)
+                self.assertEqual(get_check_icon_url(), bundled_asset.replace("\\", "/"))
+
+            # Non-frozen check icon resolves to actual file on disk
+            self.assertTrue(os.path.exists(get_check_icon_url()))
+
+            # Crash log writes readable traceback
+            try:
+                raise ValueError("test startup failure")
+            except ValueError as err:
+                log_path = write_crash_log(err, log_dir=tmpdir)
+            self.assertTrue(os.path.exists(log_path))
+            with open(log_path, "r", encoding="utf-8") as f:
+                txt = f.read()
+            self.assertIn("ValueError: test startup failure", txt)
+
+
+if __name__ == "__main__":
+    unittest.main()

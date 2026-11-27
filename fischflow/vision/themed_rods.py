@@ -1,0 +1,543 @@
+"""Masks and bar/fish detectors for Ruinous Oath and themed special rods."""
+
+import cv2
+import numpy as np
+from fischflow.core import config
+from .common import find_row_runs, _select_best_fish_run, _neutral_white_mask
+from .standard import _detect_standard_fish
+
+def _ruinous_bar_mask(frame_rgb):
+    """
+    Masking multi-state khusus Ruinous Oath:
+    1. Putih awal / reset: R>=224, G>=224, B>=224, akromatik ketat (chroma <= 16)
+       agar tidak tertipu salju/lantai abu-abu terang (~200-220, chroma > 16).
+    2. Pink / Salmon transisi: R>=185, R-G>=12, |G-B|<=40, G<=215
+    3. Merah pekat / Red shader & bar cokelat-kemerahan transparan di atas track gelap:
+       R>=70, R-G>=14, R-B>=18, G<=135, B<=130
+       (mencakup bar live [84, 61, 53] di atas track gelap [48, 49, 53] sekaligus merah solid [252, 0, 0]).
+    """
+    r, g, b = frame_rgb[:, :, 0], frame_rgb[:, :, 1], frame_rgb[:, :, 2]
+    mx = cv2.max(cv2.max(r, g), b)
+    mn = cv2.min(cv2.min(r, g), b)
+    chroma = cv2.subtract(mx, mn)
+
+    r_i = r.astype(np.int16)
+    g_i = g.astype(np.int16)
+    b_i = b.astype(np.int16)
+
+    white_m = (r >= 224) & (g >= 224) & (b >= 224) & (chroma <= 16)
+    pink_m = (r >= 185) & ((r_i - g_i) >= 10) & ((r_i - b_i) >= 10) & (np.abs(g_i - b_i) <= 45) & (g <= 232)
+    crimson_m = (r >= 70) & ((r_i - g_i) >= 14) & ((r_i - b_i) >= 18) & (g <= 135) & (b <= 130)
+    # Bar transparan live saat netral/taupe/zaitun di atas track gelap biru-abu [31..48, 38..49, 45..55]
+    warm_neutral_m = (
+        (r >= 68) & (r <= 155) & (g >= 40) & (g <= 155) & (b <= 105)
+        & (((r_i - b_i) >= 7) | ((g_i - b_i) >= 12)) & ((g_i - b_i) >= -4)
+    )
+    return (white_m | pink_m | crimson_m | warm_neutral_m), crimson_m, pink_m
+
+
+def _detect_ruinous_bar(bar_frame, w, last_bar_l=None, last_bar_r=None, min_bar_w=8, include_white=True):
+    """
+    Mendeteksi posisi dan lebar aktual bar Ruinous Oath secara real-time tanpa anti-shrink clamp,
+    karena penyusutan bar saat Perfect Catch adalah perilaku fisik asli joran Ruinous Oath.
+    Menjembatani celah garis ikan, panah abu-abu di dalam bar kecil, dan efek tebasan slash.
+    """
+    mask_all, crimson_m, pink_m = _ruinous_bar_mask(bar_frame)
+    if not include_white:
+        r, g, b = bar_frame[:, :, 0], bar_frame[:, :, 1], bar_frame[:, :, 2]
+        chroma = cv2.subtract(cv2.max(cv2.max(r, g), b), cv2.min(cv2.min(r, g), b))
+        mask_all = mask_all & ~((r >= 200) & (g >= 200) & (b >= 200) & (chroma <= 24))
+    col_bar = np.sum(mask_all, axis=0)
+
+    bar_h = bar_frame.shape[0]
+    min_col_h = max(2, min(4, bar_h // 7))
+    raw_runs = find_row_runs(col_bar >= min_col_h, gap=2)
+    if not raw_runs and bar_h < 12:
+        raw_runs = find_row_runs(col_bar >= 2, gap=2)
+    if not raw_runs:
+        return None, False
+
+    # Buang pulau 1px agar tidak menghalangi bridging celah ikan/slash
+    wide_runs = [r for r in raw_runs if (r[1] - r[0] + 1) >= 2]
+    if wide_runs:
+        raw_runs = wide_runs
+
+    max_bridge_gap = max(14, int(round(w * 0.05)))
+    max_bar_w = max(100, int(w * 0.72))
+
+    bridged = [list(raw_runs[0])]
+    for s, e in raw_runs[1:]:
+        prev_s, prev_e = bridged[-1]
+        gap_len = s - prev_e - 1
+        span = e - prev_s + 1
+        prev_w = prev_e - prev_s + 1
+        cur_w = e - s + 1
+        if gap_len <= max_bridge_gap and span <= max_bar_w and prev_w >= 2 and cur_w >= 2:
+            bridged[-1][1] = e
+        else:
+            bridged.append([s, e])
+
+    candidates = []
+    for s, e in bridged:
+        rw = e - s + 1
+        if rw < min_bar_w or rw > max_bar_w:
+            continue
+        mass = int(np.sum(col_bar[s:e + 1]))
+        if bar_h > 4 and mass < max(3, int(rw * bar_h * 0.12)):
+            continue
+        candidates.append((s, e, rw, mass))
+
+    if not candidates:
+        return None, False
+
+    prev_c = ((last_bar_l + last_bar_r) / 2.0) if (last_bar_l is not None and last_bar_r is not None) else None
+
+    def _score_ruinous(item):
+        s, e, rw, mass = item
+        score = float(mass)
+        if prev_c is not None:
+            c = (s + e) / 2.0
+            score -= abs(c - prev_c) * 3.0
+        return score
+
+    best = max(candidates, key=_score_ruinous)
+    bl, br = best[0], best[1]
+
+    # Cek apakah pasif Perfect Catch (bar memerah/pink) sedang aktif pada segmen bar terpilih
+    crimson_mass = int(np.sum(crimson_m[:, bl:br + 1]))
+    pink_mass = int(np.sum(pink_m[:, bl:br + 1]))
+    total_bar_mass = max(1, best[3])
+    is_passive_red = (crimson_mass + pink_mass) >= total_bar_mass * 0.35
+    return (bl, br), is_passive_red
+
+
+def _sanguine_bar_mask(frame_rgb):
+    """Masking crimson / merah pekat khusus bar Sanguine Spire (menolak batu cokelat & track gelap)."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    mx_gb = np.maximum(g, b)
+    return (r >= 26) & ((r - g) >= 18) & ((r - b) >= 16) & (r * 10 >= mx_gb * 16)
+
+
+def _rainbow_bar_mask(frame_rgb):
+    """Masking gradien pastel rainbow & outline cerah khusus bar Rainbow Cluster."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    return (mx >= 145) & (mn >= 120) & ((r + g + b) >= 405)
+
+
+def _toxinburst_bar_mask(frame_rgb):
+    """Masking multi-state bar Toxinburst (putih normal, ungu neon burst, & cokelat/tinted translusen)."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    mx_gb = np.maximum(g, b)
+    is_fish_slate = (b > g) & (g >= r) & (b <= 115) & (r <= 85) & ((b - r) >= 12)
+    m_white = (r >= 190) & (g >= 190) & (b >= 190) & ((mx - mn) <= 38)
+    # Ungu neon toxic burst membutuhkan R>=118 & B>=140 agar garis air ungu [58..106, 59..82, 105..180] ditolak
+    m_purple = (r >= 118) & (b >= 140) & ((b - g) >= 30) & ((r - g) >= 12) & (b >= r - 5)
+    m_brown = (r >= 70) & ((r - g) >= 12) & ((r - b) >= 16) & (r * 10 >= mx_gb * 12)
+    # Translusen hangat/hijau/pastel: tolak air biru-ungu gelap yang didominasi B > max(R,G)+8 kecuali pastel terang (R>=180)
+    m_tint = (mx >= 72) & ((r + g + b) >= 175) & ((mx - mn) >= 15) & (~is_fish_slate) & ((b <= np.maximum(r, g) + 8) | (r >= 180))
+    return m_white | m_purple | m_brown | m_tint
+
+
+def _fabulous_bar_mask(frame_rgb):
+    """Masking bar Fabulous Rod (putih-pink pastel, burst lilac +0.2 control, & luar translusen)."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    mx_gb = np.maximum(g, b)
+    m_pink_slider = (r >= 190) & (g >= 155) & (g <= 215) & (b <= 232) & ((r - g) >= 26) & ((r - b) >= 10)
+    m_white_pastel = (r >= 190) & (g >= 175) & (b >= 190) & ((mx - mn) <= 55)
+    m_lilac_burst = (r >= 135) & (g >= 110) & (b >= 160) & ((b - g) >= 18) & ((r - g) >= 14)
+    m_brown_out = (r >= 70) & ((r - g) >= 14) & ((r - b) >= 22) & ((g - b) >= 4) & (r * 10 >= mx_gb * 13)
+    m_olive_out = (g >= 84) & (r >= 74) & ((g - r) >= 6) & ((g - b) >= 12)
+    return (~m_pink_slider) & (m_white_pastel | m_lilac_burst | m_brown_out | m_olive_out)
+
+
+def _evil_pitchfork_bar_mask(frame_rgb):
+    """Mask bar Evil Pitchfork (putih terang, translucent khaki/coklat di atas track merah gelap, serta efek cakar hijau)."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    max_gb = np.maximum(g, b)
+    m_crimson_line = (r >= 70) & (g <= 35) & (b <= 35) & ((r - max_gb) >= 40)
+    m_white = (r >= 190) & (g >= 190) & (b >= 190) & ((mx - mn) <= 35)
+    m_trans = (r >= 78) & (r <= 148) & (g >= 52) & (g <= 142) & (b >= 45) & (b <= 138) & ((r - g) <= 36) & ((b - r) <= 18) & ((g - b) <= 28)
+    m_claws = (g >= 105) & ((g - r) >= 18) & ((g - b) >= 22)
+    return (~m_crimson_line) & (m_white | m_trans | m_claws)
+
+
+def _toxic_spire_bar_mask(frame_rgb):
+    """Mask bar Toxic Spire (putih terang, coklat->merah-marun translusen seiring waktu, panah netral, serta efek cakar hijau)."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    m_fish_line = (b >= 115) & ((b - g) >= 16) & (r <= 165) & (((b - r) >= 12) | ((b - g) >= 48))
+    m_white = (r >= 185) & (g >= 185) & (b >= 185) & ((mx - mn) <= 35)
+    m_trans = (r >= 70) & (r <= 155) & (g >= 28) & (g <= 140) & (b >= 28) & (b <= 135) & ((r - g) >= 10) & ((r - b) >= 16)
+    m_olive = (g >= 74) & (g <= 155) & (r >= 64) & (r <= 145) & (b >= 52) & (b <= 125) & ((g - r) >= 4) & ((g - b) >= 14)
+    m_arrow = (r >= 95) & (r <= 170) & (g >= 95) & (g <= 170) & (b >= 95) & (b <= 170) & ((mx - mn) <= 22)
+    m_claws = (g >= 105) & ((g - r) >= 18) & ((g - b) >= 22)
+    return (~m_fish_line) & (m_white | m_trans | m_olive | m_arrow | m_claws)
+
+
+def _onirifalx_bar_mask(frame_rgb):
+    """Mask bar pastel gradasi biru langit khas Onirifalx sambil mengecualikan garis/simbol hitam."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    m_black = (r <= 38) & (g <= 38) & (b <= 42)
+    m_sky = (r >= 95) & (r <= 220) & (g >= 140) & (g <= 245) & (b >= 180) & ((b - r) >= 18) & ((b - g) >= 4)
+    m_white = (r >= 210) & (g >= 220) & (b >= 225) & ((mx - mn) <= 30)
+    return (~m_black) & (m_sky | m_white)
+
+
+def _verdant_oath_bar_mask(frame_rgb):
+    """Mask bar Verdant Oath (zona tengah hijau zamrud, sayap kayu coklat/merah-flash, serta border cahaya hijau)."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    m_fish = (b >= 70) & (b <= 135) & ((b - r) >= 14) & ((b - g) >= 8) & (r < 95)
+    m_green = (g >= 32) & (b <= 22) & ((g - r) >= 14) & ((g - b) >= 24)
+    m_wing = (r >= 86) & (r <= 145) & (b >= 12) & (b <= 52) & ((r - g) >= 15) & ((r - b) >= 42)
+    m_edge = (g >= 140) & (r >= 100) & (b <= 140) & ((g - b) >= 25)
+    return (~m_fish) & (m_green | m_wing | m_edge)
+
+
+def _blade_glorp_bar_mask(frame_rgb):
+    """Mask bar Blade of Glorp (limau terang normal, bronze/zaitun gelap saat keluar/menyusut, serta inti putih laser)."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    m_fish_in = (r >= 60) & (r <= 102) & (g >= 74) & (g <= 120) & (b >= 42) & (b <= 70) & ((g - b) >= 20) & ((g - r) <= 30)
+    m_lime = (g >= 115) & ((g - b) >= 24) & (g >= r - 10)
+    m_olive = (r >= 56) & (g >= 62) & (b >= 22) & (b <= 62) & ((g - b) >= 22) & ((r - b) >= 16)
+    m_bronze = (r >= 58) & (r <= 115) & (g >= 42) & (g <= 82) & (b >= 18) & (b <= 52) & ((r - b) >= 22) & ((g - b) >= 14)
+    m_laser = (r >= 205) & (g >= 210) & (b >= 180) & ((mx - mn) <= 65)
+    return (~m_fish_in) & (m_lime | m_olive | m_bronze | m_laser)
+
+
+def _detect_masked_bar_run(bar_frame, w, mask_fn, med_w=0, last_bar_l=None, last_bar_r=None, min_bar_w=16):
+    """Detektor run bar umum berbasis mask warna + gap-bridging + skor kontinuitas/lebar."""
+    mask_bar = mask_fn(bar_frame)
+    col_bar = np.sum(mask_bar, axis=0)
+    bar_h = bar_frame.shape[0]
+    min_col_h = max(2, min(5, bar_h // 4)) if bar_h >= 8 else 2
+    raw_runs = find_row_runs(col_bar >= min_col_h, gap=2)
+    if not raw_runs:
+        return None, col_bar
+
+    wide_runs = [r for r in raw_runs if (r[1] - r[0] + 1) >= 2]
+    if wide_runs:
+        raw_runs = wide_runs
+
+    max_bridge_gap = max(10, int(round(w * 0.05)))
+    max_bar_w = max(100, int(round(w * 0.72)))
+    bridged = [list(raw_runs[0])]
+    for s, e in raw_runs[1:]:
+        prev_s, prev_e = bridged[-1]
+        gap_len = s - prev_e - 1
+        span = e - prev_s + 1
+        if gap_len <= max_bridge_gap and span <= max_bar_w and (prev_e - prev_s + 1) >= 4 and (e - s + 1) >= 4:
+            bridged[-1][1] = e
+        else:
+            bridged.append([s, e])
+
+    candidates = []
+    min_half_h = max(3, bar_h // 2)
+    for s, e in bridged:
+        rw = e - s + 1
+        if rw > max_bar_w:
+            continue
+        mass = int(np.sum(col_bar[s:e + 1]))
+        if bar_h > 4 and mass < max(4, int(rw * bar_h * 0.36)):
+            continue
+        if bar_h >= 8 and rw >= 12:
+            solid_cols = int(np.sum(col_bar[s:e + 1] >= min_half_h))
+            if solid_cols < max(4, int(rw * 0.38)):
+                continue
+        if (med_w >= min_bar_w and rw >= 8) or rw >= min_bar_w:
+            candidates.append((s, e, rw, mass))
+
+    if not candidates:
+        return None, col_bar
+
+    prev_c = ((last_bar_l + last_bar_r) / 2.0) if (last_bar_l is not None and last_bar_r is not None) else None
+
+    def _score_cand(item):
+        s, e, rw, mass = item
+        score = float(mass)
+        if med_w >= min_bar_w:
+            w_diff = abs(rw - med_w)
+            score -= w_diff * (20.0 if rw > med_w * 1.25 else 4.0)
+        if prev_c is not None:
+            score -= abs((s + e) / 2.0 - prev_c) * 3.0
+        return score
+
+    best = max(candidates, key=_score_cand)
+    return (best[0], best[1]), col_bar
+
+
+def _detect_sanguine_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi slider ikan Sanguine Spire (outline terang di dalam bar merah, fallback COLOR_FISH / chevron atas / slider luar)."""
+    scan_frame = bar_frame[2:-2] if bar_frame.shape[0] >= 12 else bar_frame
+    scan_h = scan_frame.shape[0]
+    min_col_h = max(2, min(6, int(round(scan_h * 0.25))))
+    max_fish_w = max(24, int(round(w * 0.045)))
+
+    sr = scan_frame[:, :, 0].astype(np.int16)
+    sg = scan_frame[:, :, 1].astype(np.int16)
+    sb = scan_frame[:, :, 2].astype(np.int16)
+    rim_m = (sr >= 45) & (sg >= 20) & (sb >= 20) & (np.abs(sg - sb) <= 22)
+    fx = _select_best_fish_run(np.sum(rim_m, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_col_h, gap=2, max_run_w=max_fish_w)
+    if fx >= 0:
+        return True, fx
+
+    ff, std_fx = _detect_standard_fish(bar_frame, w, last_fish_x=last_fish_x, allow_arrow_fallback=False)
+    if ff:
+        return True, std_fx
+
+    if bar_left >= 0 and bar_right >= bar_left:
+        out_red = _sanguine_bar_mask(scan_frame).copy()
+        out_red[:, max(0, bar_left - 3):min(w, bar_right + 4)] = False
+        fx_out = _select_best_fish_run(np.sum(out_red, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_col_h, gap=2, max_run_w=max_fish_w)
+        if fx_out >= 0:
+            return True, fx_out
+
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[:max(2, band_top_abs - 1)]
+        top_red = _sanguine_bar_mask(top_slice)
+        fx_top = _select_best_fish_run(np.sum(top_red, axis=0), w, last_fish_x=last_fish_x, min_col_h=2, gap=2, max_run_w=max_fish_w)
+        if fx_top >= 0:
+            return True, fx_top
+
+    return False, -1
+
+
+def _detect_rainbow_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi ikan Rainbow Cluster (slider putih vertikal di bar & ikon ikan pelangi mengambang di atas bar)."""
+    scan_frame = bar_frame[2:-2] if bar_frame.shape[0] >= 12 else bar_frame
+    scan_h = scan_frame.shape[0]
+    min_col_h = max(2, min(6, int(round(scan_h * 0.25))))
+    max_fish_w = max(24, int(round(w * 0.045)))
+
+    sr = scan_frame[:, :, 0].astype(np.int16)
+    sg = scan_frame[:, :, 1].astype(np.int16)
+    sb = scan_frame[:, :, 2].astype(np.int16)
+    smx = np.maximum(np.maximum(sr, sg), sb)
+    smn = np.minimum(np.minimum(sr, sg), sb)
+    white_slider = (smn >= 170) & ((smx - smn) <= 32)
+    fx_w = _select_best_fish_run(np.sum(white_slider, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_col_h, gap=2, max_run_w=max_fish_w)
+    if fx_w >= 0:
+        return True, fx_w
+
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[:max(2, band_top_abs - 1)]
+        top_bright = np.max(top_slice, axis=2) >= 165
+        min_top_h = max(2, top_slice.shape[0] // 5)
+        fx_top = _select_best_fish_run(np.sum(top_bright, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_top_h, gap=2, max_run_w=max(28, int(round(w * 0.05))))
+        if fx_top >= 0:
+            return True, fx_top
+
+    return _detect_standard_fish(bar_frame, w, last_fish_x=last_fish_x, allow_arrow_fallback=False)
+
+
+def _detect_toxinburst_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi slider ikan Toxinburst (COLOR_FISH di bar/track + scan atas bila tertutup efek tebasan)."""
+    ff, fx = _detect_standard_fish(bar_frame, w, last_fish_x=last_fish_x, allow_arrow_fallback=False)
+    if not ff:
+        h_f = frame_rgb.shape[0]
+        scan = frame_rgb[:max(28, h_f - 12)] if h_f > 56 else frame_rgb
+        ff, fx = _detect_standard_fish(scan, w, last_fish_x=last_fish_x, allow_arrow_fallback=False)
+    return ff, fx
+
+
+def _detect_fabulous_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi slider ikan pastel pink Fabulous Rod di dalam/luar bar & ikon ikan mengambang di atas track."""
+    scan = bar_frame[2:-2] if bar_frame.shape[0] >= 12 else bar_frame
+    min_h = max(2, min(6, int(round(scan.shape[0] * 0.25))))
+    max_w = max(24, int(round(w * 0.045)))
+    r = scan[:, :, 0].astype(np.int16)
+    g = scan[:, :, 1].astype(np.int16)
+    b = scan[:, :, 2].astype(np.int16)
+    m_pink = (r >= 185) & (g >= 145) & (g <= 216) & (b <= 234) & ((r - g) >= 24) & ((r - b) >= 8)
+    fx = _select_best_fish_run(np.sum(m_pink, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_h, gap=2, max_run_w=max_w)
+    if fx >= 0:
+        return True, fx
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[:max(2, band_top_abs - 1)]
+        tr, tg, tb = top_slice[:, :, 0].astype(np.int16), top_slice[:, :, 1].astype(np.int16), top_slice[:, :, 2].astype(np.int16)
+        m_top = (tr >= 170) & (tg >= 135) & (tb >= 145) & ((tr - tg) >= 16)
+        fx_top = _select_best_fish_run(
+            np.sum(m_top, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=max(2, top_slice.shape[0] // 5), gap=2, max_run_w=max(28, int(round(w * 0.05)))
+        )
+        if fx_top >= 0:
+            return True, fx_top
+    return _detect_standard_fish(bar_frame, w, last_fish_x=last_fish_x, allow_arrow_fallback=False)
+
+
+def _detect_evil_pitchfork_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi slider vertikal merah tua khas Evil Pitchfork dengan cadangan ikon ikan oranye di atas track."""
+    r = bar_frame[:, :, 0].astype(np.int16)
+    g = bar_frame[:, :, 1].astype(np.int16)
+    b = bar_frame[:, :, 2].astype(np.int16)
+    max_gb = np.maximum(g, b)
+    m_crimson = (r >= 70) & (g <= 35) & (b <= 35) & ((r - max_gb) >= 40)
+    min_h = max(3, bar_frame.shape[0] // 3)
+    max_w = max(18, int(round(w * 0.03)))
+    fx = _select_best_fish_run(np.sum(m_crimson, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_h, gap=1, max_run_w=max_w)
+    if fx >= 0:
+        return True, fx
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[:max(2, band_top_abs - 1)]
+        tr = top_slice[:, :, 0].astype(np.int16)
+        tg = top_slice[:, :, 1].astype(np.int16)
+        tb = top_slice[:, :, 2].astype(np.int16)
+        m_top = (tr >= 120) & ((tr - tb) >= 35) & ((tr - tg) >= 25) & (tg < 145) & (tb < 135)
+        fx_top = _select_best_fish_run(
+            np.sum(m_top, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=max(2, top_slice.shape[0] // 5), gap=2, max_run_w=max(24, int(round(w * 0.045)))
+        )
+        if fx_top >= 0:
+            return True, fx_top
+    return False, -1
+
+
+def _detect_toxic_spire_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi slider ikan Toxic Spire yang berubah warna seiring waktu (biru-abu muda -> lavender -> ungu tua)."""
+    r = bar_frame[:, :, 0].astype(np.int16)
+    g = bar_frame[:, :, 1].astype(np.int16)
+    b = bar_frame[:, :, 2].astype(np.int16)
+    m_fish = (b >= 115) & ((b - g) >= 16) & (r <= 165) & (((b - r) >= 12) | ((b - g) >= 48))
+    min_h = max(3, bar_frame.shape[0] // 3)
+    max_w = max(18, int(round(w * 0.03)))
+    fx = _select_best_fish_run(np.sum(m_fish, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_h, gap=1, max_run_w=max_w)
+    if fx >= 0:
+        return True, fx
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[:max(2, band_top_abs - 1)]
+        tr = top_slice[:, :, 0].astype(np.int16)
+        tg = top_slice[:, :, 1].astype(np.int16)
+        tb = top_slice[:, :, 2].astype(np.int16)
+        m_top = (tb >= 115) & ((tb - tg) >= 14) & ((tb - tr) >= 12) & (tr <= 155)
+        fx_top = _select_best_fish_run(
+            np.sum(m_top, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=max(2, top_slice.shape[0] // 5), gap=2, max_run_w=max(24, int(round(w * 0.045)))
+        )
+        if fx_top >= 0:
+            return True, fx_top
+    return False, -1
+
+
+def _detect_onirifalx_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi garis vertikal hitam pekat khas Onirifalx (menolak simbol sabit kecil di bar) + cadangan ikon burung hitam di atas track."""
+    r = bar_frame[:, :, 0].astype(np.int16)
+    g = bar_frame[:, :, 1].astype(np.int16)
+    b = bar_frame[:, :, 2].astype(np.int16)
+    m_black = (r <= 32) & (g <= 32) & (b <= 38)
+    min_h = max(8, int(round(bar_frame.shape[0] * 0.55)))
+    max_w = max(16, int(round(w * 0.03)))
+    fx = _select_best_fish_run(np.sum(m_black, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_h, gap=1, max_run_w=max_w)
+    if fx >= 0:
+        return True, fx
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[max(0, band_top_abs - 24):max(1, band_top_abs - 1)]
+        tr = top_slice[:, :, 0].astype(np.int16)
+        tg = top_slice[:, :, 1].astype(np.int16)
+        tb = top_slice[:, :, 2].astype(np.int16)
+        m_dove = (tr <= 36) & (tg <= 36) & (tb <= 42)
+        fx_top = _select_best_fish_run(
+            np.sum(m_dove, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=max(3, top_slice.shape[0] // 5), gap=2, max_run_w=max(24, int(round(w * 0.045)))
+        )
+        if fx_top >= 0:
+            return True, fx_top
+    return False, -1
+
+
+def _detect_verdant_oath_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi slider vertikal biru-abu khas Verdant Oath dengan cadangan ikon oranye di atas track."""
+    r = bar_frame[:, :, 0].astype(np.int16)
+    g = bar_frame[:, :, 1].astype(np.int16)
+    b = bar_frame[:, :, 2].astype(np.int16)
+    m_slate = (b >= 68) & (b <= 145) & ((b - r) >= 12) & ((b - g) >= 6) & (r <= 105)
+    min_h = max(6, int(round(bar_frame.shape[0] * 0.45)))
+    max_w = max(16, int(round(w * 0.03)))
+    fx = _select_best_fish_run(np.sum(m_slate, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_h, gap=1, max_run_w=max_w)
+    if fx >= 0:
+        return True, fx
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[max(0, band_top_abs - 22):max(1, band_top_abs - 1)]
+        tr = top_slice[:, :, 0].astype(np.int16)
+        tg = top_slice[:, :, 1].astype(np.int16)
+        tb = top_slice[:, :, 2].astype(np.int16)
+        m_orng = (tr >= 150) & ((tr - tb) >= 45) & ((tr - tg) >= 22)
+        fx_top = _select_best_fish_run(
+            np.sum(m_orng, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=max(2, top_slice.shape[0] // 5), gap=2, max_run_w=max(24, int(round(w * 0.045)))
+        )
+        if fx_top >= 0:
+            return True, fx_top
+    return False, -1
+
+
+def _detect_blade_glorp_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi slider ikan Blade of Glorp (celah gelap di dalam bar limau diprioritaskan agar kebal pet/bayangan hitam di track)."""
+    r = bar_frame[:, :, 0].astype(np.int16)
+    g = bar_frame[:, :, 1].astype(np.int16)
+    b = bar_frame[:, :, 2].astype(np.int16)
+    min_h = max(6, int(round(bar_frame.shape[0] * 0.42)))
+    max_w = max(14, int(round(w * 0.025)))
+
+    # 1. Prioritaskan celah gelap di dalam rentang bar pemain [bar_left..bar_right] (gap=3 untuk menembus kilatan slash tipis)
+    if bar_left >= 0 and bar_right >= bar_left:
+        xl = max(0, int(bar_left) + 2)
+        xr = min(w, int(bar_right) - 1)
+        if xr > xl:
+            col_in = np.zeros(w, dtype=np.int16)
+            m_in = (r[:, xl:xr] <= 105) & (g[:, xl:xr] <= 122) & (b[:, xl:xr] >= 42) & (b[:, xl:xr] <= 72) & ((g[:, xl:xr] - b[:, xl:xr]) >= 14)
+            col_in[xl:xr] = np.sum(m_in, axis=0)
+            fx_in = _select_best_fish_run(col_in, w, last_fish_x=last_fish_x, min_col_h=min_h, gap=3, max_run_w=max_w)
+            if fx_in >= 0:
+                return True, fx_in
+
+    # 2. Garis gelap sempit pada track/bronze bar (batasi max_run_w=12 agar menolak siluet pet/batu >= 15px)
+    m_dark_line = (r <= 51) & (g <= 53) & (b <= 53)
+    fx_dark = _select_best_fish_run(np.sum(m_dark_line, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_h, gap=1, max_run_w=12)
+    if fx_dark >= 0:
+        return True, fx_dark
+
+    # 3. Cadangan ikon ikan oranye/hijau alien tepat di atas track
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[max(0, band_top_abs - 24):max(1, band_top_abs - 1)]
+        tr = top_slice[:, :, 0].astype(np.int16)
+        tg = top_slice[:, :, 1].astype(np.int16)
+        tb = top_slice[:, :, 2].astype(np.int16)
+        m_icon = ((tr >= 145) & ((tr - tb) >= 40) & ((tr - tg) >= 20)) | ((tg >= 135) & ((tg - tb) >= 28) & ((tg - tr) >= 8))
+        fx_top = _select_best_fish_run(
+            np.sum(m_icon, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=max(2, top_slice.shape[0] // 5), gap=2, max_run_w=max(24, int(round(w * 0.045)))
+        )
+        if fx_top >= 0:
+            return True, fx_top
+    return False, -1
+

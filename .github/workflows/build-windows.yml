@@ -1,0 +1,87 @@
+name: Build Windows Executable & Run Tests
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-linux:
+    name: Linux Tests (X11 / Xvfb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system & Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb wmctrl x11-utils xdotool libxkbcommon-x11-0 libxcb-xinerama0
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile check & run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m py_compile main.py $(find fischflow tools tests -name '*.py' | sort)
+          xvfb-run -a python -m unittest discover -s tests -p "test_*.py"
+
+  build-windows:
+    name: Windows Tests & Build FischFlow.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run Windows unit test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m unittest discover -s tests -p "test_*.py"
+
+      - name: Build standalone FischFlow.exe
+        run: |
+          pyinstaller FischFlow.spec --noconfirm
+
+      - name: Smoke-test FischFlow.exe
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath .\dist\FischFlow.exe -ArgumentList '--check' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "FischFlow.exe --check exited with $($proc.ExitCode)" }
+          if (Test-Path .\dist\fischflow_crash.log) {
+            Get-Content .\dist\fischflow_crash.log
+            throw "Unexpected fischflow_crash.log generated"
+          }
+
+      - name: Upload FischFlow.exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FischFlow-Windows-x64
+          path: dist/FischFlow.exe
+          if-no-files-found: error
+
+      - name: Attach FischFlow.exe to GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/FischFlow.exe

@@ -1,0 +1,52 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments & packaging
+.venv/
+venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Caches & test artifacts
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local user settings, logs & debug captures
+fischflow_settings.json
+settings.json
+user_settings.json
+*.tmp
+*.log
+debug_*.png
+screenshot*.png
+
+# Secrets & environment files
+.env
+.env.*
+*.key
+*.pem
+*secret*
+*token*
+
+# Editor / workspace / OS metadata
+.omop/
+.claude/
+.gemini/
+.cursor/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

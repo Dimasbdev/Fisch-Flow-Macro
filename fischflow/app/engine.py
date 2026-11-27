@@ -1,0 +1,655 @@
+"""
+Unified Fishing Engine for FischFlow.
+Shares a single, thread-safe execution loop across CLI and GUI with built-in
+safety handlers: Focus Guard, pre-start rod check, anti-stuck input release,
+display/window resync, and consecutive-failure disconnect guard.
+"""
+
+import threading
+import time
+from pynput import mouse
+from pynput.keyboard import Key
+
+from fischflow.core import config
+from fischflow.core.controller import ensure_safe_cast_cursor, release_all_inputs
+from fischflow.platform import inspect_display_environment, is_roblox_focused, detect_roblox_window
+from fischflow.core.rods import resolve_rod_name
+
+
+class FishingEngine:
+    def __init__(
+        self,
+        host,
+        on_status=None,
+        on_state=None,
+        on_stats=None,
+        on_log=None,
+        on_vision=None,
+        on_display=None,
+    ):
+        self.host = host
+        self._on_status = on_status or (lambda status, color: None)
+        self._on_state = on_state or (lambda state: None)
+        self._on_stats = on_stats or (lambda cycles, catches, fails: None)
+        self._on_log = on_log or (lambda msg: None)
+        self._on_vision = on_vision or (lambda info: None)
+        self._on_display = on_display or (lambda env: None)
+
+        self._lock = threading.RLock()
+        self._last_vision_emit = 0.0
+        self._last_emitted_active = None
+        self._last_focus_check = 0.0
+        self._waiting_for_focus_until = 0.0
+        self._last_equipped_slot = None
+        self._roblox_window_present = False
+        self.consecutive_fails = 0
+        self.last_display_env = None
+
+    def _sleep_interruptible(self, duration, require_running=False):
+        deadline = time.perf_counter() + max(0.0, float(duration))
+        while not self.host.stop_requested:
+            if require_running and not self.host.running:
+                break
+            rem = deadline - time.perf_counter()
+            if rem <= 0.0:
+                break
+            time.sleep(min(0.03, rem))
+
+    def _emit_vision_throttled(self, info):
+        now = time.perf_counter()
+        cur_active = bool(info.get("active", False)) if info else False
+        if cur_active != self._last_emitted_active or (now - self._last_vision_emit) >= 0.033:
+            self._last_emitted_active = cur_active
+            self._last_vision_emit = now
+            self._on_vision(info)
+
+    def _fail_count_attr(self):
+        return "cast_fail_count" if hasattr(self.host, "cast_fail_count") else "fail_count"
+
+    def _get_fail_count(self):
+        return int(getattr(self.host, self._fail_count_attr(), 0))
+
+    def _set_fail_count(self, val):
+        setattr(self.host, self._fail_count_attr(), int(val))
+
+    def release_all_inputs(self):
+        release_all_inputs(
+            reel_ctrl=getattr(self.host, "reel_ctrl", None),
+            bellona_ctrl=getattr(self.host, "bellona_ctrl", None),
+            fairy_ctrl=getattr(self.host, "fairy_ctrl", None),
+            mouse_ctrl=getattr(self.host, "mouse_ctrl", None),
+            kb_ctrl=getattr(self.host, "kb_ctrl", None),
+        )
+
+    @staticmethod
+    def _env_signature(env):
+        if not isinstance(env, dict):
+            return None
+        return (
+            bool(env.get("roblox_found", False)),
+            int(env.get("width", 0) or 0),
+            int(env.get("height", 0) or 0),
+            int(env.get("window_x", 0) or 0),
+            int(env.get("window_y", 0) or 0),
+            bool(env.get("is_fullscreen", False)),
+            int(env.get("scale_pct", 100) or 100),
+        )
+
+    def check_display_environment(self):
+        """Inspect Roblox window, resolution, fullscreen state, and display scaling."""
+        env = inspect_display_environment()
+        self.last_display_env = env
+        self._roblox_window_present = bool(env.get("roblox_found", False))
+        if env.get("width") and env.get("height"):
+            self.host.vision.update_resolution(
+                env["width"],
+                env["height"],
+                env.get("window_x", 0),
+                env.get("window_y", 0),
+            )
+        self._on_display(env)
+        return env
+
+    def sync_display_if_changed(self):
+        """Poll display/window state and update config, overlays, and GUI badge when geometry/fullscreen changes."""
+        env = inspect_display_environment()
+        prev_sig = self._env_signature(self.last_display_env)
+        cur_sig = self._env_signature(env)
+        if cur_sig != prev_sig:
+            self.last_display_env = env
+            self._roblox_window_present = bool(env.get("roblox_found", False))
+            if env.get("width") and env.get("height"):
+                self.host.vision.update_resolution(
+                    env["width"],
+                    env["height"],
+                    env.get("window_x", 0),
+                    env.get("window_y", 0),
+                )
+            self._on_display(env)
+            return True
+        return False
+
+    def _check_focus_guard(self, force=False):
+        """
+        Pause cleanly if Focus Guard is enabled and Roblox lost active window focus.
+        Only enforces when a Roblox window was detected at start (avoids false positives in headless runs).
+        """
+        if not getattr(config, "FOCUS_GUARD_ENABLED", True):
+            return False
+        if not self._roblox_window_present:
+            return False
+        now = time.perf_counter()
+        if not force and (now - self._last_focus_check) < 0.25:
+            return False
+        self._last_focus_check = now
+        focused = is_roblox_focused()
+        if focused is False:
+            self._on_log("[!] Focus Guard: Roblox lost focus — releasing inputs & pausing.")
+            self.pause_macro(state_text="Paused (Focus Lost)")
+            return True
+        return False
+
+    def initial_equip_rod(self):
+        """
+        Prepare rod on start without blindly toggling Slot 1.
+        Requires the user to hold/equip their rod beforehand unless AUTO_EQUIP_ON_START is explicitly enabled.
+        """
+        self.host.mouse_ctrl.release(mouse.Button.left)
+        self.host.mouse_ctrl.release(mouse.Button.right)
+        time.sleep(0.05)
+
+        if not getattr(config, "AUTO_EQUIP_ON_START", False):
+            self.host.rod_equipped_once = True
+            return
+
+        slot_key = str(getattr(config, "ROD_SLOT_KEY", "1")).strip()
+        if slot_key == "1" and self.host.vision.is_hotbar_slot_equipped(1):
+            self._on_log("[*] Hotbar Slot 1 is already active.")
+        elif slot_key:
+            self.host.kb_ctrl.press(slot_key)
+            time.sleep(0.05)
+            self.host.kb_ctrl.release(slot_key)
+            time.sleep(0.45)
+        self.host.rod_equipped_once = True
+
+    def verify_rod_equipped_preflight(self):
+        """
+        Check hotbar state before starting. If the Roblox hotbar is clearly visible
+        and NO slot is selected, warn and block start so the user equips their rod first.
+        """
+        self._last_equipped_slot = None
+        if not getattr(config, "REQUIRE_EQUIPPED_ROD", True):
+            return True
+        detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
+        if not callable(detect_fn):
+            return True
+        try:
+            hb = detect_fn()
+        except Exception:
+            return True
+        if isinstance(hb, dict) and hb.get("hotbar_visible") and not hb.get("any_equipped"):
+            self._on_log("[!] Equip/hold your fishing rod first before starting FischFlow!")
+            self._on_status("PAUSED", "#f59e0b")
+            self._on_state("Equip Rod First")
+            return False
+        if isinstance(hb, dict) and hb.get("any_equipped") and hb.get("equipped_slot"):
+            self._last_equipped_slot = str(hb["equipped_slot"])
+            self._on_log(f"[*] Rod equipped in hotbar slot {hb['equipped_slot']}.")
+        else:
+            self._on_log("[*] Ensure your fishing rod is held in hand before casting.")
+        return True
+
+    def start_macro(self):
+        with self._lock:
+            if self.host.running:
+                return
+            env = self.check_display_environment()
+            self._on_log(f"[*] Display check: {env['summary']}")
+            for warn in env.get("warnings", []):
+                self._on_log(f"[!] {warn}")
+
+            if not self.verify_rod_equipped_preflight():
+                return
+
+            self.consecutive_fails = 0
+            self.host.running = True
+            self._last_focus_check = time.perf_counter()
+            self._waiting_for_focus_until = 0.0
+            self._on_status("RUNNING", "#10b981")
+
+            if self._roblox_window_present and getattr(config, "FOCUS_GUARD_ENABLED", True):
+                if is_roblox_focused() is False:
+                    self._waiting_for_focus_until = time.perf_counter() + 5.0
+                    self._on_state("Focus Roblox Window")
+                    self._on_log("[*] Click the Roblox window within 5s to begin (Focus Guard active).")
+                else:
+                    self._on_state("Casting")
+            else:
+                self._on_state("Casting")
+
+            self._on_log("[+] FischFlow RUNNING.")
+
+            if getattr(config, "AUTO_ZOOM_CAMERA", False) and not self.host.rod_equipped_once:
+                self.auto_zoom_camera()
+
+            if not self.host.rod_equipped_once:
+                self.initial_equip_rod()
+
+    def pause_macro(self, state_text="Idle / Paused"):
+        with self._lock:
+            was_running = self.host.running
+            self.host.running = False
+            self._waiting_for_focus_until = 0.0
+            self.release_all_inputs()
+            if was_running or state_text != "Idle / Paused":
+                self._on_status("PAUSED", "#f59e0b")
+                self._on_state(state_text)
+                if state_text == "Idle / Paused":
+                    self._on_log("[||] FischFlow PAUSED.")
+
+    def toggle_run(self):
+        with self._lock:
+            if self.host.running:
+                self.pause_macro()
+            else:
+                self.start_macro()
+
+    def stop_macro(self):
+        with self._lock:
+            self.host.running = False
+            self.host.stop_requested = True
+            self._waiting_for_focus_until = 0.0
+            self.release_all_inputs()
+            self._on_status("STOPPED", "#ef4444")
+            self._on_state("Idle / Paused")
+            self._on_log("[!] FischFlow STOPPED.")
+
+    def auto_zoom_camera(self):
+        self._on_log("[*] Adjusting camera zoom...")
+        for _ in range(20):
+            self.host.mouse_ctrl.scroll(0, 1)
+            time.sleep(0.025)
+        time.sleep(0.05)
+        self.host.mouse_ctrl.scroll(0, -1)
+        time.sleep(0.2)
+
+    def force_unstick_recovery(self):
+        self._on_state("Unsticking")
+        fails = self._get_fail_count()
+        self._on_log(f"[!] Unstick Recovery ({fails}x consecutive failures)...")
+        self.host.mouse_ctrl.release(mouse.Button.left)
+        self.host.mouse_ctrl.release(mouse.Button.right)
+        time.sleep(0.12)
+
+        if self.host.vision.is_pause_menu_open():
+            self.host.kb_ctrl.press(Key.esc)
+            time.sleep(0.04)
+            self.host.kb_ctrl.release(Key.esc)
+            time.sleep(0.15)
+
+        detected_slot = str(self._last_equipped_slot).strip() if self._last_equipped_slot else ""
+        if detected_slot:
+            slot_key = detected_slot
+        elif getattr(config, "AUTO_EQUIP_ON_START", False):
+            slot_key = str(getattr(config, "ROD_SLOT_KEY", "1")).strip()
+        else:
+            slot_key = ""
+
+        if slot_key:
+            swapped_to_bag = False
+            bag_key = str(getattr(config, "BAG_SLOT_KEY", "") or "").strip()
+            if bag_key and bag_key != slot_key:
+                self.host.kb_ctrl.press(bag_key)
+                time.sleep(0.05)
+                self.host.kb_ctrl.release(bag_key)
+                time.sleep(config.SLOT_SWAP_DELAY_1)
+                swapped_to_bag = True
+
+            is_equipped_now = False
+            if not swapped_to_bag:
+                detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
+                hb = None
+                if callable(detect_fn):
+                    try:
+                        hb = detect_fn()
+                    except Exception:
+                        hb = None
+                if isinstance(hb, dict) and hb.get("hotbar_visible"):
+                    is_equipped_now = str(hb.get("equipped_slot") or "").strip() == slot_key
+                elif slot_key.isdigit():
+                    is_equipped_now = bool(self.host.vision.is_hotbar_slot_equipped(int(slot_key)))
+
+            if is_equipped_now:
+                self.host.kb_ctrl.press(slot_key)
+                time.sleep(0.05)
+                self.host.kb_ctrl.release(slot_key)
+                time.sleep(0.18)
+
+            self.host.kb_ctrl.press(slot_key)
+            time.sleep(0.05)
+            self.host.kb_ctrl.release(slot_key)
+            time.sleep(config.SLOT_SWAP_DELAY_2)
+
+        ensure_safe_cast_cursor(self.host.mouse_ctrl)
+        self.host.mouse_ctrl.click(mouse.Button.left)
+        time.sleep(0.3)
+
+        self._set_fail_count(0)
+
+    def cast_rod(self):
+        if ensure_safe_cast_cursor(self.host.mouse_ctrl):
+            time.sleep(0.05)
+
+        was_running = bool(self.host.running)
+        self.host.mouse_ctrl.press(mouse.Button.left)
+        try:
+            self._sleep_interruptible(config.CAST_HOLD_DURATION, require_running=was_running)
+        finally:
+            self.host.mouse_ctrl.release(mouse.Button.left)
+
+        if was_running and (not self.host.running or self.host.stop_requested):
+            return
+
+        bobber_delay = (
+            min(0.25, config.BOBBER_WAIT_DELAY)
+            if getattr(config, "NO_SHAKE", False)
+            else config.BOBBER_WAIT_DELAY
+        )
+        self._sleep_interruptible(bobber_delay, require_running=was_running)
+
+    def shake_loop(self):
+        start_time = time.time()
+        active_streak = 0
+        no_shake = getattr(config, "NO_SHAKE", False)
+
+        while self.host.running and not self.host.stop_requested:
+            if self._check_focus_guard():
+                return False
+
+            frame = self.host.vision.grab_frame(special_rod=self.host.special_rod)
+            info = self.host.vision.detect_bar_and_fish(frame, special_rod=self.host.special_rod)
+            self._emit_vision_throttled(info)
+
+            if info["active"]:
+                active_streak += 1
+                if active_streak >= (1 if no_shake else 2):
+                    return True
+            else:
+                active_streak = 0
+
+            if (time.time() - start_time) > config.SHAKE_TIMEOUT:
+                return False
+
+            if not no_shake:
+                self.host.kb_ctrl.press(Key.enter)
+                self.host.kb_ctrl.release(Key.enter)
+                time.sleep(config.SHAKE_SPAM_INTERVAL)
+            else:
+                time.sleep(0.015)
+
+        return False
+
+    def minigame_loop(self):
+        self.host.reel_ctrl.reset()
+        self.host.vision.reset()
+        canonical_rod = resolve_rod_name(self.host.special_rod)
+        is_bellona = (canonical_rod == "Bellona's Waraxe")
+        is_fairy = (canonical_rod == "Black Fairy")
+        is_pinion = (canonical_rod == "Pinions Aria")
+
+        if is_bellona:
+            self.host.bellona_ctrl.reset()
+            bel_no_strong = 0
+            minigame_lost = 0
+        if is_fairy:
+            self.host.fairy_ctrl.reset()
+
+        bar_lost_time = None
+        no_bar_time = None
+        minigame_start_time = time.time()
+        minigame_timed_out = False
+        prev_res = False
+        active_frames = 0
+        prev_loop_t0 = None
+        ema_dt = 1.0 / 120.0
+        loop_fps = 120.0
+
+        try:
+            while self.host.running and not self.host.stop_requested:
+                loop_t0 = time.perf_counter()
+                if prev_loop_t0 is not None:
+                    dt_loop = loop_t0 - prev_loop_t0
+                    if 0.0001 < dt_loop < 0.25:
+                        ema_dt = 0.85 * ema_dt + 0.15 * dt_loop
+                        loop_fps = 1.0 / ema_dt
+                prev_loop_t0 = loop_t0
+
+                if self._check_focus_guard():
+                    break
+
+                if (time.time() - minigame_start_time) > getattr(config, "MINIGAME_TIMEOUT", 50.0):
+                    self._on_log(f"[-] Failsafe: Minigame timeout (exceeded {getattr(config, 'MINIGAME_TIMEOUT', 50.0)}s).")
+                    minigame_timed_out = True
+                    break
+
+                if is_fairy:
+                    frame, note_frame = self.host.vision.grab_fairy_combined()
+                else:
+                    note_frame = None
+                    frame = self.host.vision.grab_frame(special_rod=self.host.special_rod)
+
+                info = self.host.vision.detect_bar_and_fish(
+                    frame,
+                    special_rod=self.host.special_rod,
+                    note_frame_rgb=note_frame,
+                )
+                if isinstance(info, dict):
+                    info["fps"] = loop_fps
+                self._emit_vision_throttled(info)
+
+                if is_bellona:
+                    bel_res = info.get("bel_res", 2 if info.get("active") else 0)
+                    if bel_res == 2:
+                        bel_no_strong = 0
+                    else:
+                        bel_no_strong += 1
+
+                    if bel_res == 0:
+                        minigame_lost += 1
+                        if minigame_lost == 1:
+                            self.host.bellona_ctrl.release()
+                        if minigame_lost >= getattr(config, "BELLONA_FAILSAFE_LOST", 8):
+                            break
+                        rem = 0.003 - (time.perf_counter() - loop_t0)
+                        if rem > 0.0005:
+                            time.sleep(rem)
+                        continue
+
+                    minigame_lost = 0
+                    if bel_no_strong >= getattr(config, "BELLONA_FAILSAFE_NO_STRONG", 150):
+                        self.host.bellona_ctrl.release()
+                        break
+
+                    self.host.bellona_ctrl.update(info)
+                    active_frames += 1
+                    rem = 0.003 - (time.perf_counter() - loop_t0)
+                    if rem > 0.0005:
+                        time.sleep(rem)
+                    continue
+
+                if not info["active"]:
+                    if bar_lost_time is None:
+                        bar_lost_time = time.time()
+                    elif (time.time() - bar_lost_time) >= getattr(config, "BAR_LOST_TIMEOUT", 0.75):
+                        break
+                else:
+                    bar_lost_time = None
+                    active_frames += 1
+
+                if not info.get("bar_found", False) and not info.get("fairy_active", False) and not info.get("is_resonance", False):
+                    if no_bar_time is None:
+                        no_bar_time = time.time()
+                    elif (time.time() - no_bar_time) >= getattr(config, "NO_BAR_TIMEOUT", 2.0):
+                        self._on_log(f"[-] Failsafe: Bar not detected for > {getattr(config, 'NO_BAR_TIMEOUT', 2.0)}s.")
+                        break
+                else:
+                    no_bar_time = None
+
+                if is_fairy:
+                    prev_press = self.host.fairy_ctrl.press_count
+                    self.host.fairy_ctrl.update(info)
+                    if self.host.fairy_ctrl.press_count > prev_press:
+                        k_name = getattr(self.host.fairy_ctrl, "key_name", "key").upper()
+                        self._on_log(f"[!] Black Fairy: Ability Key ({k_name}) actuated ({self.host.fairy_ctrl.key_ms}ms)")
+
+                if is_pinion:
+                    cur_res = info.get("is_resonance", False)
+                    if cur_res and not prev_res:
+                        self._on_log("[!] Pinions Aria: Resonance active (dual-note lock).")
+                    elif not cur_res and prev_res:
+                        self._on_log("[*] Pinions Aria: Exited Resonance.")
+                    prev_res = cur_res
+
+                target = info.get("target_x", info.get("fish_x", -1))
+                if target < 0:
+                    target = info.get("fish_x", -1)
+
+                if info["bar_found"] and target >= 0:
+                    self.host.reel_ctrl.update(
+                        info["bar_center"],
+                        target,
+                        info["frame_width"],
+                        bar_left=info.get("bar_left", -1),
+                        bar_right=info.get("bar_right", -1),
+                        special_rod=self.host.special_rod,
+                        is_note=info.get("is_note", False),
+                    )
+                else:
+                    self.host.reel_ctrl.release()
+
+                rem = 0.008 - (time.perf_counter() - loop_t0)
+                if rem > 0.0005:
+                    time.sleep(rem)
+        finally:
+            self.release_all_inputs()
+
+        if minigame_timed_out:
+            return False
+        return active_frames >= 5
+
+    def run_loop(self):
+        last_idle_sync_t = time.perf_counter()
+        try:
+            while not self.host.stop_requested:
+                if not self.host.running:
+                    now = time.perf_counter()
+                    if (now - last_idle_sync_t) >= 1.2:
+                        last_idle_sync_t = now
+                        try:
+                            self.sync_display_if_changed()
+                        except Exception:
+                            pass
+                    time.sleep(0.1)
+                    continue
+                last_idle_sync_t = time.perf_counter()
+
+                if self._waiting_for_focus_until > 0.0:
+                    focused = is_roblox_focused()
+                    if focused is True or focused is None:
+                        self._waiting_for_focus_until = 0.0
+                    elif time.perf_counter() >= self._waiting_for_focus_until:
+                        self._waiting_for_focus_until = 0.0
+                        self._on_log("[!] Focus Guard: Roblox window was not focused in time — pausing.")
+                        self.pause_macro(state_text="Paused (Focus Lost)")
+                        continue
+                    else:
+                        time.sleep(0.1)
+                        continue
+
+                if self._check_focus_guard(force=True):
+                    continue
+
+                # Window-closed / crash guard
+                if self._roblox_window_present and detect_roblox_window() is None:
+                    self._on_log("[!] Safety Pause: Roblox window disappeared.")
+                    self.pause_macro(state_text="Paused (Window Closed)")
+                    continue
+
+                # Consecutive-fail disconnect / no-water guard
+                max_fails = getattr(config, "MAX_CONSECUTIVE_FAILS", 6)
+                if self.consecutive_fails >= max_fails:
+                    self._on_log(
+                        f"[!] Safety Pause: {self.consecutive_fails} consecutive failures — check connection, bait, or water view."
+                    )
+                    self.pause_macro(state_text="Safety Pause")
+                    continue
+
+                if self._get_fail_count() >= getattr(config, "UNSTICK_AFTER", 2):
+                    self.force_unstick_recovery()
+                    if not self.host.running:
+                        continue
+
+                self.host.cycle_count += 1
+                self._on_stats(self.host.cycle_count, self.host.catch_count, self._get_fail_count())
+                self._on_log(f"\n--- Cycle #{self.host.cycle_count} started ---")
+
+                self._on_state("Casting")
+                self._on_log("[*] Casting rod...")
+                self.cast_rod()
+                if not self.host.running:
+                    continue
+
+                if getattr(config, "NO_SHAKE", False):
+                    self._on_state("Waiting for Bite")
+                    self._on_log("[*] Waiting for bite (No Shake)...")
+                else:
+                    self._on_state("Fase Shake")
+                    self._on_log("[*] Shaking (Enter spam)...")
+
+                hit = self.shake_loop()
+                if not self.host.running:
+                    continue
+
+                if not hit:
+                    new_f = self._get_fail_count() + 1
+                    self._set_fail_count(new_f)
+                    self.consecutive_fails += 1
+                    self._on_stats(self.host.cycle_count, self.host.catch_count, new_f)
+                    self._on_log(f"[-] Shake timeout / no bite (Fail #{new_f}).")
+
+                    if self.host.vision.is_pause_menu_open():
+                        self.host.kb_ctrl.press(Key.esc)
+                        time.sleep(0.04)
+                        self.host.kb_ctrl.release(Key.esc)
+                        time.sleep(0.12)
+
+                    ensure_safe_cast_cursor(self.host.mouse_ctrl)
+                    self.host.mouse_ctrl.click(mouse.Button.left)
+                    time.sleep(0.3)
+                    continue
+
+                self._on_state("Playing minigame")
+                self._on_log("[!] Strike! Minigame active...")
+                self._set_fail_count(0)
+
+                success = self.minigame_loop()
+                if not self.host.running:
+                    continue
+
+                if success:
+                    self.host.catch_count += 1
+                    self._set_fail_count(0)
+                    self.consecutive_fails = 0
+                    self._on_stats(self.host.cycle_count, self.host.catch_count, 0)
+                    self._on_log(f"[+] Catch #{self.host.catch_count} succeeded!")
+                else:
+                    new_f = self._get_fail_count() + 1
+                    self._set_fail_count(new_f)
+                    self.consecutive_fails += 1
+                    self._on_stats(self.host.cycle_count, self.host.catch_count, new_f)
+                    self._on_log(f"[-] Minigame lost / interrupted (Fail #{new_f}).")
+
+                self._on_state("Restarting")
+                self._sleep_interruptible(config.RESTART_DELAY, require_running=True)
+        finally:
+            self.release_all_inputs()

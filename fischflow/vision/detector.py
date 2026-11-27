@@ -1,0 +1,1293 @@
+"""
+FischFlow Computer Vision Facade & GameVision Orchestrator.
+Re-exports all modular rod detectors from `vision_modules/` and provides `GameVision`
+for unified frame capture, multi-rod detection dispatch, pause menu & hotbar inspection.
+"""
+
+import threading
+import time
+import cv2
+import numpy as np
+import mss
+from fischflow.core import config
+from fischflow.core.rods import resolve_rod_name
+
+from .common import (
+    parse_color_list,
+    rod_cap,
+    find_row_runs,
+    merge_runs,
+    _select_best_fish_run,
+    _neutral_white_mask,
+    create_multi_color_mask,
+)
+from .standard import (
+    _detect_standard_bar,
+    _detect_standard_fish,
+)
+from .themed_rods import (
+    _ruinous_bar_mask,
+    _detect_ruinous_bar,
+    _sanguine_bar_mask,
+    _rainbow_bar_mask,
+    _toxinburst_bar_mask,
+    _fabulous_bar_mask,
+    _evil_pitchfork_bar_mask,
+    _toxic_spire_bar_mask,
+    _onirifalx_bar_mask,
+    _verdant_oath_bar_mask,
+    _blade_glorp_bar_mask,
+    _detect_masked_bar_run,
+    _detect_sanguine_fish,
+    _detect_rainbow_fish,
+    _detect_toxinburst_fish,
+    _detect_fabulous_fish,
+    _detect_evil_pitchfork_fish,
+    _detect_toxic_spire_fish,
+    _detect_onirifalx_fish,
+    _detect_verdant_oath_fish,
+    _detect_blade_glorp_fish,
+)
+from .tryhard import (
+    try_track_px,
+    try_track_at,
+    try_gap_bright,
+    try_fish_line_at,
+    tryhard_scan,
+)
+from .pinion import (
+    note_hold_zone,
+    read_pinion_progress,
+    pin_marker_x,
+    pinion_scan,
+    NoteScanner,
+    PinionPlanner,
+    detect_pinions,
+)
+from .astraeus import detect_astraeus
+from .bellona import detect_bellona, BellonaScanner
+from .black_fairy import (
+    FairyScanner,
+    fairy_cross_at,
+    fairy_lw_push,
+    fairy_lw_get,
+    fairy_lw_clear,
+    fairy_lines,
+    detect_black_fairy,
+)
+
+# Declarative table of themed bar+fish detectors handled by GameVision._detect_themed_bar_rod
+_THEMED_ROD_SPECS = {
+    "Sanguine Spire": (_sanguine_bar_mask, _detect_sanguine_fish, 16),
+    "Rainbow Cluster": (_rainbow_bar_mask, _detect_rainbow_fish, 16),
+    "Toxinburst": (_toxinburst_bar_mask, _detect_toxinburst_fish, 16),
+    "Fabulous Rod": (_fabulous_bar_mask, _detect_fabulous_fish, 16),
+    "Evil Pitchfork": (_evil_pitchfork_bar_mask, _detect_evil_pitchfork_fish, 24),
+    "Toxic Spire": (_toxic_spire_bar_mask, _detect_toxic_spire_fish, 24),
+    "Onirifalx": (_onirifalx_bar_mask, _detect_onirifalx_fish, 24),
+    "Verdant Oath": (_verdant_oath_bar_mask, _detect_verdant_oath_fish, 24),
+    "Blade of Glorp": (_blade_glorp_bar_mask, _detect_blade_glorp_fish, 24),
+}
+
+
+_UNSET = object()
+
+
+class GameVision:
+    def __init__(self, screen_width=None, screen_height=None):
+        if screen_width is not None and screen_height is not None:
+            config.update_screen_resolution(screen_width, screen_height)
+        self._sct_lock = threading.Lock()
+        self._sct_local = threading.local()
+        self._sct_gen = 0
+        self._sct_instances = []
+        self._sct_override = _UNSET
+        self.monitor = config.MONITOR_BAR
+        self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
+        self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
+        self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
+        self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
+        self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
+        self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
+        self.last_fish_x = -1
+        self.fairy_fish_age = 0
+        self.astraeus_bar_widths = []
+        self.last_astraeus_bar_width = -1
+        self.tryhard_bar_widths = []
+        self.standard_bar_widths = []
+        self.pinion_planner = PinionPlanner(getattr(config, "SCREEN_WIDTH", 1920), getattr(config, "SCREEN_HEIGHT", 1080))
+        self.note_scanner = NoteScanner()
+        self.bellona_scanner = BellonaScanner()
+        self.fairy_scanner = FairyScanner(
+            getattr(config, "SCREEN_WIDTH", 1920),
+            getattr(config, "SCREEN_HEIGHT", 1080),
+            getattr(config, "FAIRY_KEY_MS", 0),
+            check_maroon=getattr(config, "FAIRY_CHECK_MAROON", False),
+        )
+        self.cached_note_frame = None
+        self.last_note_capture_time = 0.0
+        self.last_fairy_bar_l = None
+        self.last_fairy_bar_w = None
+        self.last_fairy_bar_age = 0
+        self.last_tryhard_bar_l = None
+        self.last_tryhard_bar_r = None
+        self.last_tryhard_age = 0
+        self.tryhard_fish_age = 0
+        self.last_std_bar_l = None
+        self.last_std_bar_r = None
+        self.last_std_bar_age = 0
+        self.std_fish_age = 0
+        self.astraeus_fish_age = 0
+        self.last_astraeus_bar_l = None
+        self.last_astraeus_bar_r = None
+        self.last_astraeus_bar_age = 0
+        self.last_ruinous_bar_l = None
+        self.last_ruinous_bar_r = None
+        self.last_ruinous_bar_age = 0
+        self.ruinous_fish_age = 0
+        self.ruinous_active = False
+        self._std_band = None
+        self._ruinous_band = None
+        self._themed_state = {}
+
+    def update_resolution(self, width, height, window_x=0, window_y=0):
+        """Update target screen/window resolution and synchronize all monitor regions."""
+        res = config.update_screen_resolution(width, height, window_x, window_y)
+        self.monitor = config.MONITOR_BAR
+        self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
+        self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
+        self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
+        self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
+        self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
+        self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
+        if hasattr(self, "fairy_scanner") and self.fairy_scanner:
+            self.fairy_scanner.screen_width = width
+            self.fairy_scanner.screen_height = height
+            self.fairy_scanner.reset()
+        if hasattr(self, "pinion_planner") and self.pinion_planner:
+            self.pinion_planner.screen_width = width
+            self.pinion_planner.screen_height = height
+        return res
+
+    def auto_detect_resolution(self):
+        """Detect game window automatically and adjust all capture regions."""
+        win = config.auto_detect_resolution(update_config=True)
+        if win:
+            self.update_resolution(win["width"], win["height"], win.get("x", 0), win.get("y", 0))
+        return win
+
+    def reset(self):
+        """Reset all per-minigame vision state and width buffers."""
+        self.last_fish_x = -1
+        self.fairy_fish_age = 0
+        self.astraeus_bar_widths.clear()
+        self.last_astraeus_bar_width = -1
+        self.tryhard_bar_widths.clear()
+        self.standard_bar_widths.clear()
+        self.pinion_planner.reset()
+        self.note_scanner.reset()
+        self.bellona_scanner.reset()
+        self.fairy_scanner.reset()
+        fairy_lw_clear()
+        self.cached_note_frame = None
+        self.last_note_capture_time = 0.0
+        self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
+        self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
+        self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
+        self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
+        self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
+        self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
+        self.last_fairy_bar_l = None
+        self.last_fairy_bar_w = None
+        self.last_fairy_bar_age = 0
+        self.last_tryhard_bar_l = None
+        self.last_tryhard_bar_r = None
+        self.last_tryhard_age = 0
+        self.tryhard_fish_age = 0
+        self.last_std_bar_l = None
+        self.last_std_bar_r = None
+        self.last_std_bar_age = 0
+        self.std_fish_age = 0
+        self.astraeus_fish_age = 0
+        self.last_astraeus_bar_l = None
+        self.last_astraeus_bar_r = None
+        self.last_astraeus_bar_age = 0
+        self.last_ruinous_bar_l = None
+        self.last_ruinous_bar_r = None
+        self.last_ruinous_bar_age = 0
+        self.ruinous_fish_age = 0
+        self.ruinous_active = False
+        self._std_band = None
+        self._ruinous_band = None
+        self._themed_state.clear()
+
+    @property
+    def sct(self):
+        override = self._sct_override
+        if override is not _UNSET:
+            return override
+        local = self._sct_local
+        gen = self._sct_gen
+        inst = getattr(local, "instance", None)
+        if inst is not None and getattr(local, "gen", -1) == gen:
+            return inst
+        inst = getattr(mss, "MSS", mss.mss)()
+        with self._sct_lock:
+            if self._sct_override is not _UNSET:
+                if hasattr(inst, "close"):
+                    try:
+                        inst.close()
+                    except Exception:
+                        pass
+                return self._sct_override
+            local.instance = inst
+            local.gen = self._sct_gen
+            self._sct_instances.append(inst)
+            return inst
+
+    @sct.setter
+    def sct(self, value):
+        with self._sct_lock:
+            self._sct_override = value
+
+    @sct.deleter
+    def sct(self):
+        with self._sct_lock:
+            self._sct_override = _UNSET
+
+    def close(self):
+        """Release MSS screen-capture resources cleanly."""
+        with self._sct_lock:
+            self._sct_gen += 1
+            instances = list(self._sct_instances)
+            self._sct_instances.clear()
+            override = self._sct_override
+            self._sct_override = _UNSET
+            if hasattr(self._sct_local, "instance"):
+                self._sct_local.instance = None
+            if hasattr(self._sct_local, "gen"):
+                self._sct_local.gen = -1
+
+        if override is not _UNSET and override is not None and override not in instances:
+            instances.append(override)
+
+        for inst in instances:
+            if inst is not None and hasattr(inst, "close"):
+                try:
+                    inst.close()
+                except Exception:
+                    pass
+
+    def _raw_to_rgb(self, raw):
+        arr = np.asarray(raw, dtype=np.uint8)
+        if arr.ndim == 3 and arr.shape[2] == 4:
+            return cv2.cvtColor(arr, cv2.COLOR_BGRA2RGB)
+        if arr.ndim == 3 and arr.shape[2] == 3:
+            return arr.copy()
+        return arr
+
+    def grab_frame(self, special_rod=None):
+        """Capture the minigame bar strip via MSS."""
+        if special_rod is None:
+            special_rod = getattr(config, "SPECIAL_ROD", "None")
+        canonical = resolve_rod_name(special_rod)
+        if canonical == "Bellona's Waraxe":
+            mon = getattr(self, "monitor_bellona", getattr(config, "MONITOR_BAR_BELLONA", self.monitor))
+        elif canonical == "Ruinous Oath":
+            mon = getattr(self, "monitor_ruinous", getattr(config, "MONITOR_BAR_RUINOUS", self.monitor))
+        elif canonical == "Pinions Aria":
+            mon = self.monitor_pinion
+        elif canonical != "Black Fairy":
+            mon = getattr(config, "MONITOR_BAR_STANDARD", self.monitor)
+        else:
+            mon = self.monitor
+        raw = self.sct.grab(mon)
+        return self._raw_to_rgb(raw)
+
+    def grab_note_frame(self, special_rod=None):
+        """Capture overhead falling-notes or knife-needle region."""
+        if special_rod and resolve_rod_name(special_rod) == "Black Fairy":
+            mon = getattr(config, "MONITOR_FAIRY_REGION", self.monitor_fairy)
+        else:
+            mon = getattr(config, "MONITOR_NOTE_REGION", self.monitor_note)
+        if mon is None:
+            return None
+        raw = self.sct.grab(mon)
+        return self._raw_to_rgb(raw)
+
+    def grab_fairy_frame(self):
+        """Capture Black Fairy overhead knife-needle region."""
+        mon = getattr(config, "MONITOR_FAIRY_REGION", self.monitor_fairy)
+        if mon is None:
+            mon = getattr(config, "get_fairy_monitor", lambda: None)()
+        if mon is None:
+            return None
+        raw = self.sct.grab(mon)
+        return self._raw_to_rgb(raw)
+
+    def grab_fairy_combined(self):
+        """
+        Capture a single combined frame for Black Fairy (needle + bar) and return
+        zero-copy slices `(bar_frame, note_frame)`.
+        """
+        mon_comb = getattr(config, "MONITOR_FAIRY_COMBINED", getattr(self, "monitor_fairy_combined", None))
+        mon_fairy = getattr(config, "MONITOR_FAIRY_REGION", self.monitor_fairy)
+        mon_bar = self.monitor
+        if mon_comb is None or mon_fairy is None:
+            return self.grab_frame(special_rod="Black Fairy"), self.grab_fairy_frame()
+
+        raw = self.sct.grab(mon_comb)
+        comb_rgb = self._raw_to_rgb(raw)
+        comb_top = mon_comb["top"]
+        comb_h = comb_rgb.shape[0]
+
+        nf_start = max(0, mon_fairy["top"] - comb_top)
+        nf_end = min(comb_h, nf_start + mon_fairy["height"])
+        bf_start = max(0, mon_bar["top"] - comb_top)
+        bf_end = min(comb_h, bf_start + mon_bar["height"])
+
+        note_frame = comb_rgb[nf_start:nf_end]
+        bar_frame = comb_rgb[bf_start:bf_end]
+        return bar_frame, note_frame
+
+    def detect_black_fairy(self, frame_rgb, note_frame_rgb=None):
+        """Detect Black Fairy bar, fish, knife needle, center star, and ability timing."""
+        res = detect_black_fairy(
+            frame_rgb,
+            note_frame_rgb=note_frame_rgb,
+            fairy_scanner=self.fairy_scanner,
+            key_ms=getattr(config, "FAIRY_KEY_MS", 0),
+            prev_fish_x=self.last_fish_x if self.last_fish_x >= 0 else None,
+            prev_bar_l=self.last_fairy_bar_l,
+            prev_bar_w=self.last_fairy_bar_w,
+            prev_bar_age=self.last_fairy_bar_age,
+        )
+
+        if res.get("bar_found") and res.get("bar_left", -1) >= 0:
+            bw = res.get("bar_right", -1) - res["bar_left"]
+            if bw >= 80:
+                self.last_fairy_bar_l = res["bar_left"]
+                self.last_fairy_bar_w = bw
+            if res.get("has_cross", True):
+                self.last_fairy_bar_age = 0
+            else:
+                self.last_fairy_bar_age += 1
+                if self.last_fairy_bar_age > 12:
+                    self.last_fairy_bar_l = None
+                    self.last_fairy_bar_w = None
+        else:
+            self.last_fairy_bar_age += 1
+            if self.last_fairy_bar_age > 12:
+                self.last_fairy_bar_l = None
+                self.last_fairy_bar_w = None
+            elif self.last_fairy_bar_l is not None and (res.get("fairy_active") or self.last_fairy_bar_age <= 5):
+                res["active"] = True
+                res["bar_found"] = True
+                res["bar_left"] = self.last_fairy_bar_l
+                bw = self.last_fairy_bar_w if (self.last_fairy_bar_w and self.last_fairy_bar_w >= 80) else int(round(372.0 * (res.get("frame_width", 762) / 762.0)))
+                res["bar_right"] = min(res.get("frame_width", 762) - 1, self.last_fairy_bar_l + bw)
+                res["bar_center"] = (res["bar_left"] + res["bar_right"]) // 2
+
+        if res.get("active") and res.get("fish_found") and res.get("fish_x", -1) >= 0:
+            self.last_fish_x = res["fish_x"]
+            self.fairy_fish_age = 0
+        elif res.get("active"):
+            self.fairy_fish_age += 1
+            if self.fairy_fish_age <= 12 and self.last_fish_x >= 0:
+                res["fish_found"] = True
+                res["fish_x"] = self.last_fish_x
+                res["target_x"] = self.last_fish_x
+            elif self.fairy_fish_age > 12:
+                self.last_fish_x = -1
+        else:
+            self.last_fish_x = -1
+            self.fairy_fish_age = 0
+
+        return res
+
+    def detect_pinions(self, frame_rgb, note_frame_rgb=None):
+        """Detect Pinions Aria bar, fish, falling notes, progress bar, and resonance."""
+        now = time.perf_counter()
+        is_fresh = False
+        if note_frame_rgb is None:
+            throttle_ms = 35
+            if self.cached_note_frame is None or (now - self.last_note_capture_time) >= (throttle_ms / 1000.0):
+                try:
+                    self.cached_note_frame = self.grab_note_frame()
+                    self.last_note_capture_time = now
+                    is_fresh = True
+                except Exception:
+                    self.cached_note_frame = None
+            note_frame_rgb = self.cached_note_frame
+        else:
+            is_fresh = True
+
+        return detect_pinions(
+            frame_rgb,
+            note_frame_rgb=note_frame_rgb,
+            note_scanner=self.note_scanner,
+            pinion_planner=self.pinion_planner,
+            bar_offset_y=getattr(config, "BAR_TOP_EXTRA", 18),
+            bar_height=getattr(config, "BAR_HEIGHT", 28),
+            window_width=getattr(config, "SCREEN_WIDTH", 1920),
+            window_height=getattr(config, "SCREEN_HEIGHT", 1080),
+            note_colors=parse_color_list(getattr(config, "NOTE_COLOR", "0xB2CFFF")),
+            note_tol=getattr(config, "NOTE_COLOR_TOLERANCE", 15),
+            note_bias=getattr(config, "NOTE_BIAS", 100),
+            note_handoff=getattr(config, "NOTE_HANDOFF", 50),
+            note_fresh=is_fresh,
+            fish_bar_left=getattr(config, "BAR_LEFT", 579),
+            fish_bar_right=getattr(config, "BAR_RIGHT", 1341),
+            now=now,
+        )
+
+    def detect_tryhard(self, frame_rgb):
+        """Detect Tryhard Rod precision red bar and overhead fish marker."""
+        h, w, _ = frame_rgb.shape
+        bar_top_extra = getattr(config, "BAR_TOP_EXTRA", 18)
+        config_bar_h = getattr(config, "BAR_HEIGHT", 28)
+
+        if h >= config_bar_h + bar_top_extra - 2:
+            bar_offset_y = bar_top_extra
+            bar_height = config_bar_h if h > config_bar_h + bar_top_extra + 6 else (h - bar_top_extra)
+        else:
+            bar_offset_y = 0
+            bar_height = h
+
+        extra_bar = parse_color_list(getattr(config, "TRYHARD_BAR_COLORS", ""))
+        extra_bar_tol = getattr(config, "TRYHARD_BAR_TOLERANCE", 20)
+        extra_fish = parse_color_list(getattr(config, "TRYHARD_FISH_COLORS", ""))
+        extra_fish_tol = getattr(config, "TRYHARD_FISH_TOLERANCE", 14)
+        extra_track = parse_color_list(getattr(config, "TRYHARD_TRACK_COLORS", ""))
+        extra_track_tol = getattr(config, "TRYHARD_TRACK_TOLERANCE", 20)
+        win_h = getattr(config, "SCREEN_HEIGHT", 1080)
+
+        found, bar_l, bar_r, bar_c, fish_x = tryhard_scan(
+            frame_rgb,
+            last_fish_x=self.last_fish_x,
+            bar_offset_y=bar_offset_y,
+            bar_height=bar_height,
+            window_height=win_h,
+            extra_bar_colors=extra_bar,
+            extra_bar_tol=extra_bar_tol,
+            extra_fish_colors=extra_fish,
+            extra_fish_tol=extra_fish_tol,
+            extra_track_colors=extra_track,
+            extra_track_tol=extra_track_tol,
+        )
+
+        used_cand_y = False
+        if not found and h > config_bar_h + bar_top_extra + 6:
+            min_tall_rows = max(12, config_bar_h // 2)
+            for cand_y in (bar_top_extra + 14, bar_top_extra + 26, bar_top_extra + 38):
+                cand_h = min(config_bar_h, h - cand_y)
+                if cand_h < 14:
+                    continue
+                band = frame_rgb[cand_y:cand_y + cand_h]
+                tall_red = int(np.sum(
+                    np.max((band[:, :, 0].astype(np.int16) >= 85) & (band[:, :, 1].astype(np.int16) <= 45), axis=1)
+                ))
+                if tall_red < min_tall_rows:
+                    continue
+                f2, l2, r2, c2, fx2 = tryhard_scan(
+                    frame_rgb,
+                    last_fish_x=self.last_fish_x,
+                    bar_offset_y=cand_y,
+                    bar_height=cand_h,
+                    window_height=win_h,
+                    extra_bar_colors=extra_bar,
+                    extra_bar_tol=extra_bar_tol,
+                    extra_fish_colors=extra_fish,
+                    extra_fish_tol=extra_fish_tol,
+                    extra_track_colors=extra_track,
+                    extra_track_tol=extra_track_tol,
+                )
+                if f2:
+                    found, bar_l, bar_r, bar_c, fish_x = f2, l2, r2, c2, fx2
+                    used_cand_y = True
+                    break
+
+        if found and bar_l >= 0 and bar_r > bar_l:
+            raw_w = bar_r - bar_l + 1
+            min_seed_w = 38 if used_cand_y else 10
+            if self.tryhard_bar_widths:
+                med_w = int(round(float(np.median(self.tryhard_bar_widths))))
+                if raw_w < med_w * 0.85:
+                    c = (bar_l + bar_r) // 2
+                    bar_l = max(0, c - med_w // 2)
+                    bar_r = min(w - 1, bar_l + med_w)
+                    bar_c = (bar_l + bar_r) // 2
+                else:
+                    self.tryhard_bar_widths.append(raw_w)
+                    if len(self.tryhard_bar_widths) > 10:
+                        self.tryhard_bar_widths.pop(0)
+            else:
+                if raw_w >= min_seed_w:
+                    self.tryhard_bar_widths.append(raw_w)
+
+            self.last_tryhard_bar_l = bar_l
+            self.last_tryhard_bar_r = bar_r
+            self.last_tryhard_age = 0
+        else:
+            self.last_tryhard_age += 1
+            if self.last_tryhard_bar_l is not None and self.last_tryhard_age <= 5:
+                bar_l = self.last_tryhard_bar_l
+                bar_r = self.last_tryhard_bar_r
+                bar_c = (bar_l + bar_r) // 2
+                found = True
+            else:
+                self.last_tryhard_bar_l = None
+                self.last_tryhard_bar_r = None
+                self.last_tryhard_age = 0
+
+        if found:
+            if fish_x >= 0:
+                self.last_fish_x = fish_x
+                self.tryhard_fish_age = 0
+            else:
+                self.tryhard_fish_age += 1
+                if self.tryhard_fish_age <= 5 and self.last_fish_x >= 0:
+                    fish_x = self.last_fish_x
+                else:
+                    self.last_fish_x = -1
+        else:
+            self.last_fish_x = -1
+            self.tryhard_fish_age = 0
+            fish_x = -1
+
+        return {
+            "active": bool(found),
+            "bar_found": bool(found),
+            "bar_center": bar_c,
+            "bar_left": bar_l,
+            "bar_right": bar_r,
+            "fish_found": bool(fish_x >= 0),
+            "fish_x": fish_x,
+            "frame_width": w,
+            "special_rod": "Tryhard Rod",
+        }
+
+    def detect_astraeus(self, frame_rgb):
+        """Detect Astraeus Serenade gold-purple gradient bar and sepia/star fish."""
+        res = detect_astraeus(
+            frame_rgb,
+            bar_offset_y=getattr(config, "BAR_TOP_EXTRA", 18),
+            bar_height=getattr(config, "BAR_HEIGHT", 28),
+            left_colors=parse_color_list(getattr(config, "ASTRAEUS_BAR_LEFT_COLORS", "0xD8C55B, 0xCCC19A")),
+            right_colors=parse_color_list(getattr(config, "ASTRAEUS_BAR_RIGHT_COLORS", "0x9E59FF, 0x845AC0")),
+            bar_tol=getattr(config, "ASTRAEUS_BAR_TOLERANCE", 10),
+            fish_colors=parse_color_list(getattr(config, "ASTRAEUS_FISH_COLORS", "0x98816E, 0x8C7A7E, 0x434B5B")),
+            fish_tol=getattr(config, "ASTRAEUS_FISH_TOLERANCE", 20),
+            arrow_colors=[getattr(config, "ASTRAEUS_ARROW_COLOR", (132, 133, 135))],
+            arrow_tol=getattr(config, "ASTRAEUS_ARROW_TOLERANCE", 15),
+            last_fish_x=self.last_fish_x,
+            bar_width_history=self.astraeus_bar_widths,
+        )
+
+        if not res["active"]:
+            self.last_fish_x = -1
+            self.astraeus_fish_age = 0
+            self.last_astraeus_bar_l = None
+            self.last_astraeus_bar_r = None
+            self.last_astraeus_bar_age = 0
+            return res
+
+        fw = res.get("frame_width", 762)
+        if res["bar_found"] and res["bar_left"] >= 0 and res["bar_right"] > res["bar_left"]:
+            bw = res["bar_right"] - res["bar_left"]
+            if self.astraeus_bar_widths:
+                med_w = int(round(float(np.median(self.astraeus_bar_widths))))
+                if bw < med_w * 0.85:
+                    c_x = (res["bar_left"] + res["bar_right"]) // 2
+                    res["bar_left"] = max(0, c_x - med_w // 2)
+                    res["bar_right"] = min(max(0, fw - 1), res["bar_left"] + med_w)
+                    res["bar_center"] = (res["bar_left"] + res["bar_right"]) // 2
+                else:
+                    self.last_astraeus_bar_width = bw
+                    self.astraeus_bar_widths.append(bw)
+                    if len(self.astraeus_bar_widths) > 5:
+                        self.astraeus_bar_widths.pop(0)
+            else:
+                self.last_astraeus_bar_width = bw
+                self.astraeus_bar_widths.append(bw)
+
+            self.last_astraeus_bar_l = res["bar_left"]
+            self.last_astraeus_bar_r = res["bar_right"]
+            self.last_astraeus_bar_age = 0
+        else:
+            self.last_astraeus_bar_age += 1
+            if self.last_astraeus_bar_l is not None and self.last_astraeus_bar_age <= 5:
+                res["bar_found"] = True
+                res["bar_left"] = self.last_astraeus_bar_l
+                res["bar_right"] = self.last_astraeus_bar_r
+                res["bar_center"] = (res["bar_left"] + res["bar_right"]) // 2
+            else:
+                self.last_astraeus_bar_l = None
+                self.last_astraeus_bar_r = None
+
+        if res["fish_found"] and res["fish_x"] >= 0:
+            self.last_fish_x = res["fish_x"]
+            self.astraeus_fish_age = 0
+        else:
+            self.astraeus_fish_age += 1
+            if self.astraeus_fish_age <= 5 and self.last_fish_x >= 0:
+                res["fish_found"] = True
+                res["fish_x"] = self.last_fish_x
+            elif self.astraeus_fish_age > 5:
+                self.last_fish_x = -1
+
+        return res
+
+    def detect_bellona(self, frame_rgb):
+        """Detect Bellona's Waraxe dual-bar and dual-fish positions."""
+        return self.bellona_scanner.scan(frame_rgb)
+
+    def detect_ruinous(self, frame_rgb):
+        """Detect Ruinous Oath shrinking white/pink/crimson bar and fish line."""
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.size == 0 or len(frame_rgb.shape) < 2:
+            return {
+                "bar_center": -1, "bar_found": False, "fish_x": -1, "fish_found": False,
+                "active": False, "frame_width": 0, "bar_left": -1, "bar_right": -1,
+                "ruinous_active": False, "special_rod": "Ruinous Oath",
+            }
+
+        h, w = frame_rgb.shape[:2]
+        bar_top_extra = getattr(config, "BAR_TOP_EXTRA", 18)
+        config_bar_h = getattr(config, "BAR_HEIGHT", 28)
+
+        if h > config_bar_h + bar_top_extra + 10:
+            scan_limit = min((h - bar_top_extra), config_bar_h + max(14, int(round(config_bar_h * 0.6))))
+            sub_std = frame_rgb[bar_top_extra:bar_top_extra + scan_limit]
+            if self._ruinous_band is not None and self.last_ruinous_bar_l is not None:
+                b_s, b_e = self._ruinous_band
+                bar_frame = sub_std[b_s:min(sub_std.shape[0], b_e + 1)]
+            else:
+                mask_all, _, _ = _ruinous_bar_mask(sub_std)
+                row_w = np.sum(mask_all, axis=1)
+                row_runs = find_row_runs(row_w >= 4, gap=2)
+                if row_runs:
+                    best_band = max(row_runs, key=lambda r: int(np.sum(row_w[r[0]:r[1] + 1])))
+                    b_s, b_e = best_band
+                    if (b_e - b_s + 1) < 12:
+                        b_s = max(0, b_s - 2)
+                        b_e = min(sub_std.shape[0] - 1, b_s + config_bar_h - 1)
+                    self._ruinous_band = (b_s, b_e)
+                    bar_frame = sub_std[b_s:b_e + 1]
+                else:
+                    self._ruinous_band = None
+                    bar_frame = sub_std[:config_bar_h]
+        elif h >= config_bar_h + bar_top_extra - 2:
+            bar_frame = frame_rgb[bar_top_extra:bar_top_extra + config_bar_h]
+        else:
+            bar_frame = frame_rgb
+
+        min_bw = getattr(config, "RUINOUS_MIN_BAR_WIDTH", 8)
+        best_run, passive_red = _detect_ruinous_bar(
+            bar_frame, w, last_bar_l=self.last_ruinous_bar_l, last_bar_r=self.last_ruinous_bar_r, min_bar_w=min_bw
+        )
+
+        bar_found, bar_left, bar_right, bar_center = False, -1, -1, -1
+        if best_run is not None:
+            bar_left, bar_right = best_run
+            bar_center = (bar_left + bar_right) // 2
+            bar_found = True
+            self.last_ruinous_bar_l = bar_left
+            self.last_ruinous_bar_r = bar_right
+            self.last_ruinous_bar_age = 0
+            self.ruinous_active = bool(passive_red)
+        else:
+            self.last_ruinous_bar_age += 1
+            if self.last_ruinous_bar_l is not None and self.last_ruinous_bar_age <= 5:
+                bar_left = self.last_ruinous_bar_l
+                bar_right = self.last_ruinous_bar_r
+                bar_center = (bar_left + bar_right) // 2
+                bar_found = True
+            else:
+                self.last_ruinous_bar_l = None
+                self.last_ruinous_bar_r = None
+                self.last_ruinous_bar_age = 0
+                self.ruinous_active = False
+                self._ruinous_band = None
+
+        fish_found, fish_x = False, -1
+        if bar_found:
+            max_fish_jump = max(120, int(round(w * 0.16)))
+            fish_found, fish_x = _detect_standard_fish(
+                bar_frame, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False
+            )
+            if not fish_found or (self.last_fish_x >= 0 and abs(fish_x - self.last_fish_x) > max_fish_jump):
+                full_ff, full_fx = _detect_standard_fish(
+                    frame_rgb, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False
+                )
+                if full_ff and (self.last_fish_x < 0 or abs(full_fx - self.last_fish_x) <= max_fish_jump):
+                    fish_found, fish_x = full_ff, full_fx
+
+            if fish_found and self.last_fish_x >= 0 and abs(fish_x - self.last_fish_x) > max_fish_jump and self.ruinous_fish_age < 12:
+                fish_found, fish_x = False, -1
+
+            if fish_found and fish_x >= 0:
+                self.last_fish_x = fish_x
+                self.ruinous_fish_age = 0
+            else:
+                self.ruinous_fish_age += 1
+                if self.ruinous_fish_age <= 12 and self.last_fish_x >= 0:
+                    fish_x = self.last_fish_x
+                    fish_found = True
+                elif self.ruinous_fish_age > 12:
+                    self.last_fish_x = -1
+        else:
+            self.last_fish_x = -1
+            self.ruinous_fish_age = 0
+
+        return {
+            "active": bar_found,
+            "bar_found": bar_found,
+            "bar_center": bar_center,
+            "bar_left": bar_left,
+            "bar_right": bar_right,
+            "fish_found": fish_found,
+            "fish_x": fish_x,
+            "frame_width": w,
+            "ruinous_active": self.ruinous_active if bar_found else False,
+            "special_rod": "Ruinous Oath",
+        }
+
+    def _detect_themed_bar_rod(self, frame_rgb, special_rod, mask_fn, fish_fn, min_bar_w=16):
+        """Unified detection pipeline for themed special rods."""
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.size == 0 or len(frame_rgb.shape) < 2:
+            return {
+                "bar_center": -1, "bar_found": False, "fish_x": -1, "fish_found": False,
+                "active": False, "frame_width": 0, "bar_left": -1, "bar_right": -1,
+                "special_rod": special_rod,
+            }
+
+        st = self._themed_state.setdefault(special_rod, {
+            "widths": [], "bar_l": None, "bar_r": None, "bar_age": 0,
+            "fish_x": -1, "fish_age": 0, "band": None,
+        })
+        h, w = frame_rgb.shape[:2]
+        bar_top_extra = getattr(config, "BAR_TOP_EXTRA", 18)
+        config_bar_h = getattr(config, "BAR_HEIGHT", 28)
+        is_ext_crop = h > config_bar_h + bar_top_extra + 10
+        sub_y0 = bar_top_extra if is_ext_crop else 0
+        sub_src = frame_rgb[sub_y0:]
+        used_cached = False
+        band_top_abs = bar_top_extra
+
+        min_dark = max(180, int(w * 0.28)) if is_ext_crop else 0
+        rod_l = str(special_rod or "").lower()
+        is_fab = "fabulous" in rod_l
+        is_evil = "pitchfork" in rod_l or "evil" in rod_l
+        is_oni = "oniri" in rod_l
+        is_verdant = "verdant" in rod_l
+        is_glorp = "glorp" in rod_l or "blade" in rod_l
+
+        def _track_mask(bf_sub):
+            sr = bf_sub[:, :, 0].astype(np.int16)
+            sg = bf_sub[:, :, 1].astype(np.int16)
+            sb = bf_sub[:, :, 2].astype(np.int16)
+            dk = (sr < 65) & (sg < 65) & (sb < 75)
+            if is_fab:
+                dk = dk | ((sr < 115) & (sg < 96) & (sb < 112) & ((sr - sg) >= 8))
+            elif is_evil:
+                dk = dk | ((sr >= 45) & (sr <= 108) & (sg <= 52) & (sb <= 52) & ((sr - sg) >= 20) & (np.abs(sg - sb) <= 15))
+            elif is_oni:
+                dk = dk | ((sr < 84) & (sg < 84) & (sb < 88))
+            elif is_verdant:
+                dk = dk | ((sr <= 88) & (sg <= 94) & (sb <= 56)) | ((sr <= 148) & (sg <= 96) & (sb <= 68) & ((sr - sb) >= 40))
+            elif is_glorp:
+                dk = dk | ((sr < 76) & (sg < 76) & (sb < 78))
+            return dk
+
+        def _scan_band():
+            m_src = mask_fn(sub_src)
+            row_w = np.sum(m_src, axis=1)
+            dark_w = np.sum(_track_mask(sub_src), axis=1)
+            min_row_w = max(24, int(w * 0.055)) if is_ext_crop else max(10, int(w * 0.04))
+            row_cond = (row_w >= min_row_w) & (dark_w >= min_dark)
+            rr = find_row_runs(row_cond, gap=1)
+            if rr:
+                min_band_h = max(14, config_bar_h // 2) if is_ext_crop else max(4, min(7, sub_src.shape[0] // 5))
+                filtered = [
+                    r for r in rr
+                    if (r[1] - r[0] + 1) >= min_band_h and not ((r[1] - r[0] + 1) <= 7 and r[0] >= sub_src.shape[0] - 10)
+                ]
+                if filtered:
+                    rr = filtered
+                elif is_ext_crop:
+                    rr = []
+            if rr:
+                row_score = row_w + dark_w * 0.5
+                bs, be = max(rr, key=lambda r: float(np.sum(row_score[r[0]:r[1] + 1])))
+                max_bh = config_bar_h + 8
+                if (be - bs + 1) > max_bh:
+                    win_h = config_bar_h + 4
+                    best_ws = max(range(bs, be - win_h + 2), key=lambda ws: float(np.sum(row_score[ws:ws + win_h])))
+                    bs, be = best_ws, min(sub_src.shape[0] - 1, best_ws + win_h - 1)
+                st["band"] = (bs, be)
+                return sub_src[bs:be + 1], sub_y0 + bs
+            st["band"] = None
+            fb_end = min(sub_src.shape[0], config_bar_h) if is_ext_crop else sub_src.shape[0]
+            return sub_src[:fb_end], sub_y0
+
+        if st["band"] is not None and st["bar_l"] is not None and (is_ext_crop or h < bar_top_extra + config_bar_h - 2):
+            bs, be = st["band"]
+            bar_frame = sub_src[bs:min(sub_src.shape[0], be + 1)]
+            band_top_abs = sub_y0 + bs
+            used_cached = True
+        elif is_ext_crop or h < bar_top_extra + config_bar_h - 2:
+            bar_frame, band_top_abs = _scan_band()
+        else:
+            bar_frame = frame_rgb[bar_top_extra:bar_top_extra + config_bar_h]
+            band_top_abs = bar_top_extra
+
+        med_w = int(round(float(np.median(st["widths"])))) if st["widths"] else 0
+
+        def _eval(bf):
+            if bf is None or bf.shape[0] == 0:
+                return None, False
+            if is_ext_crop:
+                dark_px = _track_mask(bf)
+                track_rows = np.sum(dark_px, axis=1) >= min_dark
+                n_tr = int(np.sum(track_rows))
+                min_tr = max(6, min(10, bf.shape[0] // 2))
+                if n_tr < min_tr:
+                    return None, True
+                bf_use = bf[track_rows]
+                mdr = max(4, bf_use.shape[0] // 2)
+                has_dt = int(np.sum(np.sum(dark_px[track_rows], axis=0) >= mdr)) >= min_dark
+                if not has_dt:
+                    return None, True
+                drifted = n_tr < max(8, int(bf.shape[0] * 0.75))
+            else:
+                bf_use = bf
+                drifted = False
+            run, _ = _detect_masked_bar_run(bf_use, w, mask_fn, med_w=med_w, last_bar_l=st["bar_l"], last_bar_r=st["bar_r"], min_bar_w=min_bar_w)
+            return run, drifted
+
+        best_run, band_drifted = _eval(bar_frame)
+        if used_cached and (best_run is None or band_drifted) and (is_ext_crop or h < bar_top_extra + config_bar_h - 2):
+            new_bf, new_top = _scan_band()
+            new_run, _ = _eval(new_bf)
+            if new_run is not None:
+                bar_frame, band_top_abs, best_run = new_bf, new_top, new_run
+
+        bar_found, bar_left, bar_right, bar_center = False, -1, -1, -1
+        if best_run is not None:
+            raw_w = best_run[1] - best_run[0] + 1
+            cold_frag = is_ext_crop and st["bar_l"] is None and raw_w < max(85, int(w * 0.11))
+            min_occl_w = max(16, int(med_w * 0.25)) if (is_ext_crop and med_w >= min_bar_w) else 8
+            if (not is_glorp) and (not cold_frag) and med_w >= min_bar_w and raw_w < med_w * 0.72 and raw_w >= min_occl_w:
+                cx = (best_run[0] + best_run[1]) // 2
+                bar_left = max(0, cx - med_w // 2)
+                bar_right = min(w - 1, bar_left + med_w - 1)
+                bar_center = (bar_left + bar_right) // 2
+                bar_found = True
+            elif not cold_frag and raw_w >= min_bar_w:
+                bar_left, bar_right = best_run[0], best_run[1]
+                if not (len(st["widths"]) >= 4 and med_w >= min_bar_w and raw_w > med_w * 1.25):
+                    st["widths"].append(raw_w)
+                    if len(st["widths"]) > 10:
+                        st["widths"].pop(0)
+                bar_center = (bar_left + bar_right) // 2
+                bar_found = True
+
+        if bar_found:
+            st["bar_l"], st["bar_r"], st["bar_age"] = bar_left, bar_right, 0
+        else:
+            st["bar_age"] += 1
+            if st["bar_l"] is not None and st["bar_age"] <= 5:
+                bar_left, bar_right = st["bar_l"], st["bar_r"]
+                bar_center = (bar_left + bar_right) // 2
+                bar_found = True
+            else:
+                st["bar_l"], st["bar_r"], st["bar_age"], st["band"] = None, None, 0, None
+
+        fish_found, fish_x = False, -1
+        if bar_found:
+            max_fish_jump = max(120, int(round(w * 0.16)))
+            fish_bf = bar_frame[:max(config_bar_h, bar_frame.shape[0] - 4)] if bar_frame.shape[0] >= config_bar_h + 4 else bar_frame
+            fish_found, fish_x = fish_fn(fish_bf, frame_rgb, w, bar_left, bar_right, st["fish_x"], band_top_abs)
+            if fish_found and st["fish_x"] >= 0 and abs(fish_x - st["fish_x"]) > max_fish_jump and st["fish_age"] < 5:
+                fish_found, fish_x = False, -1
+            if fish_found and fish_x >= 0:
+                st["fish_x"], st["fish_age"] = fish_x, 0
+            else:
+                st["fish_age"] += 1
+                if st["fish_age"] <= 5 and st["fish_x"] >= 0:
+                    fish_found, fish_x = True, st["fish_x"]
+                elif st["fish_age"] > 5:
+                    st["fish_x"] = -1
+        else:
+            st["fish_x"], st["fish_age"] = -1, 0
+
+        return {
+            "active": bar_found, "bar_found": bar_found,
+            "bar_center": bar_center, "bar_left": bar_left, "bar_right": bar_right,
+            "fish_found": fish_found, "fish_x": fish_x, "frame_width": w,
+            "special_rod": special_rod,
+        }
+
+    def detect_sanguine(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Sanguine Spire", *_THEMED_ROD_SPECS["Sanguine Spire"])
+
+    def detect_rainbow(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Rainbow Cluster", *_THEMED_ROD_SPECS["Rainbow Cluster"])
+
+    def detect_toxinburst(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Toxinburst", *_THEMED_ROD_SPECS["Toxinburst"])
+
+    def detect_fabulous(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Fabulous Rod", *_THEMED_ROD_SPECS["Fabulous Rod"])
+
+    def detect_evil_pitchfork(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Evil Pitchfork", *_THEMED_ROD_SPECS["Evil Pitchfork"])
+
+    def detect_toxic_spire(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Toxic Spire", *_THEMED_ROD_SPECS["Toxic Spire"])
+
+    def detect_onirifalx(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Onirifalx", *_THEMED_ROD_SPECS["Onirifalx"])
+
+    def detect_verdant_oath(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Verdant Oath", *_THEMED_ROD_SPECS["Verdant Oath"])
+
+    def detect_blade_glorp(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Blade of Glorp", *_THEMED_ROD_SPECS["Blade of Glorp"])
+
+    def _detect_standard(self, frame_rgb, special_rod):
+        """Standard rod bar and fish detection."""
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.size == 0 or len(frame_rgb.shape) < 2:
+            return {
+                "bar_center": -1, "bar_found": False, "fish_x": -1, "fish_found": False,
+                "active": False, "frame_width": 0, "bar_left": -1, "bar_right": -1,
+            }
+
+        h, w = frame_rgb.shape[:2]
+        bar_top_extra = getattr(config, "BAR_TOP_EXTRA", 18)
+        config_bar_h = getattr(config, "BAR_HEIGHT", 28)
+
+        reacquired_dark_band = None
+        is_ext_crop = h > config_bar_h + bar_top_extra + 10
+        sub_std = frame_rgb[bar_top_extra:] if is_ext_crop else None
+        used_cached_band = False
+
+        def _scan_sub_std_band():
+            lb = np.clip(np.array(config.COLOR_BAR) - config.COLOR_BAR_TOLERANCE, 0, 255)
+            ub = np.clip(np.array(config.COLOR_BAR) + config.COLOR_BAR_TOLERANCE, 0, 255)
+            m_bar = cv2.inRange(sub_std, lb, ub)
+            m_neut = _neutral_white_mask(sub_std, m_bar, 22)
+            row_w = np.sum(m_neut > 0, axis=1)
+            s_r, s_g, s_b = sub_std[:, :, 0], sub_std[:, :, 1], sub_std[:, :, 2]
+            dark_w = np.sum((s_r < 65) & (s_g < 65) & (s_b < 75), axis=1)
+            min_dark_row = max(55, int(w * 0.08))
+            row_runs = find_row_runs((row_w >= 55) & (dark_w >= min_dark_row), gap=2)
+            if row_runs and sub_std.shape[0] > config_bar_h + 8:
+                row_runs = [
+                    r for r in row_runs
+                    if (r[1] - r[0] + 1) >= 8 and not ((r[1] - r[0] + 1) <= 7 and r[0] >= sub_std.shape[0] - 10)
+                ]
+            if row_runs:
+                best_band = max(row_runs, key=lambda r: int(np.sum(row_w[r[0]:r[1] + 1])))
+                b_s, b_e = best_band
+                max_band_h = config_bar_h + 8
+                if (b_e - b_s + 1) > max_band_h:
+                    win_h = config_bar_h + 6
+                    best_ws = b_s
+                    best_wsum = -1
+                    for ws in range(b_s, b_e - win_h + 2):
+                        wsum = int(np.sum(row_w[ws:ws + win_h]))
+                        if wsum > best_wsum:
+                            best_wsum = wsum
+                            best_ws = ws
+                    b_s = best_ws
+                    b_e = min(sub_std.shape[0] - 1, best_ws + win_h - 1)
+                elif (b_e - b_s + 1) < 12:
+                    b_s = max(0, b_s - 2)
+                    b_e = min(sub_std.shape[0] - 1, b_s + config_bar_h - 1)
+                self._std_band = (b_s, b_e)
+                return sub_std[b_s:b_e + 1], None
+            self._std_band = None
+            dark_track_min = max(60, int(w * 0.12))
+            dark_runs = [
+                r for r in find_row_runs(dark_w >= dark_track_min, gap=2)
+                if 16 <= (r[1] - r[0] + 1) <= config_bar_h + 18
+            ]
+            if dark_runs and self.standard_bar_widths:
+                db = max(dark_runs, key=lambda r: int(np.sum(dark_w[r[0]:r[1] + 1])))
+                reacq = (db[0], min(db[1], db[0] + config_bar_h + 5))
+                return sub_std[reacq[0]:reacq[1] + 1], reacq
+            return sub_std[:config_bar_h], None
+
+        if is_ext_crop:
+            if self._std_band is not None and self.last_std_bar_l is not None:
+                b_s, b_e = self._std_band
+                bar_frame = sub_std[b_s:min(sub_std.shape[0], b_e + 1)]
+                used_cached_band = True
+            else:
+                bar_frame, reacquired_dark_band = _scan_sub_std_band()
+        elif h >= config_bar_h + bar_top_extra - 2:
+            bar_frame = frame_rgb[bar_top_extra:bar_top_extra + config_bar_h]
+        else:
+            bar_frame = frame_rgb
+
+        med_w = int(round(float(np.median(self.standard_bar_widths)))) if self.standard_bar_widths else 0
+
+        def _eval_std_bar(bf):
+            br, bg, bb = bf[:, :, 0], bf[:, :, 1], bf[:, :, 2]
+            mdr = max(4, bf.shape[0] // 3)
+            dtc = int(np.sum(np.sum((br < 75) & (bg < 75) & (bb < 85), axis=0) >= mdr))
+            has_dt = dtc >= max(45, int(w * 0.06))
+            msr = max(4, bf.shape[0] // 2)
+            sdc = int(np.sum(np.sum((br < 65) & (bg < 65) & (bb < 75), axis=0) >= msr))
+            has_sdt = sdc >= max(60, int(w * 0.12))
+            run, _ = _detect_standard_bar(
+                bf, w, med_w=med_w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r, min_bar_w=20
+            )
+            if run is not None and is_ext_crop and not has_dt:
+                run = None
+            return run, has_dt, has_sdt
+
+        best_run, has_dark_track, has_strict_dark_track = _eval_std_bar(bar_frame)
+
+        if used_cached_band and best_run is None and sub_std is not None:
+            new_bf, new_reacq = _scan_sub_std_band()
+            new_run, new_dt, new_sdt = _eval_std_bar(new_bf)
+            if new_run is not None or new_reacq is not None:
+                bar_frame = new_bf
+                reacquired_dark_band = new_reacq
+                best_run, has_dark_track, has_strict_dark_track = new_run, new_dt, new_sdt
+
+        need_translucent_fb = (
+            has_strict_dark_track
+            and (self.last_std_bar_l is not None or (reacquired_dark_band is not None and med_w >= 20))
+            and (
+                best_run is None
+                or (med_w >= 20 and (best_run[1] - best_run[0] + 1) < med_w * 0.50)
+            )
+        )
+        if need_translucent_fb:
+            alt_run, _ = _detect_ruinous_bar(
+                bar_frame, w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r, min_bar_w=20, include_white=False
+            )
+            if alt_run is not None:
+                alt_w = alt_run[1] - alt_run[0] + 1
+                w_ok = (med_w < 20) or (abs(alt_w - med_w) <= max(40, int(med_w * 0.28)))
+                if w_ok and (best_run is None or (med_w >= 20 and alt_w >= med_w * 0.65)):
+                    best_run = alt_run
+                    if self._std_band is None and reacquired_dark_band is not None:
+                        self._std_band = reacquired_dark_band
+
+        bar_found, bar_left, bar_right, bar_center = False, -1, -1, -1
+        if best_run is not None:
+            raw_w = best_run[1] - best_run[0] + 1
+            min_cold_w = max(55, int(w * 0.07))
+            cold_fragment = is_ext_crop and self.last_std_bar_l is None and (
+                raw_w < min_cold_w or (med_w >= 20 and raw_w < med_w * 0.55)
+            )
+            if not cold_fragment and med_w >= 20 and raw_w < med_w * 0.85 and raw_w >= 8:
+                c_x = (best_run[0] + best_run[1]) // 2
+                bar_left = max(0, c_x - med_w // 2)
+                bar_right = min(w - 1, bar_left + med_w)
+                bar_center = (bar_left + bar_right) // 2
+                bar_found = True
+                self.last_std_bar_l = bar_left
+                self.last_std_bar_r = bar_right
+                self.last_std_bar_age = 0
+            elif not cold_fragment and raw_w >= 20:
+                bar_left = best_run[0]
+                bar_right = best_run[1]
+                if not (len(self.standard_bar_widths) >= 4 and med_w >= 20 and raw_w > med_w * 1.25):
+                    self.standard_bar_widths.append(raw_w)
+                    if len(self.standard_bar_widths) > 10:
+                        self.standard_bar_widths.pop(0)
+                bar_center = (bar_left + bar_right) // 2
+                bar_found = True
+                self.last_std_bar_l = bar_left
+                self.last_std_bar_r = bar_right
+                self.last_std_bar_age = 0
+
+        if not bar_found:
+            self.last_std_bar_age += 1
+            if self.last_std_bar_l is not None and self.last_std_bar_age <= 5:
+                bar_left = self.last_std_bar_l
+                bar_right = self.last_std_bar_r
+                bar_center = (bar_left + bar_right) // 2
+                bar_found = True
+            else:
+                self.last_std_bar_l = None
+                self.last_std_bar_r = None
+                self.last_std_bar_age = 0
+                self._std_band = None
+
+        fish_found, fish_x = False, -1
+        if bar_found:
+            max_fish_jump = max(120, int(round(w * 0.16)))
+            fish_bar_frame = (
+                bar_frame[:max(config_bar_h, bar_frame.shape[0] - 5)]
+                if bar_frame.shape[0] >= config_bar_h + 4
+                else bar_frame
+            )
+            fish_found, fish_x = _detect_standard_fish(
+                fish_bar_frame, w, last_fish_x=self.last_fish_x,
+                allow_arrow_fallback=(self.last_fish_x is None or self.last_fish_x < 0),
+            )
+            if not fish_found or (self.last_fish_x >= 0 and abs(fish_x - self.last_fish_x) > max_fish_jump):
+                scan_full = frame_rgb[:max(config_bar_h + bar_top_extra, h - 10)] if h > config_bar_h + bar_top_extra + 10 else frame_rgb
+                full_ff, full_fx = _detect_standard_fish(
+                    scan_full, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False
+                )
+                if full_ff and (self.last_fish_x < 0 or abs(full_fx - self.last_fish_x) <= max_fish_jump):
+                    fish_found, fish_x = full_ff, full_fx
+
+            if fish_found and self.last_fish_x >= 0 and abs(fish_x - self.last_fish_x) > max_fish_jump and self.std_fish_age < 5:
+                fish_found, fish_x = False, -1
+
+            if fish_found and fish_x >= 0:
+                self.last_fish_x = fish_x
+                self.std_fish_age = 0
+            else:
+                self.std_fish_age += 1
+                if self.std_fish_age <= 5 and self.last_fish_x >= 0:
+                    fish_x = self.last_fish_x
+                    fish_found = True
+                elif self.std_fish_age > 5:
+                    self.last_fish_x = -1
+        else:
+            self.last_fish_x = -1
+            self.std_fish_age = 0
+
+        return {
+            "active": bar_found,
+            "bar_found": bar_found,
+            "bar_center": bar_center,
+            "bar_left": bar_left,
+            "bar_right": bar_right,
+            "fish_found": fish_found,
+            "fish_x": fish_x,
+            "frame_width": w,
+            "special_rod": special_rod,
+        }
+
+    def detect_bar_and_fish(self, frame_rgb, special_rod=None, note_frame_rgb=None):
+        """
+        Dispatch minigame bar & fish detection based on the active rod profile.
+        """
+        if special_rod is None:
+            special_rod = getattr(config, "SPECIAL_ROD", "None")
+        canonical = resolve_rod_name(special_rod)
+
+        if canonical in _THEMED_ROD_SPECS:
+            mask_fn, fish_fn, min_bw = _THEMED_ROD_SPECS[canonical]
+            return self._detect_themed_bar_rod(frame_rgb, canonical, mask_fn, fish_fn, min_bar_w=min_bw)
+
+        if canonical == "Ruinous Oath":
+            return self.detect_ruinous(frame_rgb)
+        if canonical == "Bellona's Waraxe":
+            return self.detect_bellona(frame_rgb)
+        if canonical == "Tryhard Rod":
+            return self.detect_tryhard(frame_rgb)
+        if canonical == "Pinions Aria":
+            return self.detect_pinions(frame_rgb, note_frame_rgb=note_frame_rgb)
+        if canonical == "Astraeus Serenade":
+            return self.detect_astraeus(frame_rgb)
+        if canonical == "Black Fairy":
+            return self.detect_black_fairy(frame_rgb, note_frame_rgb=note_frame_rgb)
+
+        return self._detect_standard(frame_rgb, special_rod)
+
+    def _grab_full_window_rgb(self):
+        """Capture full game window/screen RGB frame."""
+        try:
+            wx = int(getattr(config, "WINDOW_X", 0))
+            wy = int(getattr(config, "WINDOW_Y", 0))
+            ww = int(getattr(config, "SCREEN_WIDTH", 1920))
+            wh = int(getattr(config, "SCREEN_HEIGHT", 1080))
+            mon = {"left": wx, "top": wy, "width": max(1, ww), "height": max(1, wh)}
+            img = np.asarray(self.sct.grab(mon), dtype=np.uint8)
+            return img[:, :, 2::-1]
+        except Exception:
+            return None
+
+    def is_pause_menu_open(self, frame_rgb=None):
+        """Detect whether Roblox's Escape pause menu is currently open."""
+        if frame_rgb is None:
+            frame_rgb = self._grab_full_window_rgb()
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.ndim < 3:
+            return False
+        h, w = frame_rgb.shape[:2]
+        if w < 300 or h < 300:
+            return False
+
+        btn = frame_rgb[int(h * 0.938):int(h * 0.980), int(w * 0.58):int(w * 0.70)]
+        top_l = frame_rgb[int(h * 0.930):int(h * 0.936), int(w * 0.575):int(w * 0.705)]
+        panel = frame_rgb[int(h * 0.52):int(h * 0.78), int(w * 0.32):int(w * 0.68)]
+        if btn.size == 0 or top_l.size == 0 or panel.size == 0:
+            return False
+
+        blue_px = int(np.sum((btn[:, :, 2].astype(np.int16) - btn[:, :, 0].astype(np.int16) >= 45) & (btn[:, :, 2] >= 100)))
+        min_blue = max(250, int(btn.shape[0] * btn.shape[1] * 0.12))
+        top_w = int(np.sum((top_l[:, :, 0] > 200) & (top_l[:, :, 1] > 200) & (top_l[:, :, 2] > 200)))
+        min_top_w = max(80, int(top_l.shape[1] * 0.35))
+        panel_dark = float(np.mean((panel[:, :, 0] < 65) & (panel[:, :, 1] < 65) & (panel[:, :, 2] < 65)))
+        return blue_px >= min_blue and top_w >= min_top_w and panel_dark >= 0.80
+
+    def is_hotbar_slot_equipped(self, slot_idx=1, frame_rgb=None):
+        """Check whether a hotbar slot (1..9) has the bright active selection border."""
+        try:
+            idx = int(slot_idx)
+        except (TypeError, ValueError):
+            return False
+        if idx < 1 or idx > 9:
+            return False
+        if frame_rgb is None:
+            frame_rgb = self._grab_full_window_rgb()
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.ndim < 3:
+            return False
+        h, w = frame_rgb.shape[:2]
+        if w < 300 or h < 300:
+            return False
+        x0 = int(w * (0.338 + (idx - 1) * 0.036))
+        x1 = int(w * (0.338 + (idx - 1) * 0.036 + (0.037 if idx == 1 else 0.034)))
+        strip = frame_rgb[int(h * 0.933):int(h * 0.941), x0:x1]
+        if strip.size == 0:
+            return False
+        white_cnt = int(np.sum((strip[:, :, 0] > 200) & (strip[:, :, 1] > 200) & (strip[:, :, 2] > 200)))
+        return white_cnt >= max(16, int(strip.shape[1] * 0.45))
+
+    def detect_hotbar_state(self, frame_rgb=None):
+        """
+        Inspect the Roblox bottom hotbar to determine if the hotbar is visible and
+        whether any slot (1..9) is currently held/equipped.
+        Returns {"hotbar_visible": bool, "any_equipped": bool, "equipped_slot": int | None}.
+        """
+        if frame_rgb is None:
+            frame_rgb = self._grab_full_window_rgb()
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.ndim < 3:
+            return {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}
+        h, w = frame_rgb.shape[:2]
+        if w < 300 or h < 300:
+            return {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}
+
+        if self.is_pause_menu_open(frame_rgb):
+            return {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}
+
+        # Check up to 9 standard Roblox hotbar slots across bottom-center (0.338..0.662)
+        slot_w = 0.036
+        for idx in range(9):
+            x0 = int(w * (0.338 + idx * slot_w))
+            x1 = int(w * (0.338 + idx * slot_w + 0.034))
+            strip = frame_rgb[int(h * 0.933):int(h * 0.941), x0:x1]
+            if strip.size > 0:
+                white_cnt = int(np.sum((strip[:, :, 0] > 200) & (strip[:, :, 1] > 200) & (strip[:, :, 2] > 200)))
+                if white_cnt >= max(16, int(strip.shape[1] * 0.45)):
+                    return {"hotbar_visible": True, "any_equipped": True, "equipped_slot": idx + 1}
+
+        # Check if dark hotbar boxes exist at bottom center even though nothing is equipped
+        hb_region = frame_rgb[int(h * 0.945):int(h * 0.980), int(w * 0.340):int(w * 0.660)]
+        if hb_region.size > 0:
+            dark_ratio = float(np.mean((hb_region[:, :, 0] < 65) & (hb_region[:, :, 1] < 65) & (hb_region[:, :, 2] < 65)))
+            if dark_ratio >= 0.45:
+                return {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
+
+        return {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}
