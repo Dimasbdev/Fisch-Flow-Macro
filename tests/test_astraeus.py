@@ -575,7 +575,7 @@ class TestAstraeusGUIWidget(unittest.TestCase):
             self.assertEqual(config.ASTRAEUS_FISH_TOLERANCE, 22)
 
             # Pastikan rod yang belum dibuat macronya sudah dihapus dari daftar dropdown GUI
-            for unimpl in ("Dreambreaker", "Castbound", "Splitbranch", "Recordbreaker", "Tranquility", "Lullaby"):
+            for unimpl in ("Castbound", "Splitbranch", "Recordbreaker", "Tranquility", "Lullaby"):
                 self.assertFalse(any(unimpl.lower() in t.lower() for t in combo_texts), f"{unimpl} harus dihapus dari dropdown")
         finally:
             win.close()

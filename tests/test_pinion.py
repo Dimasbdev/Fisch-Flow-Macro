@@ -26,6 +26,7 @@ from fischflow.vision import (
     detect_pinions,
     GameVision
 )
+from fischflow.vision.pinion import _detect_pinion_bar
 from fischflow.core.controller import ReelController
 
 
@@ -143,6 +144,14 @@ class TestPinionProgress(unittest.TestCase):
 
         prog = read_pinion_progress(frame, bar_offset_y=self.bar_offset_y, window_height=self.window_h)
         self.assertAlmostEqual(prog, 0.0, delta=0.01)
+
+    def test_ignores_bottom_white_outline_border_when_interior_is_purple(self):
+        frame = np.zeros((self.h, self.w, 3), dtype=np.uint8)
+        frame[self.target_row - 4:self.target_row + 3, 180:540] = [153, 143, 228]
+        # Garis outline putih tipis di baris +4 bawah tidak boleh memicu pembacaan 100%
+        frame[self.target_row + 4:self.target_row + 5, 180:540] = [245, 245, 245]
+        prog = read_pinion_progress(frame, bar_offset_y=self.bar_offset_y, window_height=self.window_h)
+        self.assertAlmostEqual(prog, 0.0, delta=0.02)
 
 
 class TestPinMarkerAndScan(unittest.TestCase):
@@ -304,10 +313,47 @@ class TestNoteScanner(unittest.TestCase):
 
 class TestPinionPlanner(unittest.TestCase):
     def setUp(self):
-        self.planner = PinionPlanner(window_width=1920, window_height=1080)
+        self.planner = PinionPlanner(window_width=1920, window_height=1080, perfect_catch=False)
         self.run_width = 120
         self.bar_center = 400
         self.fish_x = 400
+
+    def test_perfect_catch_shifts_bar_without_dropping_fish(self):
+        pc_planner = PinionPlanner(window_width=1920, window_height=1080, perfect_catch=True)
+        pc_planner.set_progress(0.60)
+        now = 100.0
+        # Bar=240px (half_w=120, fish_pad=91.2 -> safe_shift=28.8, reach_with_fish=134.8)
+        # Fish=400, Note=530 (jarak 130 <= 134.8): bar bergeser ke 428.8 agar note (530 < 428.8+120=548.8) tertangkap
+        # DAN ikan (400 >= 428.8-120=308.8, cushion 91.2px!) tetap aman di dalam bar!
+        tgt, _ = pc_planner.plan(
+            fish_x=400.0,
+            note_x=530.0,
+            bar_center=400.0,
+            run_width=240,
+            note_lock_y=250.0,
+            note_h=770.0,
+            note_bias=100,
+            now=now,
+        )
+        self.assertAlmostEqual(tgt, 428.8, delta=2.0)
+        self.assertTrue(pc_planner.pn_why.startswith("go"))
+
+        # Note terlalu jauh (Fish=150, Note=680): tetap mengunci ikan agar Perfect Catch terjaga
+        pc_planner_far = PinionPlanner(window_width=1920, window_height=1080, perfect_catch=True)
+        pc_planner_far.set_progress(0.60)
+        tgt_far, is_note_far = pc_planner_far.plan(
+            fish_x=150.0,
+            note_x=680.0,
+            bar_center=150.0,
+            run_width=240,
+            note_lock_y=250.0,
+            note_h=770.0,
+            note_bias=100,
+            now=now + 1.0,
+        )
+        self.assertEqual(tgt_far, 150.0)
+        self.assertFalse(is_note_far)
+        self.assertEqual(pc_planner_far.pn_why, "skip: keep perfect")
 
     def test_no_note_tracks_fish(self):
         target, is_note = self.planner.plan(
@@ -594,6 +640,74 @@ class TestGameVisionDetectPinions(unittest.TestCase):
         self.assertTrue(info["bar_found"])
         self.assertTrue(info["fish_found"])
 
+    def test_detects_pastel_cyan_lavender_bar_and_mauve_outside_bar(self):
+        planner = PinionPlanner()
+        scanner = NoteScanner()
+
+        # 1) Bar gradien aktif sian -> lavender pada track pastel
+        frame_act = np.zeros((self.h, self.w, 3), dtype=np.uint8)
+        frame_act[18:46, :] = [176, 193, 215]
+        frame_act[18:46, 260:380] = [177, 208, 255]
+        frame_act[18:46, 380:498] = [203, 179, 255]
+        frame_act[7:13, 377:383] = [89, 232, 255]  # marker ikan sian atas
+
+        res1 = detect_pinions(
+            frame_act,
+            note_scanner=scanner,
+            pinion_planner=planner,
+            bar_offset_y=18,
+            bar_height=28,
+        )
+        self.assertTrue(res1["bar_found"])
+        self.assertAlmostEqual(res1["bar_left"], 260, delta=3)
+        self.assertAlmostEqual(res1["bar_right"], 497, delta=3)
+        self.assertAlmostEqual(res1["fish_x"], 380, delta=3)
+
+        # 2) Bar translusen mauve saat ikan keluar bar + tepi vertikal terang
+        frame_out = np.zeros((self.h, self.w, 3), dtype=np.uint8)
+        frame_out[18:46, :] = [176, 193, 215]
+        frame_out[18:46, 20:258] = [157, 137, 162]
+        frame_out[18:46, 256:259] = [194, 225, 253]
+        frame_out[7:13, 320:326] = [89, 232, 255]
+        res2 = detect_pinions(
+            frame_out,
+            note_scanner=scanner,
+            pinion_planner=planner,
+            bar_offset_y=18,
+            bar_height=28,
+        )
+        self.assertTrue(res2["bar_found"])
+        self.assertAlmostEqual(res2["bar_right"], 258, delta=4)
+        self.assertAlmostEqual(res2["fish_x"], 323, delta=3)
+
+        # 3) Tanpa marker & tanpa progress, background pastel/mauve pasca catch ditolak
+        idle_after = np.zeros((self.h, self.w, 3), dtype=np.uint8)
+        idle_after[18:46, :] = [176, 193, 215]
+        idle_after[18:46, 100:250] = [157, 137, 162]
+        res3 = detect_pinions(idle_after, note_scanner=scanner, pinion_planner=PinionPlanner())
+        self.assertFalse(res3["bar_found"])
+
+    def test_planner_holds_through_bottom_impact_margin(self):
+        planner = PinionPlanner(window_width=1920, window_height=1080)
+        planner.set_progress(0.50)
+        now = 200.0
+        # Estimasi kecepatan jatuh & mulai GO saat note dalam jangkauan (fish=412 agar masih dalam batas Perfect Catch)
+        planner.plan(fish_x=412.0, note_x=500.0, bar_center=412.0, run_width=240,
+                     note_fresh=True, note_lock_y=150.0, note_h=640.0, now=now)
+        planner.plan(fish_x=412.0, note_x=502.0, bar_center=426.0, run_width=240,
+                     note_fresh=True, note_lock_y=360.0, note_h=640.0, now=now + 0.35)
+        tgt_go, _ = planner.plan(fish_x=412.0, note_x=504.0, bar_center=440.8, run_width=240,
+                                 note_fresh=True, note_lock_y=590.0, note_h=640.0, now=now + 0.72)
+        self.assertEqual(planner.pn_state, 1)
+        self.assertAlmostEqual(tgt_go, 440.8, delta=2.0)
+
+        # Saat note lewat y=627 dan masuk margin bawah (note_miss_at=True, dt +0.08s), tetap HOLD
+        tgt_hold, _ = planner.plan(fish_x=412.0, note_x=-1.0, bar_center=440.8, run_width=240,
+                                   note_fresh=True, note_lock_y=-1.0, note_h=640.0,
+                                   note_miss_at=True, now=now + 0.80)
+        self.assertAlmostEqual(tgt_hold, 440.8, delta=2.0)
+        self.assertEqual(planner.pn_why, "hold")
+
     def test_detect_pinions_with_direct_note_frame(self):
         # Memverifikasi bahwa detect_pinions dengan note_frame_rgb yang di-pass langsung tidak melempar NameError: now
         gv = GameVision()
@@ -649,25 +763,25 @@ class TestGameVisionDetectPinions(unittest.TestCase):
         self.assertEqual(cols_multi[2], (170, 187, 204))
 
     def test_shake_area_geometry_consistency(self):
-        # Memverifikasi konsistensi formula Shake Search Area:
-        # 1920x1080: Left=21%, Right=79%, Top=25%, Bottom=88%
-        left = int(round(1920 * 0.21))
-        right = int(round(1920 * 0.79))
-        top = int(round(1080 * 0.25))
-        bottom = int(round(1080 * 0.88))
+        # Memverifikasi konsistensi formula Note Search Area Pinions Aria (1920x1080):
+        # Left=29%, Right=71%, Top=13%, Bottom=88% (clamped to BAR_TOP=910)
+        left = int(round(1920 * (config.NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
+        right = int(round(1920 * (config.NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
+        top = int(round(1080 * (config.NOTE_SEARCH_AREA_TOP_PCT / 100.0)))
+        bottom = int(round(1080 * (config.NOTE_SEARCH_AREA_BOTTOM_PCT / 100.0)))
         bar_top = int(round(1080 / 1.1871))
 
-        self.assertEqual(left, 403)
-        self.assertEqual(right, 1517)
-        self.assertEqual(top, 270)
+        self.assertEqual(left, 557)
+        self.assertEqual(right, 1363)
+        self.assertEqual(top, 140)
         self.assertEqual(bar_top, 910)
         self.assertGreater(bottom, bar_top)  # 950 > 910 -> clamped to bar_top
 
         # Bounding box NoteIndep
         w = right - left
         h = bar_top - top
-        self.assertEqual(w, 1114)
-        self.assertEqual(h, 640)
+        self.assertEqual(w, 806)
+        self.assertEqual(h, 770)
 
     def test_scan_all_thin_note_6px(self):
         # Memverifikasi deteksi note tipis selebar 6px (misal 401..407)
@@ -692,6 +806,54 @@ class TestGameVisionDetectPinions(unittest.TestCase):
         self.assertGreaterEqual(n, 1)
         cx, y = scanner.note_all[0]
         self.assertAlmostEqual(cx, 509.5, delta=3.0)
+
+    def test_detect_pinion_bar_crimson_outside_and_fish_split(self):
+        # Bar outside crimson/coral + marker ikan cyan yang membelah tengah bar tetap terdeteksi utuh
+        bf = np.zeros((28, 763, 3), dtype=np.uint8)
+        bf[:, :] = [168, 184, 205]  # track
+        bf[:, 150:390] = [206, 72, 88]  # bar outside crimson
+        bf[:, 260:271] = [174, 190, 253]  # marker ikan membelah bar 11px
+        run, is_primary = _detect_pinion_bar(bf, 763, allow_translucent=True, fish_x_hint=265)
+        self.assertIsNotNone(run)
+        self.assertFalse(is_primary)
+        self.assertLessEqual(run[0], 155)
+        self.assertGreaterEqual(run[1], 385)
+
+        # Bar aktif terbelah marker ikan ~10px juga tetap digabung utuh
+        bf2 = np.zeros((28, 763, 3), dtype=np.uint8)
+        bf2[:, 100:210] = [160, 210, 250]
+        bf2[:, 210:220] = [90, 120, 130]
+        bf2[:, 220:340] = [190, 175, 248]
+        run2, is_pri2 = _detect_pinion_bar(bf2, 763, allow_translucent=False, fish_x_hint=215)
+        self.assertTrue(is_pri2)
+        self.assertEqual(run2, (100, 339))
+
+    def test_detect_pinion_bar_dim_lavender_and_rejects_detached_flash(self):
+        bf = np.zeros((28, 763, 3), dtype=np.uint8)
+        bf[:, :] = [180, 179, 217]
+        bf[:, 350:550] = [198, 154, 216]  # bar lavender redup B=216
+        run, _ = _detect_pinion_bar(bf, 763, allow_translucent=True, fish_x_hint=450)
+        self.assertIsNotNone(run)
+        self.assertLessEqual(run[0], 355)
+        self.assertGreaterEqual(run[1], 545)
+
+        # Kilatan palsu jauh di kanan tidak boleh membuat bar berteleportasi jika ada last_l/last_r & fish_x_hint
+        bf_flash = np.zeros((28, 763, 3), dtype=np.uint8)
+        bf_flash[:, :] = [180, 179, 217]
+        bf_flash[:, 580:760] = [180, 210, 252]
+        run_flash, _ = _detect_pinion_bar(
+            bf_flash, 763, allow_translucent=True, med_w=240, last_l=180, last_r=419, fish_x_hint=300
+        )
+        self.assertIsNone(run_flash)
+
+    def test_resonance_exits_after_fish_disappears(self):
+        pl = PinionPlanner(window_width=1920, window_height=1080, perfect_catch=True)
+        pl.pn_res = 1
+        now = 100.0
+        pl.plan(fish_x=-1, note_x=-1.0, bar_center=380, run_width=60, now=now)
+        self.assertEqual(pl.pn_res, 1)
+        pl.plan(fish_x=-1, note_x=-1.0, bar_center=380, run_width=60, now=now + 0.30)
+        self.assertEqual(pl.pn_res, 0)
 
 
 if __name__ == "__main__":

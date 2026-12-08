@@ -37,6 +37,9 @@ from .themed_rods import (
     _onirifalx_bar_mask,
     _verdant_oath_bar_mask,
     _blade_glorp_bar_mask,
+    _halibut_harpoon_bar_mask,
+    _igneous_bar_mask,
+    _igneous_translucent_mask,
     _detect_masked_bar_run,
     _detect_sanguine_fish,
     _detect_rainbow_fish,
@@ -47,6 +50,7 @@ from .themed_rods import (
     _detect_onirifalx_fish,
     _detect_verdant_oath_fish,
     _detect_blade_glorp_fish,
+    _detect_halibut_harpoon_fish,
 )
 from .tryhard import (
     try_track_px,
@@ -66,6 +70,7 @@ from .pinion import (
 )
 from .astraeus import detect_astraeus
 from .bellona import detect_bellona, BellonaScanner
+from .dreambreaker import DreambreakerTracker
 from .black_fairy import (
     FairyScanner,
     fairy_cross_at,
@@ -87,6 +92,7 @@ _THEMED_ROD_SPECS = {
     "Onirifalx": (_onirifalx_bar_mask, _detect_onirifalx_fish, 24),
     "Verdant Oath": (_verdant_oath_bar_mask, _detect_verdant_oath_fish, 24),
     "Blade of Glorp": (_blade_glorp_bar_mask, _detect_blade_glorp_fish, 24),
+    "Halibut Harpoon": (_halibut_harpoon_bar_mask, _detect_halibut_harpoon_fish, 24),
 }
 
 
@@ -105,6 +111,7 @@ class GameVision:
         self.monitor = config.MONITOR_BAR
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
         self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
+        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", self.monitor_pinion)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
@@ -116,6 +123,7 @@ class GameVision:
         self.tryhard_bar_widths = []
         self.standard_bar_widths = []
         self.pinion_planner = PinionPlanner(getattr(config, "SCREEN_WIDTH", 1920), getattr(config, "SCREEN_HEIGHT", 1080))
+        self.dreambreaker_tracker = DreambreakerTracker()
         self.note_scanner = NoteScanner()
         self.bellona_scanner = BellonaScanner()
         self.fairy_scanner = FairyScanner(
@@ -156,6 +164,7 @@ class GameVision:
         self.monitor = config.MONITOR_BAR
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
         self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
+        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", self.monitor_pinion)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
@@ -185,6 +194,7 @@ class GameVision:
         self.tryhard_bar_widths.clear()
         self.standard_bar_widths.clear()
         self.pinion_planner.reset()
+        self.dreambreaker_tracker.reset()
         self.note_scanner.reset()
         self.bellona_scanner.reset()
         self.fairy_scanner.reset()
@@ -193,6 +203,7 @@ class GameVision:
         self.last_note_capture_time = 0.0
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
         self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
+        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", self.monitor_pinion)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
@@ -297,6 +308,8 @@ class GameVision:
             mon = getattr(self, "monitor_ruinous", getattr(config, "MONITOR_BAR_RUINOUS", self.monitor))
         elif canonical == "Pinions Aria":
             mon = self.monitor_pinion
+        elif canonical == "Dreambreaker":
+            mon = self.monitor_dreambreaker
         elif canonical != "Black Fairy":
             mon = getattr(config, "MONITOR_BAR_STANDARD", self.monitor)
         else:
@@ -410,7 +423,7 @@ class GameVision:
         now = time.perf_counter()
         is_fresh = False
         if note_frame_rgb is None:
-            throttle_ms = 35
+            throttle_ms = 12
             if self.cached_note_frame is None or (now - self.last_note_capture_time) >= (throttle_ms / 1000.0):
                 try:
                     self.cached_note_frame = self.grab_note_frame()
@@ -422,6 +435,11 @@ class GameVision:
         else:
             is_fresh = True
 
+        n_cols = parse_color_list(getattr(config, "NOTE_COLOR", "0xB2CFFF"))
+        if n_cols == [(178, 207, 255)]:
+            # Tambahkan warna spawn awal not (#C8C0F8) agar not terdeteksi pada frame pertama
+            n_cols = [(178, 207, 255), (200, 192, 248)]
+
         return detect_pinions(
             frame_rgb,
             note_frame_rgb=note_frame_rgb,
@@ -431,7 +449,7 @@ class GameVision:
             bar_height=getattr(config, "BAR_HEIGHT", 28),
             window_width=getattr(config, "SCREEN_WIDTH", 1920),
             window_height=getattr(config, "SCREEN_HEIGHT", 1080),
-            note_colors=parse_color_list(getattr(config, "NOTE_COLOR", "0xB2CFFF")),
+            note_colors=n_cols,
             note_tol=getattr(config, "NOTE_COLOR_TOLERANCE", 15),
             note_bias=getattr(config, "NOTE_BIAS", 100),
             note_handoff=getattr(config, "NOTE_HANDOFF", 50),
@@ -774,13 +792,16 @@ class GameVision:
         used_cached = False
         band_top_abs = bar_top_extra
 
-        min_dark = max(180, int(w * 0.28)) if is_ext_crop else 0
         rod_l = str(special_rod or "").lower()
         is_fab = "fabulous" in rod_l
         is_evil = "pitchfork" in rod_l or "evil" in rod_l
         is_oni = "oniri" in rod_l
         is_verdant = "verdant" in rod_l
         is_glorp = "glorp" in rod_l or "blade" in rod_l
+        is_halibut = "halibut" in rod_l or "harpoon" in rod_l
+        min_dark = (max(90, int(w * 0.12)) if is_oni else max(180, int(w * 0.28))) if is_ext_crop else 0
+        max_bar_frac = 0.88 if is_oni else 0.72
+        scene_bright = is_ext_crop and bool(np.percentile(sub_src[::4, ::8], 80) >= 115) if (is_fab or is_oni) and sub_src.size > 0 else False
 
         def _track_mask(bf_sub):
             sr = bf_sub[:, :, 0].astype(np.int16)
@@ -788,15 +809,35 @@ class GameVision:
             sb = bf_sub[:, :, 2].astype(np.int16)
             dk = (sr < 65) & (sg < 65) & (sb < 75)
             if is_fab:
-                dk = dk | ((sr < 115) & (sg < 96) & (sb < 112) & ((sr - sg) >= 8))
+                dk = (
+                    dk
+                    | ((sr < 78) & (sg < 78) & (sb < 80))
+                    | ((sr < 138) & (sg < 120) & (sb < 138) & ((sr - sg) >= 8) & ((sb - sg) >= 5))
+                    | ((sr < 115) & (sg < 96) & (sb < 112) & ((sr - sg) >= 8))
+                )
+                if scene_bright:
+                    mx_f = np.maximum(np.maximum(sr, sg), sb)
+                    mn_f = np.minimum(np.minimum(sr, sg), sb)
+                    dk = dk | ((sr < 114) & (sg < 110) & (sb < 114) & ((mx_f - mn_f) <= 22)) | (
+                        (sr < 158) & (sg < 142) & (sb < 158) & ((sr - sg) >= 8) & ((sb - sg) >= 5)
+                    )
             elif is_evil:
                 dk = dk | ((sr >= 45) & (sr <= 108) & (sg <= 52) & (sb <= 52) & ((sr - sg) >= 20) & (np.abs(sg - sb) <= 15))
             elif is_oni:
                 dk = dk | ((sr < 84) & (sg < 84) & (sb < 88))
+                if scene_bright:
+                    mx_o = np.maximum(np.maximum(sr, sg), sb)
+                    mn_o = np.minimum(np.minimum(sr, sg), sb)
+                    dk = dk | ((sr < 118) & (sg < 118) & (sb < 126) & ((mx_o - mn_o) <= 28))
             elif is_verdant:
                 dk = dk | ((sr <= 88) & (sg <= 94) & (sb <= 56)) | ((sr <= 148) & (sg <= 96) & (sb <= 68) & ((sr - sb) >= 40))
             elif is_glorp:
                 dk = dk | ((sr < 76) & (sg < 76) & (sb < 78))
+            elif is_halibut:
+                dk = dk | (
+                    (sr >= 18) & (sr <= 120) & (sg >= 16) & (sg <= 112) & (sb >= 82) & (sb <= 215)
+                    & ((sb - sr) >= 38) & ((sb - sg) >= 42)
+                )
             return dk
 
         def _scan_band():
@@ -862,7 +903,7 @@ class GameVision:
             else:
                 bf_use = bf
                 drifted = False
-            run, _ = _detect_masked_bar_run(bf_use, w, mask_fn, med_w=med_w, last_bar_l=st["bar_l"], last_bar_r=st["bar_r"], min_bar_w=min_bar_w)
+            run, _ = _detect_masked_bar_run(bf_use, w, mask_fn, med_w=med_w, last_bar_l=st["bar_l"], last_bar_r=st["bar_r"], min_bar_w=min_bar_w, max_bar_frac=max_bar_frac)
             return run, drifted
 
         best_run, band_drifted = _eval(bar_frame)
@@ -877,10 +918,25 @@ class GameVision:
             raw_w = best_run[1] - best_run[0] + 1
             cold_frag = is_ext_crop and st["bar_l"] is None and raw_w < max(85, int(w * 0.11))
             min_occl_w = max(16, int(med_w * 0.25)) if (is_ext_crop and med_w >= min_bar_w) else 8
-            if (not is_glorp) and (not cold_frag) and med_w >= min_bar_w and raw_w < med_w * 0.72 and raw_w >= min_occl_w:
-                cx = (best_run[0] + best_run[1]) // 2
-                bar_left = max(0, cx - med_w // 2)
-                bar_right = min(w - 1, bar_left + med_w - 1)
+            occl_ratio = 0.88 if is_halibut else 0.72
+            if (not is_glorp) and (not cold_frag) and med_w >= min_bar_w and raw_w < med_w * occl_ratio and raw_w >= min_occl_w:
+                if is_halibut and st["bar_l"] is not None and st["bar_r"] is not None:
+                    dl = abs(best_run[0] - st["bar_l"])
+                    dr = abs(best_run[1] - st["bar_r"])
+                    if best_run[0] <= 4 or dl < dr:
+                        bar_left = best_run[0]
+                        bar_right = min(w - 1, bar_left + med_w - 1)
+                    elif best_run[1] >= w - 5 or dr < dl:
+                        bar_right = best_run[1]
+                        bar_left = max(0, bar_right - med_w + 1)
+                    else:
+                        cx = (best_run[0] + best_run[1]) // 2
+                        bar_left = max(0, cx - med_w // 2)
+                        bar_right = min(w - 1, bar_left + med_w - 1)
+                else:
+                    cx = (best_run[0] + best_run[1]) // 2
+                    bar_left = max(0, cx - med_w // 2)
+                    bar_right = min(w - 1, bar_left + med_w - 1)
                 bar_center = (bar_left + bar_right) // 2
                 bar_found = True
             elif not cold_frag and raw_w >= min_bar_w:
@@ -955,8 +1011,11 @@ class GameVision:
     def detect_blade_glorp(self, frame_rgb):
         return self._detect_themed_bar_rod(frame_rgb, "Blade of Glorp", *_THEMED_ROD_SPECS["Blade of Glorp"])
 
-    def _detect_standard(self, frame_rgb, special_rod):
-        """Standard rod bar and fish detection."""
+    def detect_halibut_harpoon(self, frame_rgb):
+        return self._detect_themed_bar_rod(frame_rgb, "Halibut Harpoon", *_THEMED_ROD_SPECS["Halibut Harpoon"])
+
+    def _detect_standard(self, frame_rgb, special_rod, bar_mask_fn=None, translucent_mask_fn=None):
+        """Standard (and standard-layout themed) rod bar and fish detection."""
         if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.size == 0 or len(frame_rgb.shape) < 2:
             return {
                 "bar_center": -1, "bar_found": False, "fish_x": -1, "fish_found": False,
@@ -973,10 +1032,13 @@ class GameVision:
         used_cached_band = False
 
         def _scan_sub_std_band():
-            lb = np.clip(np.array(config.COLOR_BAR) - config.COLOR_BAR_TOLERANCE, 0, 255)
-            ub = np.clip(np.array(config.COLOR_BAR) + config.COLOR_BAR_TOLERANCE, 0, 255)
-            m_bar = cv2.inRange(sub_std, lb, ub)
-            m_neut = _neutral_white_mask(sub_std, m_bar, 22)
+            if bar_mask_fn is not None:
+                m_neut = bar_mask_fn(sub_std)
+            else:
+                lb = np.clip(np.array(config.COLOR_BAR) - config.COLOR_BAR_TOLERANCE, 0, 255)
+                ub = np.clip(np.array(config.COLOR_BAR) + config.COLOR_BAR_TOLERANCE, 0, 255)
+                m_bar = cv2.inRange(sub_std, lb, ub)
+                m_neut = _neutral_white_mask(sub_std, m_bar, 22)
             row_w = np.sum(m_neut > 0, axis=1)
             s_r, s_g, s_b = sub_std[:, :, 0], sub_std[:, :, 1], sub_std[:, :, 2]
             dark_w = np.sum((s_r < 65) & (s_g < 65) & (s_b < 75), axis=1)
@@ -1042,7 +1104,8 @@ class GameVision:
             sdc = int(np.sum(np.sum((br < 65) & (bg < 65) & (bb < 75), axis=0) >= msr))
             has_sdt = sdc >= max(60, int(w * 0.12))
             run, _ = _detect_standard_bar(
-                bf, w, med_w=med_w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r, min_bar_w=20
+                bf, w, med_w=med_w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r,
+                min_bar_w=20, bar_mask_fn=bar_mask_fn,
             )
             if run is not None and is_ext_crop and not has_dt:
                 run = None
@@ -1067,9 +1130,16 @@ class GameVision:
             )
         )
         if need_translucent_fb:
-            alt_run, _ = _detect_ruinous_bar(
-                bar_frame, w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r, min_bar_w=20, include_white=False
-            )
+            alt_run = None
+            if translucent_mask_fn is not None:
+                alt_run, _ = _detect_standard_bar(
+                    bar_frame, w, med_w=med_w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r,
+                    min_bar_w=20, bar_mask_fn=translucent_mask_fn,
+                )
+            if alt_run is None:
+                alt_run, _ = _detect_ruinous_bar(
+                    bar_frame, w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r, min_bar_w=20, include_white=False
+                )
             if alt_run is not None:
                 alt_w = alt_run[1] - alt_run[0] + 1
                 w_ok = (med_w < 20) or (abs(alt_w - med_w) <= max(40, int(med_w * 0.28)))
@@ -1169,6 +1239,35 @@ class GameVision:
             "special_rod": special_rod,
         }
 
+    def detect_igneous(self, frame_rgb):
+        """Detect Igneous Rupturer bar (white, molten spire orange-peach flash, & warm translucent) and fish."""
+        res = self._detect_standard(
+            frame_rgb,
+            "Igneous Rupturer",
+            bar_mask_fn=_igneous_bar_mask,
+            translucent_mask_fn=_igneous_translucent_mask,
+        )
+        res["special_rod"] = "Igneous Rupturer"
+        return res
+
+    def detect_dreambreaker(self, frame_rgb):
+        """
+        Detect Dreambreaker bar, fish, progress %, and whether control input is inverted (>=40% progress).
+        Uses the expanded vertical capture crop (`MONITOR_BAR_DREAMBREAKER`) covering both the
+        reeling bar and the progress bar below it.
+        """
+        res = self._detect_standard(frame_rgb, "Dreambreaker")
+        prog, inverted = self.dreambreaker_tracker.update(
+            frame_rgb,
+            bar_found=bool(res.get("bar_found", False)),
+            bar_offset_y=getattr(config, "BAR_TOP_EXTRA", 18),
+            window_height=getattr(config, "SCREEN_HEIGHT", 1080),
+        )
+        res["progress"] = prog
+        res["inverted"] = bool(inverted)
+        res["special_rod"] = "Dreambreaker"
+        return res
+
     def detect_bar_and_fish(self, frame_rgb, special_rod=None, note_frame_rgb=None):
         """
         Dispatch minigame bar & fish detection based on the active rod profile.
@@ -1181,6 +1280,10 @@ class GameVision:
             mask_fn, fish_fn, min_bw = _THEMED_ROD_SPECS[canonical]
             return self._detect_themed_bar_rod(frame_rgb, canonical, mask_fn, fish_fn, min_bar_w=min_bw)
 
+        if canonical == "Dreambreaker":
+            return self.detect_dreambreaker(frame_rgb)
+        if canonical == "Igneous Rupturer":
+            return self.detect_igneous(frame_rgb)
         if canonical == "Ruinous Oath":
             return self.detect_ruinous(frame_rgb)
         if canonical == "Bellona's Waraxe":

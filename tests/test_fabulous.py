@@ -73,6 +73,27 @@ class TestFabulousRodProfile(unittest.TestCase):
         self.assertAlmostEqual(r_sand["bar_left"], 172, delta=4)
         self.assertAlmostEqual(r_sand["bar_right"], 499, delta=4)
 
+        # Uji latar pasir terang siang hari [174, 166, 158] dengan track [83, 77, 78] dan lilac glow [140, 124, 140]
+        for track_col, bar_col, bl, br, fx in [
+            ((67, 65, 62), (248, 231, 246), 91, 323, 210),
+            ((122, 106, 122), (217, 176, 246), 184, 566, 380),
+            ((83, 77, 78), (248, 231, 246), 75, 306, 190),
+            ((140, 124, 140), (217, 176, 246), 184, 566, 380),
+        ]:
+            self.gv.reset()
+            f_live = self._make_fabulous_frame(bar_l=bl, bar_r=br, fish_x=fx, bar_color=bar_col)
+            f_live[:17, :] = (174, 166, 158)
+            f_live[49:, :] = (174, 166, 158)
+            f_live[17:48, :bl] = track_col
+            f_live[17:48, br + 1:] = track_col
+            r_live = self.gv.detect_bar_and_fish(f_live, special_rod="Fabulous Rod")
+            self.assertTrue(r_live["active"], f"track={track_col} harus aktif")
+            self.assertTrue(r_live["bar_found"], f"track={track_col} harus mendeteksi bar")
+            self.assertAlmostEqual(r_live["bar_left"], bl, delta=4)
+            self.assertAlmostEqual(r_live["bar_right"], br, delta=4)
+            self.assertTrue(r_live["fish_found"])
+            self.assertAlmostEqual(r_live["fish_x"], fx, delta=4)
+
     def test_tracks_dynamic_control_expansion_and_shrink(self):
         """Simulasi mekanik unik +0.2 Control burst (bar melebar lalu menyusut halus)."""
         seq = [

@@ -5,6 +5,7 @@ Custom reusable PyQt5 widgets and rod-tuning sub-panels for FischFlow GUI.
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFrame,
@@ -38,6 +39,8 @@ class LiveBarWidget(QWidget):
         self.pn_why = ""
         self.is_resonance = False
         self.special_rod = "None"
+        self.db_progress = -1.0
+        self.db_inverted = False
         self.frame_width = config.BAR_WIDTH
         self.is_bellona = False
         self.is_fairy = False
@@ -68,6 +71,8 @@ class LiveBarWidget(QWidget):
         self.pn_why = info.get("pn_why", "")
         self.is_resonance = info.get("is_resonance", False)
         self.special_rod = info.get("special_rod", "None")
+        self.db_progress = info.get("progress", -1.0)
+        self.db_inverted = bool(info.get("inverted", False))
         self.frame_width = info.get("frame_width", config.BAR_WIDTH)
 
         profile = get_rod_profile(self.special_rod)
@@ -241,6 +246,11 @@ class LiveBarWidget(QWidget):
             why_str = f" · {self.pn_why}" if self.pn_why else ""
             painter.setPen(QColor("#e2e8f0" if self.is_resonance else "#94a3b8"))
             painter.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, f"Pinions {res_str}{prog_str}{why_str}")
+        elif profile.is_dreambreaker:
+            prog_str = f"{round(self.db_progress * 100)}%" if self.db_progress >= 0 else "?"
+            mode_str = "INVERTED" if self.db_inverted else "Normal"
+            painter.setPen(QColor("#f43f5e" if self.db_inverted else "#c4b5fd"))
+            painter.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, f"Dreambreaker · {mode_str} · {prog_str}")
 
 
 def build_kpi_tile(parent_layout, title: str, value: str, color_hex: str) -> QLabel:
@@ -367,6 +377,11 @@ def attach_rod_tuning_panels(owner, parent_layout):
     owner.spin_note_region_h.setValue(getattr(config, "NOTE_REGION_HEIGHT", 1000))
     owner.spin_note_region_h.valueChanged.connect(owner.update_pinion_config)
     pin_layout.addWidget(owner.spin_note_region_h, 2, 1)
+
+    owner.chk_pinion_perfect = QCheckBox("Perfect Catch Lock")
+    owner.chk_pinion_perfect.setChecked(bool(getattr(config, "PINION_PERFECT_CATCH", True)))
+    owner.chk_pinion_perfect.stateChanged.connect(owner.update_pinion_config)
+    pin_layout.addWidget(owner.chk_pinion_perfect, 2, 2, 1, 2)
 
     parent_layout.addWidget(owner.pinion_group)
     owner.pinion_group.setVisible(resolve_rod_name(owner.worker.special_rod) == "Pinions Aria")

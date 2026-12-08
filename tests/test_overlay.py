@@ -365,11 +365,14 @@ class TestScreenOverlayManager(unittest.TestCase):
         })
         self.assertTrue(self.manager.bar.info.get("active"))
 
-        # 2. User menekan pause (F5)
+        # 2. User menekan pause (F5) -> bar dibersihkan dan sinyal vision stale dari queue diabaikan
         self.manager.update_status("PAUSED", "#ffb300")
         self.assertEqual(self.manager.bar.info, {}, "Overlay bar harus bersih dari visual tracking saat di-pause")
+        self.manager.update_vision({"active": True, "bar_found": True, "bar_left": 100, "bar_right": 250, "fish_x": 180})
+        self.assertEqual(self.manager.bar.info, {}, "Sinyal vision stale saat PAUSED tidak boleh menggambar ulang overlay bar")
 
-        # 3. Minigame aktif lagi, lalu masuk fase Restarting
+        # 3. Macro kembali RUNNING, minigame aktif lagi, lalu masuk fase Restarting
+        self.manager.update_status("RUNNING", "#00e676")
         self.manager.update_vision({"active": True, "bar_found": True, "bar_left": 100, "bar_right": 200, "fish_x": 150})
         self.assertTrue(self.manager.bar.info.get("active"))
         self.manager.update_state("Restarting")

@@ -24,6 +24,9 @@ from .themed_rods import (
     _onirifalx_bar_mask,
     _verdant_oath_bar_mask,
     _blade_glorp_bar_mask,
+    _halibut_harpoon_bar_mask,
+    _igneous_bar_mask,
+    _igneous_translucent_mask,
     _detect_masked_bar_run,
     _detect_sanguine_fish,
     _detect_rainbow_fish,
@@ -34,6 +37,7 @@ from .themed_rods import (
     _detect_onirifalx_fish,
     _detect_verdant_oath_fish,
     _detect_blade_glorp_fish,
+    _detect_halibut_harpoon_fish,
 )
 from .tryhard import (
     try_track_px,
@@ -53,6 +57,7 @@ from .pinion import (
 )
 from .astraeus import detect_astraeus
 from .bellona import detect_bellona, BellonaScanner
+from .dreambreaker import read_dreambreaker_progress, DreambreakerTracker
 from .black_fairy import (
     FairyScanner,
     fairy_cross_at,
@@ -86,6 +91,9 @@ __all__ = [
     "_onirifalx_bar_mask",
     "_verdant_oath_bar_mask",
     "_blade_glorp_bar_mask",
+    "_halibut_harpoon_bar_mask",
+    "_igneous_bar_mask",
+    "_igneous_translucent_mask",
     "_detect_masked_bar_run",
     "_detect_sanguine_fish",
     "_detect_rainbow_fish",
@@ -96,6 +104,7 @@ __all__ = [
     "_detect_onirifalx_fish",
     "_detect_verdant_oath_fish",
     "_detect_blade_glorp_fish",
+    "_detect_halibut_harpoon_fish",
     "try_track_px",
     "try_track_at",
     "try_gap_bright",
@@ -111,6 +120,8 @@ __all__ = [
     "detect_astraeus",
     "detect_bellona",
     "BellonaScanner",
+    "read_dreambreaker_progress",
+    "DreambreakerTracker",
     "FairyScanner",
     "fairy_cross_at",
     "fairy_lw_push",

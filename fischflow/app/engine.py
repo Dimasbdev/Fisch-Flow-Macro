@@ -443,6 +443,14 @@ class FishingEngine:
                     special_rod=self.host.special_rod,
                     note_frame_rgb=note_frame,
                 )
+                # Actuate Black Fairy ability key immediately before UI/Qt signal dispatch
+                if is_fairy:
+                    prev_press = self.host.fairy_ctrl.press_count
+                    self.host.fairy_ctrl.update(info)
+                    if self.host.fairy_ctrl.press_count > prev_press:
+                        k_name = getattr(self.host.fairy_ctrl, "key_name", "key").upper()
+                        self._on_log(f"[!] Black Fairy: Ability Key ({k_name}) actuated ({self.host.fairy_ctrl.key_ms}ms)")
+
                 if isinstance(info, dict):
                     info["fps"] = loop_fps
                 self._emit_vision_throttled(info)
@@ -495,13 +503,6 @@ class FishingEngine:
                 else:
                     no_bar_time = None
 
-                if is_fairy:
-                    prev_press = self.host.fairy_ctrl.press_count
-                    self.host.fairy_ctrl.update(info)
-                    if self.host.fairy_ctrl.press_count > prev_press:
-                        k_name = getattr(self.host.fairy_ctrl, "key_name", "key").upper()
-                        self._on_log(f"[!] Black Fairy: Ability Key ({k_name}) actuated ({self.host.fairy_ctrl.key_ms}ms)")
-
                 if is_pinion:
                     cur_res = info.get("is_resonance", False)
                     if cur_res and not prev_res:
@@ -523,11 +524,13 @@ class FishingEngine:
                         bar_right=info.get("bar_right", -1),
                         special_rod=self.host.special_rod,
                         is_note=info.get("is_note", False),
+                        inverted=bool(info.get("inverted", False)),
                     )
                 else:
                     self.host.reel_ctrl.release()
 
-                rem = 0.008 - (time.perf_counter() - loop_t0)
+                loop_dt = 0.004 if is_fairy else 0.008
+                rem = loop_dt - (time.perf_counter() - loop_t0)
                 if rem > 0.0005:
                     time.sleep(rem)
         finally:

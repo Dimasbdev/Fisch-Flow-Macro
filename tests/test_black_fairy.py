@@ -32,6 +32,7 @@ from fischflow.vision import (
     detect_black_fairy,
     GameVision
 )
+from fischflow.vision.black_fairy import fairy_lw_clear
 from fischflow.core.controller import FairyController, rod_key_lead
 from main import resolve_cli_rod
 
@@ -116,7 +117,7 @@ def make_fairy_note_frame(w=762, h=419, hole_y=129, hole_h=None, needle_x=None, 
 
 class TestBlackFairyConfig(unittest.TestCase):
     def test_default_key_ms(self):
-        self.assertEqual(config.FAIRY_KEY_MS, 0)
+        self.assertEqual(config.FAIRY_KEY_MS, 40)
 
     def test_default_fairy_key(self):
         self.assertEqual(config.FAIRY_KEY, "shift")
@@ -1649,6 +1650,132 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         finally:
             sys.argv = orig_argv
             config.update_screen_resolution(1920, 1080)
+
+    def test_white_cloud_and_ui_text_rejected_as_idle(self):
+        """Awan putih/UI teks tanpa track gelap di sekitarnya tidak boleh memicu false positive minigame."""
+        fairy_lw_clear()
+        frame = np.full((46, 762, 3), 245, dtype=np.uint8)
+        # Simulasi huruf/UI gelap kecil di tengah awan putih (memecah run putih menjadi strip >= 80px)
+        frame[20:42, 375:395] = (40, 40, 45)
+        info = detect_black_fairy(frame, fairy_scanner=None)
+        self.assertFalse(info["active"])
+        self.assertFalse(info["bar_found"])
+
+    def test_narrow_negative_control_bar_locked_immediately(self):
+        """Bar Black Fairy sempit (~225px, -0.1 Control) harus langsung terkunci di onset saat cross muncul di bawah."""
+        fairy_lw_clear()
+        try:
+            frame = np.full((46, 762, 3), 25, dtype=np.uint8)
+            bar_y0 = config.BAR_TOP_EXTRA
+            # Bar Black Fairy gelap selebar 225px (267..492) dengan garis tepi terang seperti di game nyata
+            frame[bar_y0:bar_y0 + 28, 267:492] = (42, 39, 39)
+            frame[bar_y0:bar_y0 + 28, 267:269] = (115, 115, 115)
+            frame[bar_y0:bar_y0 + 28, 490:492] = (115, 115, 115)
+            # Cross zaitun/emas hanya sudah masuk di baris terbawah (y=22..27 lokal -> onset animasi)
+            sc = 762.0 / 1016.0
+            cx = int(round((267 + 492) / 2.0 + 13 * sc))
+            frame[bar_y0 + 22:bar_y0 + 28, cx - 8:cx + 8] = (62, 62, 32)
+            info = detect_black_fairy(frame, fairy_scanner=None)
+            self.assertTrue(info["active"])
+            self.assertTrue(info["bar_found"])
+            self.assertTrue(info["has_cross"])
+            self.assertAlmostEqual(info["bar_left"], 267, delta=2)
+            self.assertAlmostEqual(info["bar_right"], 492, delta=2)
+        finally:
+            fairy_lw_clear()
+
+    def test_right_clipped_bar_without_learned_width(self):
+        """Bar terpotong batas kanan (tanpa learned_w) tetap terkunci dan memilih ikan asli, bukan cross tengah."""
+        fairy_lw_clear()
+        try:
+            frame = np.full((46, 762, 3), 25, dtype=np.uint8)
+            y0 = config.BAR_TOP_EXTRA
+            # Bar di kanan layar [541..761] (tepi kanan terpotong > w-3)
+            frame[y0:y0 + 28, 541:762] = (44, 41, 40)
+            frame[y0:y0 + 28, 541:544] = (85, 92, 88)
+            sc = 762.0 / 1016.0
+            cx = int(round((541 + 757) / 2.0 + 13 * sc))
+            frame[y0 + 6:y0 + 24, cx - 10:cx + 10] = (52, 52, 24)
+            # Ikan netral berada di kiri luar bar (~327)
+            frame[y0:y0 + 28, 323:331] = (145, 145, 145)
+            info = detect_black_fairy(frame, fairy_scanner=None)
+            self.assertTrue(info["bar_found"])
+            self.assertAlmostEqual(info["bar_left"], 541, delta=2)
+            self.assertGreaterEqual(info["bar_right"], 750)
+            self.assertTrue(info["fish_found"])
+            self.assertAlmostEqual(info["fish_x"], 327, delta=3)
+        finally:
+            fairy_lw_clear()
+
+    def test_green_slash_wings_ignored_when_selecting_fish(self):
+        """Efek slash hijau di sekitar cross bar tidak boleh membajak target fish_x."""
+        fairy_lw_clear()
+        try:
+            frame = np.full((46, 762, 3), 25, dtype=np.uint8)
+            y0 = config.BAR_TOP_EXTRA
+            frame[y0:y0 + 28, 413:641] = (42, 40, 40)
+            frame[y0:y0 + 28, 413:415] = (95, 102, 95)
+            frame[y0:y0 + 28, 639:641] = (95, 102, 95)
+            sc = 762.0 / 1016.0
+            cx = int(round((413 + 641) / 2.0 + 13 * sc))
+            frame[y0 + 6:y0 + 24, cx - 10:cx + 10] = (52, 52, 24)
+            # Efek sayap slash hijau terang di dalam bar (455..473 dan 567..573)
+            frame[y0:y0 + 28, 453:457] = (120, 195, 70)
+            frame[y0:y0 + 28, 471:475] = (120, 195, 70)
+            frame[y0:y0 + 28, 566:574] = (140, 215, 90)
+            # Ikan asli netral di luar bar (~301)
+            frame[y0:y0 + 28, 297:305] = (140, 140, 140)
+            info = detect_black_fairy(frame, fairy_scanner=None)
+            self.assertTrue(info["bar_found"])
+            self.assertTrue(info["fish_found"])
+            self.assertAlmostEqual(info["fish_x"], 301, delta=3)
+        finally:
+            fairy_lw_clear()
+
+    def test_fairy_cap_wide_green_bg_and_fit_noisy_prefix_recovery(self):
+        """Needle tetap terdeteksi di latar kabut hijau lebar dan fit() pulih dari titik awal berisik."""
+        scanner = FairyScanner(1920, 1080)
+        scanner.on = True
+        scanner.sy = 127.0
+        scanner.fairy_rows(127.0, 419)
+
+        # Latar hijau lebar memenuhi baris r1..r3 di seluruh lintasan pisau
+        frame = np.full((419, 762, 3), 100, dtype=np.uint8)
+        frame[scanner.r1 - 4:scanner.r3 + 5, :] = (110, 165, 85)
+        needle_x = 460
+        for cy in scanner.core:
+            frame[cy - 2:cy + 3, needle_x - 4:needle_x + 5] = (4, 4, 4)
+        found, cx = scanner.fairy_cap(frame, scanner.fairy_xa, scanner.fairy_xb)
+        self.assertTrue(found)
+        self.assertAlmostEqual(cx, needle_x, delta=3.0)
+
+        # Uji pemulihan fit() jika titik pertama berisik namun ekor lintasan bersih
+        speed = 443.0 * scanner.scale
+        scanner.ts = [10.00, 10.06, 10.09, 10.12]
+        scanner.xs = [189.5, 250.0, 250.0 + speed * 0.03, 250.0 + speed * 0.06]
+        scanner.fd = 0.03
+        scanner.fit()
+        self.assertAlmostEqual(scanner.v, speed, places=2)
+        self.assertIsNotNone(scanner.t_arr)
+
+    def test_high_fps_60hz_repeated_frame_jitter_keeps_velocity(self):
+        """Frame game 60Hz berulang dengan jitter <1px pada loop >140 FPS tidak boleh menurunkan estimasi kecepatan."""
+        scanner = FairyScanner(1920, 1080)
+        scanner.on = True
+        scanner.sy = 127.0
+        speed = 443.0 * scanner.scale  # ~332.25 px/s
+        t = 100.0
+        # 5 observasi bergerak normal dari kanan ke kiri menuju bx=380.5
+        for i in range(5):
+            scanner.observe(t + i * 0.020, 500.0 - speed * (i * 0.020))
+        self.assertAlmostEqual(scanner.v, -speed, places=2)
+        last_x = scanner.xs[-1]
+        last_t = scanner.ts[-1]
+        # Simulasikan 3 loop capture (~7ms/frame) pada frame game yang sama dengan jitter 0.7px
+        scanner.observe(last_t + 0.007, last_x + 0.7)
+        scanner.observe(last_t + 0.014, last_x - 0.5)
+        scanner.observe(last_t + 0.021, last_x + 0.6)
+        self.assertAlmostEqual(scanner.v, -speed, places=2)
 
 
 if __name__ == "__main__":

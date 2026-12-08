@@ -469,6 +469,7 @@ class MainWindow(QMainWindow):
         config.NOTE_BIAS = self.spin_note_bias.value()
         config.NOTE_HANDOFF = self.spin_note_handoff.value()
         config.NOTE_REGION_HEIGHT = self.spin_note_region_h.value()
+        config.PINION_PERFECT_CATCH = self.chk_pinion_perfect.isChecked()
         config.update_note_region(config.NOTE_REGION_HEIGHT)
 
         first_col = col_text.split(",")[0].strip() if col_text else ""
@@ -593,6 +594,7 @@ class MainWindow(QMainWindow):
             self.spin_note_bias,
             self.spin_note_handoff,
             self.spin_note_region_h,
+            self.chk_pinion_perfect,
             self.txt_ast_left_col,
             self.txt_ast_right_col,
             self.txt_ast_fish_col,
@@ -627,6 +629,7 @@ class MainWindow(QMainWindow):
             self.spin_note_bias.setValue(config.NOTE_BIAS)
             self.spin_note_handoff.setValue(config.NOTE_HANDOFF)
             self.spin_note_region_h.setValue(config.NOTE_REGION_HEIGHT)
+            self.chk_pinion_perfect.setChecked(config.PINION_PERFECT_CATCH)
 
             self.txt_ast_left_col.setText(config.ASTRAEUS_BAR_LEFT_COLORS)
             self.txt_ast_right_col.setText(config.ASTRAEUS_BAR_RIGHT_COLORS)

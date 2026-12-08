@@ -5,18 +5,22 @@ import numpy as np
 from fischflow.core import config
 from .common import find_row_runs, _select_best_fish_run, _neutral_white_mask
 
-def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None, min_bar_w=20):
+def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None, min_bar_w=20, bar_mask_fn=None):
     """
     Mendeteksi run bar putih/terang pada strip bar tanpa menarik rentang ke noise jauh
     maupun latar belakang salju/air berwarna (chromatic background).
     Mengembalikan tuple (best_run: (l, r) | None, col_bar).
     """
-    lower_bar = np.clip(np.array(config.COLOR_BAR) - config.COLOR_BAR_TOLERANCE, 0, 255)
-    upper_bar = np.clip(np.array(config.COLOR_BAR) + config.COLOR_BAR_TOLERANCE, 0, 255)
-    mask_bar = cv2.inRange(bar_frame, lower_bar, upper_bar)
+    if bar_mask_fn is not None:
+        mask_neutral = bar_mask_fn(bar_frame)
+        mask_bar = mask_neutral
+    else:
+        lower_bar = np.clip(np.array(config.COLOR_BAR) - config.COLOR_BAR_TOLERANCE, 0, 255)
+        upper_bar = np.clip(np.array(config.COLOR_BAR) + config.COLOR_BAR_TOLERANCE, 0, 255)
+        mask_bar = cv2.inRange(bar_frame, lower_bar, upper_bar)
 
-    # Filter piksel akromatik (bar putih asli memiliki R≈G≈B; salju/air kebiruan memiliki chroma tinggi)
-    mask_neutral = _neutral_white_mask(bar_frame, mask_bar, 22)
+        # Filter piksel akromatik (bar putih asli memiliki R≈G≈B; salju/air kebiruan memiliki chroma tinggi)
+        mask_neutral = _neutral_white_mask(bar_frame, mask_bar, 22)
     col_bar = np.sum(mask_neutral > 0, axis=0)
 
     bar_h = bar_frame.shape[0]

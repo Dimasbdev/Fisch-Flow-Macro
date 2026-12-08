@@ -203,8 +203,8 @@ def _onirifalx_bar_mask(frame_rgb):
     mx = np.maximum(np.maximum(r, g), b)
     mn = np.minimum(np.minimum(r, g), b)
     m_black = (r <= 38) & (g <= 38) & (b <= 42)
-    m_sky = (r >= 95) & (r <= 220) & (g >= 140) & (g <= 245) & (b >= 180) & ((b - r) >= 18) & ((b - g) >= 4)
-    m_white = (r >= 210) & (g >= 220) & (b >= 225) & ((mx - mn) <= 30)
+    m_sky = (r >= 82) & (r <= 228) & (g >= 118) & (g <= 250) & (b >= 158) & ((b - r) >= 16) & ((b - g) >= 4)
+    m_white = (r >= 200) & (g >= 210) & (b >= 220) & ((mx - mn) <= 35)
     return (~m_black) & (m_sky | m_white)
 
 
@@ -235,7 +235,20 @@ def _blade_glorp_bar_mask(frame_rgb):
     return (~m_fish_in) & (m_lime | m_olive | m_bronze | m_laser)
 
 
-def _detect_masked_bar_run(bar_frame, w, mask_fn, med_w=0, last_bar_l=None, last_bar_r=None, min_bar_w=16):
+def _halibut_harpoon_bar_mask(frame_rgb):
+    """Mask bar ungu-indigo khas Halibut Harpoon sambil membedakan dari track biru-navy & garis harpoon hitam."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    m_black = (r <= 38) & (g <= 38) & (b <= 42)
+    m_bar = (
+        (r >= 58) & (r <= 150) & (g >= 42) & (g <= 126) & (b >= 112) & (b <= 200)
+        & ((r - g) >= 8) & ((b - r) >= 40) & ((b - g) >= 50)
+    )
+    return (~m_black) & m_bar
+
+
+def _detect_masked_bar_run(bar_frame, w, mask_fn, med_w=0, last_bar_l=None, last_bar_r=None, min_bar_w=16, max_bar_frac=0.72):
     """Detektor run bar umum berbasis mask warna + gap-bridging + skor kontinuitas/lebar."""
     mask_bar = mask_fn(bar_frame)
     col_bar = np.sum(mask_bar, axis=0)
@@ -250,13 +263,17 @@ def _detect_masked_bar_run(bar_frame, w, mask_fn, med_w=0, last_bar_l=None, last
         raw_runs = wide_runs
 
     max_bridge_gap = max(10, int(round(w * 0.05)))
-    max_bar_w = max(100, int(round(w * 0.72)))
+    wide_bridge_gap = max(46, int(round(w * 0.075)))
+    max_bar_w = max(100, int(round(w * max_bar_frac)))
     bridged = [list(raw_runs[0])]
     for s, e in raw_runs[1:]:
         prev_s, prev_e = bridged[-1]
         gap_len = s - prev_e - 1
         span = e - prev_s + 1
-        if gap_len <= max_bridge_gap and span <= max_bar_w and (prev_e - prev_s + 1) >= 4 and (e - s + 1) >= 4:
+        allow_gap = max_bridge_gap
+        if med_w >= min_bar_w and span <= med_w * 1.12:
+            allow_gap = wide_bridge_gap
+        if gap_len <= allow_gap and span <= max_bar_w and (prev_e - prev_s + 1) >= 4 and (e - s + 1) >= 4:
             bridged[-1][1] = e
         else:
             bridged.append([s, e])
@@ -540,4 +557,63 @@ def _detect_blade_glorp_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_
         if fx_top >= 0:
             return True, fx_top
     return False, -1
+
+
+def _detect_halibut_harpoon_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
+    """Mendeteksi garis harpoon hitam vertikal Halibut Harpoon + cadangan ikon ikan bertopi di atas track."""
+    r = bar_frame[:, :, 0].astype(np.int16)
+    g = bar_frame[:, :, 1].astype(np.int16)
+    b = bar_frame[:, :, 2].astype(np.int16)
+    # Toleransi sedikit ungu akibat anti-aliasing/motion blur di atas bar indigo (tetap menolak bar & track b>=112)
+    m_harpoon = (r <= 52) & (g <= 50) & (b <= 72) & ((b - r) <= 28)
+    col_h = np.sum(m_harpoon, axis=0)
+    # Tepi lengkung bingkai kiri/kanan (x<16 / x>w-17) butuh hitam pekat penuh agar tidak memicu false lock x=12..14
+    edge_pad = min(16, w // 12)
+    if edge_pad > 0:
+        m_strict = (r <= 22) & (g <= 22) & (b <= 26)
+        strict_h = np.sum(m_strict, axis=0)
+        strict_min_h = max(10, int(round(bar_frame.shape[0] * 0.78)))
+        col_h[:edge_pad] = np.where(strict_h[:edge_pad] >= strict_min_h, col_h[:edge_pad], 0)
+        col_h[w - edge_pad:] = np.where(strict_h[w - edge_pad:] >= strict_min_h, col_h[w - edge_pad:], 0)
+    min_h = max(7, int(round(bar_frame.shape[0] * 0.50)))
+    max_w = max(18, int(round(w * 0.03)))
+    fx = _select_best_fish_run(col_h, w, last_fish_x=last_fish_x, min_col_h=min_h, gap=1, max_run_w=max_w)
+    if fx >= 0:
+        return True, fx
+
+    if band_top_abs >= 4:
+        top_slice = frame_rgb[max(0, band_top_abs - 24):max(1, band_top_abs - 2)]
+        tr = top_slice[:, :, 0].astype(np.int16)
+        tg = top_slice[:, :, 1].astype(np.int16)
+        tb = top_slice[:, :, 2].astype(np.int16)
+        m_hat_fish = ((tr <= 36) & (tg <= 36) & (tb <= 42)) | ((tr >= 150) & ((tr - tb) >= 42) & ((tr - tg) >= 16))
+        fx_top = _select_best_fish_run(
+            np.sum(m_hat_fish, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=max(2, top_slice.shape[0] // 5), gap=2, max_run_w=max(24, int(round(w * 0.045)))
+        )
+        if fx_top >= 0:
+            return True, fx_top
+    return False, -1
+
+
+def _igneous_bar_mask(frame_rgb):
+    """Masking bar Igneous Rupturer: putih netral standar maupun kilatan oranye/peach magma spire."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    cmax = np.maximum(np.maximum(r, g), b)
+    cmin = np.minimum(np.minimum(r, g), b)
+    white_base = (r >= 200) & (g >= 200) & (b >= 200) & ((cmax - cmin) <= 24)
+    molten_flash = (r >= 208) & (g >= 115) & (b >= 35) & (r >= g - 5) & (g >= b - 10) & ((r - b) <= 220)
+    return ((white_base | molten_flash).astype(np.uint8)) * 255
+
+
+def _igneous_translucent_mask(frame_rgb):
+    """Masking bar translusen hangat (abu-zaitun/tembaga) saat ikan keluar dari bar Igneous Rupturer."""
+    r = frame_rgb[:, :, 0].astype(np.int16)
+    g = frame_rgb[:, :, 1].astype(np.int16)
+    b = frame_rgb[:, :, 2].astype(np.int16)
+    m_warm = (r >= 68) & (r <= 165) & (g >= 50) & (g <= 145) & (b >= 40) & (b <= 125) & (r >= g - 8) & (g >= b - 10)
+    return (m_warm.astype(np.uint8)) * 255
+
 

@@ -27,6 +27,7 @@ class RodProfile:
     is_astraeus: bool = False
     is_tryhard: bool = False
     is_ruinous: bool = False
+    is_dreambreaker: bool = False
 
 
 ROD_PROFILES: Tuple[RodProfile, ...] = (
@@ -78,6 +79,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         gui_label="Pinions Aria (Falling Notes & Resonance Planning)",
         cli_flags=("--pinion", "--pinions"),
         match_tokens=("pinion",),
+        stop_mult_attr="PINION_STOPPING_DISTANCE_MULTIPLIER",
         accent_hex="#38bdf8",
         fill_rgba=(56, 189, 248, 55),
         status_label="Pinions Aria",
@@ -155,6 +157,28 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         status_label="Fabulous Rod: Lilac Burst",
     ),
     RodProfile(
+        name="Dreambreaker",
+        gui_label="Dreambreaker (Inverted Control >=40%)",
+        cli_flags=("--dreambreaker", "--dream"),
+        match_tokens=("dream", "dreambreaker"),
+        stop_mult_attr="DREAMBREAKER_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#8b5cf6",
+        fill_rgba=(139, 92, 246, 55),
+        status_label="Normal <40%",
+        is_dreambreaker=True,
+    ),
+    RodProfile(
+        name="Igneous Rupturer",
+        gui_label="Igneous Rupturer (Molten Magma Flash & Warm Translucent)",
+        cli_flags=("--igneous-rupturer", "--igneous", "--rupturer"),
+        match_tokens=("igneous", "rupturer"),
+        stop_mult_attr="IGNEOUS_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#f97316",
+        fill_rgba=(249, 115, 22, 70),
+        gradient_stops=((0.0, (254, 142, 68, 95)), (1.0, (241, 241, 241, 95))),
+        status_label="Igneous: Magma Burst",
+    ),
+    RodProfile(
         name="Evil Pitchfork",
         gui_label="Evil Pitchfork (Crimson Line, Claws & Stab Passive)",
         cli_flags=("--evil-pitchfork", "--pitchfork", "--evil"),
@@ -204,6 +228,16 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         accent_hex="#bef264",
         fill_rgba=(175, 232, 95, 85),
         status_label="Blade of Glorp: Alien Lime",
+    ),
+    RodProfile(
+        name="Halibut Harpoon",
+        gui_label="Halibut Harpoon (Indigo Ornate Bar & Harpoon Needle)",
+        cli_flags=("--halibut-harpoon", "--halibut", "--harpoon"),
+        match_tokens=("halibut", "harpoon"),
+        stop_mult_attr="HALIBUT_HARPOON_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#7c6cf0",
+        fill_rgba=(81, 66, 150, 90),
+        status_label="Halibut Harpoon: Indigo Harpoon",
     ),
 )
 

@@ -169,7 +169,7 @@ class ReelController:
             self.is_holding = False
             self._last_toggle_t = time.perf_counter()
 
-    def update(self, bar_center, fish_x, frame_width, bar_left=-1, bar_right=-1, special_rod=None, is_note=False):
+    def update(self, bar_center, fish_x, frame_width, bar_left=-1, bar_right=-1, special_rod=None, is_note=False, inverted=False):
         """
         Compute PD + center-lock PWM steering correction and actuate mouse hold/release.
         Supports standard rods, Tryhard Rod, Pinions Aria (with SteadyTarget notes),
@@ -237,6 +237,18 @@ class ReelController:
         self.prev_fish_x = fish_x
         self.prev_time = now
 
+        def _actuate_right():
+            if inverted:
+                self.release()
+            else:
+                self.hold()
+
+        def _actuate_left():
+            if inverted:
+                self.hold()
+            else:
+                self.release()
+
         # Physical bar reach boundaries (MinReach & MaxReach)
         run_width = (bar_right - bar_left + 1) if (bar_left >= 0 and bar_right >= bar_left) else 60
         if bar_left >= 0 and bar_right >= bar_left:
@@ -247,10 +259,10 @@ class ReelController:
             max_reach = trk_r - half_w
             if min_reach < max_reach:
                 if fish_x < min_reach:
-                    self.release()
+                    _actuate_left()
                     return
                 elif fish_x > max_reach:
-                    self.hold()
+                    _actuate_right()
                     return
 
         # 2. Hitung Error Posisi & Kecepatan Relatif
@@ -265,7 +277,7 @@ class ReelController:
         stop_dist = abs(rel_vel) * (stop_mult * stop_scale)
         if not is_note:
             stop_dist = max(stop_dist, (rel_vel * rel_vel) / 1400.0)
-        if is_note:
+        if is_note and abs(pos_error) <= max(45.0, run_width * 0.30):
             stop_dist *= 1.6
 
         # 4. SteadyTarget (Pinions Aria Note Catching)
@@ -275,9 +287,9 @@ class ReelController:
             ctr_look = max(0.02, min(0.25, (config.KD / config.KP) if config.KP > 0 else 0.12))
             control_out = pos_error + (rel_vel * ctr_look)
             if control_out <= 0:
-                self.hold()
+                _actuate_right()
             else:
-                self.release()
+                _actuate_left()
             return
 
         # 5. Center-Lock PWM + Integral Bias (locks fish near bar center)
@@ -306,28 +318,32 @@ class ReelController:
             self.ctr_acc += duty
             if self.ctr_acc >= 1.0:
                 self.ctr_acc -= 1.0
-                self.hold()
+                _actuate_right()
             else:
-                self.release()
+                _actuate_left()
             return
         self._in_ctr = False
 
         # Pemulihan X11 hold desync (kasus Sober mengabaikan press saat transisi cepat):
         # jika tombol terdeteksi hold >= 0.35s (>= 0.75s untuk Tryhard agar rem kecepatan tinggi tidak terputus)
-        # namun bar tetap meluncur ke kiri menjauhi target di kanan, lepas 1 frame untuk re-press.
-        desync_wait = 0.75 if "tryhard" in rod_l else 0.35
-        if (self.is_holding and (now - self._hold_sent_at) >= desync_wait
-                and bar_left > 4 and pos_error < -25 and self.bar_vel <= -250.0):
+        # namun bar tetap meluncur menjauhi target ke arah berlawanan, lepas 1 frame untuk re-press.
+        desync_wait = 0.75 if "tryhard" in rod_l else 0.22
+        stuck_wrong_dir = (
+            (bar_right < frame_width - 5 and pos_error > 20 and self.bar_vel >= 240.0)
+            if inverted
+            else (bar_left > 4 and pos_error < -20 and self.bar_vel <= -240.0)
+        )
+        if self.is_holding and (now - self._hold_sent_at) >= desync_wait and stuck_wrong_dir:
             self.release()
             return
 
         # 6. Keputusan Kontrol Pengejaran (Pursuit luar zona tengah):
-        # Di Fisch: Tahan Klik = Gerak ke KANAN, Lepas Klik = Gerak ke KIRI
+        # Normal: Tahan Klik = KANAN, Lepas Klik = KIRI; Inverted (Dreambreaker >=40%): kebalikannya.
         if not is_note:
             if pos_error < -stop_dist and rel_vel <= 0:
-                self.hold()
+                _actuate_right()
             elif pos_error > stop_dist and rel_vel >= 0:
-                self.release()
+                _actuate_left()
             else:
                 ctr_look = max(0.12, (config.KD / config.KP) if config.KP > 0 else 0.12)
                 if "tryhard" in rod_l:
@@ -338,25 +354,22 @@ class ReelController:
                     brake_den = 1600.0
                 control_out = pos_error + (rel_vel * ctr_look) + ((rel_vel * abs(rel_vel)) / brake_den)
                 if control_out <= 0:
-                    self.hold()
+                    _actuate_right()
                 else:
-                    self.release()
+                    _actuate_left()
         elif pos_error < -stop_dist:
-            # Bar masih terlalu jauh di sebelah kiri target -> TAHAN klik (ke kanan)
-            self.hold()
+            _actuate_right()
         elif pos_error > stop_dist:
-            # Bar sudah meluncur melebihi target ke kanan -> LEPAS klik (meluncur ke kiri)
-            self.release()
+            _actuate_left()
         else:
-            # Berada dalam zona aman target: gunakan formula lookahead seimbang dari AHK
             ctr_look = (config.KD / config.KP) if config.KP > 0 else 0.12
             ctr_max = 0.25 if is_note else 1.50
             ctr_look = max(0.02, min(ctr_max, ctr_look))
             control_out = pos_error + (rel_vel * ctr_look)
             if control_out <= 0:
-                self.hold()
+                _actuate_right()
             else:
-                self.release()
+                _actuate_left()
 
 
 class BellonaController:

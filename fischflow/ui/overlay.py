@@ -526,6 +526,15 @@ class BarOverlay(QWidget):
         elif profile.is_ruinous and self.info.get("ruinous_active", False):
             ability_str = "Ruinous PERFECT"
             ability_col = QColor("#f43f5e")
+        elif profile.is_dreambreaker:
+            prog_val = self.info.get("progress", -1.0)
+            prog_txt = f" {round(prog_val * 100)}%" if prog_val >= 0 else ""
+            if self.info.get("inverted", False):
+                ability_str = f"INVERTED{prog_txt}"
+                ability_col = QColor("#f43f5e")
+            else:
+                ability_str = f"Normal{prog_txt}"
+                ability_col = QColor("#a78bfa")
         elif profile.name != "None":
             ability_str = profile.status_label
 
@@ -547,6 +556,7 @@ class ScreenOverlayManager(QObject):
         self.hud = MiniHudOverlay()
         self.bar = BarOverlay()
         self.is_enabled = getattr(config, "ENABLE_SCREEN_OVERLAY", True)
+        self._accept_vision = True
 
         if self.is_enabled:
             self.show_overlays()
@@ -577,11 +587,13 @@ class ScreenOverlayManager(QObject):
 
     def update_status(self, status_text, color_hex):
         if status_text == "RUNNING":
+            self._accept_vision = True
             if self.is_enabled:
                 self.bar.recalculate_geometry()
                 self.hud.recalculate_geometry()
             self.hud.set_running(True)
         elif status_text in ("PAUSED", "STOPPED"):
+            self._accept_vision = False
             self.hud.set_running(False)
             if self.hud.state_text in ("Playing minigame", "Fase Shake", "Waiting for Bite", "Casting", "Restarting"):
                 self.hud.update_state("Idle / Paused")
@@ -597,7 +609,7 @@ class ScreenOverlayManager(QObject):
         self.bar.clear()
 
     def update_vision(self, info):
-        if self.is_enabled:
+        if self.is_enabled and self._accept_vision:
             self.bar.update_vision(info)
 
     def recalculate_geometry(self):

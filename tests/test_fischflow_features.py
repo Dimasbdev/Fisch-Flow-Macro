@@ -325,7 +325,7 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             self.assertEqual(win.txt_try_bar_col.text(), "")
             self.assertEqual(win.spin_note_bias.value(), 100)
             self.assertEqual(win.combo_fairy_key.currentText(), "Shift")
-            self.assertEqual(win.spin_fairy_key_ms.value(), 0)
+            self.assertEqual(win.spin_fairy_key_ms.value(), 40)
             self.assertEqual(win.combo_rod.currentIndex(), 0)
             self.assertEqual(config.SPECIAL_ROD, "None")
         finally:

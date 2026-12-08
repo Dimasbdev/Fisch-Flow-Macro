@@ -126,6 +126,30 @@ class TestOnirifalxProfile(unittest.TestCase):
         self.assertNotIn("chk_zoom", gui_src)
         self.assertNotIn("auto_zoom_camera", gui_src)
 
+    def test_wide_herculean_bar_and_daylight_right_edge_detection(self):
+        # Bar lebar ~80% track (615px / 762px, mis. Herculean + Control bait) dengan latar siang terang
+        frame = np.zeros((90, 762, 3), dtype=np.uint8)
+        frame[:, :] = (210, 218, 226)
+        frame[18:48, :] = (104, 108, 116)  # track siang lebih terang
+        bw = 615
+        bar_l, bar_r = 74, 74 + bw - 1
+        for col in range(bar_l, bar_r + 1):
+            t = (col - bar_l) / float(bw - 1)
+            r_v = int(round(180 * (1.0 - t) + 100 * t))
+            g_v = int(round(222 * (1.0 - t) + 131 * t))
+            b_v = int(round(246 * (1.0 - t) + 171 * t))
+            frame[20:46, col] = (r_v, g_v, b_v)
+        frame[19:47, 378:385] = (0, 0, 0)
+
+        gv = GameVision()
+        res = gv.detect_bar_and_fish(frame, special_rod="Onirifalx")
+        self.assertTrue(res["active"])
+        self.assertTrue(res["bar_found"])
+        self.assertTrue(res["fish_found"])
+        self.assertAlmostEqual(res["bar_left"], bar_l, delta=5)
+        self.assertAlmostEqual(res["bar_right"], bar_r, delta=5)
+        self.assertAlmostEqual(res["fish_x"], 381, delta=5)
+
 
 if __name__ == "__main__":
     unittest.main()

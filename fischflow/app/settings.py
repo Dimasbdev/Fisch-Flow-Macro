@@ -58,6 +58,7 @@ _SETTING_SCHEMA = {
     "note_bias": ("NOTE_BIAS", int, 0, 100),
     "note_handoff": ("NOTE_HANDOFF", int, 0, 200),
     "note_region_height": ("NOTE_REGION_HEIGHT", int, 200, 1400),
+    "pinion_perfect_catch": ("PINION_PERFECT_CATCH", bool, None, None),
     # Astraeus Serenade
     "astraeus_bar_left_colors": ("ASTRAEUS_BAR_LEFT_COLORS", str, None, None),
     "astraeus_bar_right_colors": ("ASTRAEUS_BAR_RIGHT_COLORS", str, None, None),
@@ -67,6 +68,11 @@ _SETTING_SCHEMA = {
     # Black Fairy
     "fairy_key": ("FAIRY_KEY", str, None, None),
     "fairy_key_ms": ("FAIRY_KEY_MS", int, -500, 500),
+    # Dreambreaker
+    "dreambreaker_stopping_distance_multiplier": ("DREAMBREAKER_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
+    "dreambreaker_invert_progress": ("DREAMBREAKER_INVERT_PROGRESS", float, 0.05, 0.95),
+    # Igneous Rupturer
+    "igneous_stopping_distance_multiplier": ("IGNEOUS_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
 }
 
 # Capture clean defaults at import time before any user file is loaded
