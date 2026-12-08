@@ -135,7 +135,7 @@ class ReelController:
         self._last_pwm_t = 0.0
 
     def reset(self):
-        """Mereset kondisi controller saat minigame baru dimulai."""
+        """Reset controller state when a new minigame begins."""
         self.release()
         self.prev_bar_x = -1
         self.prev_fish_x = -1
@@ -182,9 +182,9 @@ class ReelController:
         raw_dt = now - self.prev_time
         dt = max(0.004, min(0.25, raw_dt))
 
-        # 1. Hitung kecepatan bar & target dengan filter smoothing (EMA) kebal frame-duplikat 60Hz
+        # 1. Compute bar & target velocities with an EMA filter immune to 60Hz duplicate frames
         if raw_dt > 0.25:
-            # Jeda panjang antar deteksi: reset kecepatan agar tidak memakai turunan basi
+            # Long gap between detections: reset velocities to avoid stale derivatives
             self.bar_vel = 0.0
             self.fish_vel = 0.0
             self.last_bar_move_t = now
@@ -194,7 +194,7 @@ class ReelController:
             alpha_cfg = getattr(config, 'VELOCITY_SMOOTHING', 0.45)
             tau = max(0.012, (1.0 - min(0.95, alpha_cfg)) * 0.045)
 
-            # Bar velocity: ukur selang sejak perpindahan piksel terakhir agar duplikat frame 60Hz tidak menggandakan turunan
+            # Bar velocity: measure interval since the last pixel change so duplicate 60Hz frames do not double derivatives
             if bar_center != self.prev_bar_x:
                 ref_bt = min(self.prev_time, self.last_bar_move_t) if self.last_bar_move_t > 0 else self.prev_time
                 dt_b = max(0.004, min(0.25, now - ref_bt))
@@ -211,7 +211,7 @@ class ReelController:
             if (bar_left >= 0 and bar_left <= 2 and self.bar_vel < 0) or (
                 bar_right >= 0 and bar_right >= frame_width - 3 and self.bar_vel > 0
             ):
-                # Bar menyentuh batas trek fisik: nol-kan kecepatan menabrak dinding agar tidak menahan klik dan memantul keras
+                # Bar reached physical track edge: zero wall-ward velocity to avoid holding and bouncing hard
                 self.bar_vel = 0.0
 
             if is_note:
@@ -265,9 +265,9 @@ class ReelController:
                     _actuate_right()
                     return
 
-        # 2. Hitung Error Posisi & Kecepatan Relatif
+        # 2. Compute Position Error & Relative Velocity
         pos_error = bar_center - fish_x
-        # Jika target adalah falling note yang stasioner horizontal, kecepatan target diabaikan
+        # If the target is a horizontally stationary falling note, ignore target velocity
         rel_vel = (self.bar_vel - self.fish_vel) if not is_note else self.bar_vel
 
         # 3. Stopping Distance (inertia prediction via central Rod Registry)
@@ -293,7 +293,7 @@ class ReelController:
             return
 
         # 5. Center-Lock PWM + Integral Bias (locks fish near bar center)
-        # Mengunci ikan tepat di TENGAH bar dengan pulsa klik cepat di sekitar duty ekuilibrium 0.463.
+        # Lock the fish at the bar center using rapid click pulses around the ~0.463 equilibrium duty.
         screen_w = max(640.0, float(getattr(config, 'SCREEN_WIDTH', 1920)))
         ctr_rs = 2560.0 / screen_w
         ctr_zone_e = max(min(48.0 / ctr_rs, run_width * 0.42), 20.0 / ctr_rs)
@@ -309,8 +309,8 @@ class ReelController:
             ctr_kd = 0.0080 * ctr_rs * (1.0 + 0.45 * (narrow_boost - 1.0))
             if 0.0 < raw_dt < 0.1:
                 self.ctr_bias = max(-0.22, min(0.22, self.ctr_bias - (0.35 * ctr_kp * pos_error * raw_dt)))
-            # Pada loop >100Hz: pace evaluasi PWM minimal 17ms (>1 frame 60Hz Sober)
-            # agar press & release tidak pernah terjadi berdekatan di dalam 1 frame SDL/Roblox yang sama.
+            # On >100Hz loops: pace PWM updates to at least 17ms (>1 60Hz Sober frame)
+            # so press & release never occur back-to-back within the same SDL/Roblox frame.
             if 0.001 <= raw_dt <= 0.1 and self._last_pwm_t > 0.0 and (now - self._last_pwm_t) < 0.017:
                 return
             self._last_pwm_t = now
@@ -324,9 +324,9 @@ class ReelController:
             return
         self._in_ctr = False
 
-        # Pemulihan X11 hold desync (kasus Sober mengabaikan press saat transisi cepat):
-        # jika tombol terdeteksi hold >= 0.35s (>= 0.75s untuk Tryhard agar rem kecepatan tinggi tidak terputus)
-        # namun bar tetap meluncur menjauhi target ke arah berlawanan, lepas 1 frame untuk re-press.
+        # X11 hold-desync recovery (when Sober misses a press during fast transitions):
+        # if hold has been active >= desync_wait (0.75s for Tryhard to avoid breaking high-speed braking)
+        # yet the bar keeps sliding away from the target, release briefly for a clean re-press.
         desync_wait = 0.75 if "tryhard" in rod_l else 0.22
         stuck_wrong_dir = (
             (bar_right < frame_width - 5 and pos_error > 20 and self.bar_vel >= 240.0)
@@ -337,8 +337,8 @@ class ReelController:
             self.release()
             return
 
-        # 6. Keputusan Kontrol Pengejaran (Pursuit luar zona tengah):
-        # Normal: Tahan Klik = KANAN, Lepas Klik = KIRI; Inverted (Dreambreaker >=40%): kebalikannya.
+        # 6. Pursuit Control Decision (outside the center zone):
+        # Normal: Hold Click = RIGHT, Release = LEFT; Inverted (Dreambreaker >=40%): reversed.
         if not is_note:
             if pos_error < -stop_dist and rel_vel <= 0:
                 _actuate_right()
@@ -347,7 +347,7 @@ class ReelController:
             else:
                 ctr_look = max(0.12, (config.KD / config.KP) if config.KP > 0 else 0.12)
                 if "tryhard" in rod_l:
-                    # Rem asimetris Tryhard: gerak kiri (hold) lebih lemah (~762 px/s^2) dibanding gerak kanan (release ~907 px/s^2)
+                    # Tryhard asymmetric braking: leftward drive (hold ~762 px/s^2) is weaker than rightward (release ~907 px/s^2)
                     stop_scale_th = max(0.5, stop_mult / 3.0)
                     brake_den = (1550.0 if rel_vel >= 0 else 1320.0) / stop_scale_th
                 else:
@@ -380,7 +380,7 @@ class BellonaController:
     """
     def __init__(self, mouse_controller=None):
         self.mouse = mouse_controller if mouse_controller is not None else _FastMouseAdapter()
-        # State per side: index 0 tidak digunakan, index 1 = Side 1 (Left), index 2 = Side 2 (Right)
+        # Per-side state: index 0 unused, index 1 = Side 1 (Left), index 2 = Side 2 (Right)
         self.prev_f = [0.0, 0.0, 0.0]
         self.prev_b = [0.0, 0.0, 0.0]
         self.prev_t = [0.0, 0.0, 0.0]
@@ -392,7 +392,7 @@ class BellonaController:
         self.bias = [0.0, 0.0, 0.0]
 
     def reset(self):
-        """Mereset kondisi controller saat minigame baru dimulai."""
+        """Reset controller state when a new minigame begins."""
         self.release()
         self.prev_f = [0.0, 0.0, 0.0]
         self.prev_b = [0.0, 0.0, 0.0]
@@ -405,7 +405,7 @@ class BellonaController:
 
     def set_button(self, sd, want):
         """
-        Mengatur status tombol mouse untuk side yang diberikan (BellonaSet di AHK).
+        Set mouse button state for the given side (BellonaSet in AHK).
         sd = 1 -> Button.left (LButton)
         sd = 2 -> Button.right (RButton)
         """
@@ -418,7 +418,7 @@ class BellonaController:
             self.down[sd] = False
 
     def release(self):
-        """Melepas kedua tombol mouse LButton dan RButton (BellonaRelease di AHK)."""
+        """Release both LButton and RButton (BellonaRelease in AHK)."""
         if self.down[1]:
             self.mouse.release(Button.left)
             self.down[1] = False
@@ -428,7 +428,7 @@ class BellonaController:
 
     def drive_side(self, sd, ok, bar_a, bar_b, fish, window_width=None, now=None):
         """
-        Menghitung kontrol actuasi per-side (BellonaDrive di AHK).
+        Compute per-side actuation control (BellonaDrive in AHK).
         sd = 1 (Side 1 / Left Click), sd = 2 (Side 2 / Right Click).
         """
         if not ok:
@@ -502,9 +502,9 @@ class BellonaController:
 
     def update(self, detection_info, window_width=None, now=None):
         """
-        Menjalankan BellonaDrive untuk kedua side (Side 1 dan Side 2).
-        Mendukung format 'side1'/'side2' dict maupun flat 'bel_ok', 'bel_a', 'bel_b', 'bel_f'.
-        Mengembalikan tuple boolean (want_side1, want_side2).
+        Run BellonaDrive for both sides (Side 1 and Side 2).
+        Supports both 'side1'/'side2' dict format and flat 'bel_ok', 'bel_a', 'bel_b', 'bel_f' arrays.
+        Returns a boolean tuple (want_side1, want_side2).
         """
         if now is None:
             now = time.perf_counter()
@@ -512,7 +512,7 @@ class BellonaController:
         if window_width is None:
             fw = detection_info.get("frame_width", 0)
             if fw > 0:
-                # Lebar bar Bellona adalah 90% layar (0.95 - 0.05 = 0.90)
+                # Bellona bar span is 90% of screen width (0.95 - 0.05 = 0.90)
                 window_width = int(round(fw / (getattr(config, 'BELLONA_RIGHT_PCT', 0.95) - getattr(config, 'BELLONA_LEFT_PCT', 0.05))))
             else:
                 window_width = getattr(config, 'SCREEN_WIDTH', 1920)
@@ -571,7 +571,7 @@ class FairyController:
 
     @property
     def space_held(self):
-        """Properti kompatibilitas untuk status tombol ditahan."""
+        """Compatibility property for whether the ability key is currently held."""
         return self.key_held
 
     @space_held.setter
@@ -579,7 +579,7 @@ class FairyController:
         self.key_held = bool(value)
 
     def set_key(self, key):
-        """Mengatur tombol kemampuan yang digunakan ('shift' atau 'space')."""
+        """Set the ability key to trigger ('shift' or 'space')."""
         if self.key_held:
             self.release()
         if isinstance(key, Key):
@@ -603,7 +603,7 @@ class FairyController:
                 self.key_name = k_str
 
     def reset(self):
-        """Mereset status controller saat minigame baru dimulai."""
+        """Reset controller state when a new minigame begins."""
         self.release()
         self.key_held = False
         self.held_key = None
@@ -614,8 +614,8 @@ class FairyController:
 
     def press_key(self, key=None, hold_duration=0.05, now=None):
         """
-        Menekan tombol kemampuan (down) dan menjadwalkan pelepasan (up).
-        Sesuai RodKeyPress di AHK:
+        Press the ability key down and schedule its release (up).
+        Matches RodKeyPress in AHK:
             SendInput, {Key down}
             RodKeyHeld := Key
             RodKeyUpT := RodNow() + 0.05
@@ -635,15 +635,15 @@ class FairyController:
         self.press_count += 1
 
     def press_space(self, hold_duration=0.05, now=None):
-        """Menekan tombol Space (kompatibilitas eksplisit)."""
+        """Press Space key (explicit compatibility wrapper)."""
         return self.press_key(key=Key.space, hold_duration=hold_duration, now=now)
 
     def press_shift(self, hold_duration=0.05, now=None):
-        """Menekan tombol Shift."""
+        """Press Shift key."""
         return self.press_key(key=Key.shift, hold_duration=hold_duration, now=now)
 
     def release(self):
-        """Melepas tombol kemampuan jika sedang ditekan (RodKeyEnd di AHK)."""
+        """Release the ability key if currently held (RodKeyEnd in AHK)."""
         if self.key_held:
             k = self.held_key or self.ability_key
             try:
@@ -663,9 +663,9 @@ class FairyController:
 
     def should_fire(self, t_arr, now=None, key_ms=None, gap=1.0/60.0, fd=1.0/60.0, obs_t=None):
         """
-        Evaluasi apakah waktu penekanan kemampuan sudah tiba (FairyFire di AHK).
-        Mengembalikan (should_fire: bool, status_code: int).
-        status_code: 0=menunggu, 1=tembak, 3=terlewat (missed).
+        Evaluate whether it is time to press the ability key (FairyFire in AHK).
+        Returns (should_fire: bool, status_code: int).
+        status_code: 0=waiting, 1=fire, 3=missed.
         """
         if t_arr is None:
             return False, 0
@@ -684,20 +684,20 @@ class FairyController:
 
     def update(self, fairy_info, now=None, key_ms=None):
         """
-        Mengevaluasi hasil pemindaian Black Fairy pada setiap frame minigame.
-        Jika flag 'fire_key' atau 'fire_space' aktif atau kondisi waktu tiba, tekan tombol kemampuan.
-        Lalu jalankan tick() untuk pelepasan non-blocking.
-        Mencegah double actuation pada pendekatan yang sama dan menghindari frame drop.
+        Evaluate Black Fairy scan output on each minigame frame.
+        If 'fire_key'/'fire_space' is set or arrival timing matches, press the ability key,
+        then run tick() for non-blocking release.
+        Prevents double actuation on the same approach and avoids frame drops.
         """
         curr = time.perf_counter() if now is None else now
         kms = self.key_ms if key_ms is None else key_ms
 
-        # Periksa apakah penahanan tombol sebelumnya sudah melewati durasi hold
+        # Check whether a previous key hold has exceeded its hold duration
         self.tick(now=curr)
 
         if isinstance(fairy_info, dict):
             t_arr = fairy_info.get("t_arr")
-            # Reset memory fired_t_arr saat needle selesai atau tidak aktif
+            # Reset fired_t_arr memory when needle finishes or becomes inactive
             if not fairy_info.get("fairy_active", fairy_info.get("active", True)) or (t_arr is None and fairy_info.get("fairy_done", 0) == 0):
                 self.fired_t_arr = None
 
@@ -709,7 +709,7 @@ class FairyController:
                     if t_arr is not None:
                         self.fired_t_arr = t_arr
                 elif t_arr is not None and fairy_info.get("fairy_done", 0) == 0:
-                    # Cek langsung timing jika t_arr tersedia dan belum dieksekusi
+                    # Check timing directly if t_arr is available and not yet fired
                     gap = fairy_info.get("gap", 1.0 / 60.0)
                     fd = fairy_info.get("fd", gap)
                     obs_t = fairy_info.get("obs_t", None)

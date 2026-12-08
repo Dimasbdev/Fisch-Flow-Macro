@@ -1,14 +1,14 @@
 """
-Unit test suite untuk Bellona's Waraxe (FischFlow).
-Menguji:
-1. Konfigurasi geometri bar Bellona (5%..95% lebar layar = 90% capture width).
-2. Algoritma BellonaScan (luminance profiling, prefix sum, 64-bin histogram, percentile thresholding,
-   bar detection & fish notch detection per side).
-3. BellonaController (dual-click actuation: LButton untuk Side 1, RButton untuk Side 2,
-   tracking kecepatan independen, in-zone PD duty accumulator, out-of-zone bang-bang, bias integration,
-   failsafe saat fish hilang).
-4. Integrasi GameVision (routing detect_bar_and_fish, grab_frame monitor, alias nama joran).
-5. Integrasi CLI dan GUI (resolve_cli_rod, LiveBarWidget dual render, MainWindow combo).
+Unit test suite for Bellona's Waraxe (FischFlow).
+Tests:
+1. Bellona bar geometry config (5%..95% screen width = 90% capture width).
+2. BellonaScan algorithm (luminance profiling, prefix sum, 64-bin histogram, percentile thresholding,
+   per-side bar & dark fish-notch detection).
+3. BellonaController (dual-click actuation: LButton for Side 1, RButton for Side 2,
+   independent velocity tracking, in-zone PD duty accumulator, out-of-zone bang-bang, bias integration,
+   and fish-lost failsafe).
+4. GameVision integration (detect_bar_and_fish routing, monitor grab_frame, rod name aliases).
+5. CLI & GUI integration (resolve_cli_rod, LiveBarWidget dual rendering, MainWindow combo).
 """
 
 import os
@@ -39,34 +39,34 @@ def make_bellona_frame(w=1728, h=46,
                        fish_color=(70, 75, 90),
                        bar_offset_y=18, bar_h=28):
     """
-    Membuat frame sintetis minigame bar Bellona's Waraxe dengan lebar penuh w (default 1728).
-    s1_bar: tuple (left_x, right_x) untuk bar Side 1 (0 .. w//2).
-    s1_fish: int x koordinat notch ikan Side 1.
-    s2_bar: tuple (left_x, right_x) untuk bar Side 2 (w//2 .. w).
-    s2_fish: int x koordinat notch ikan Side 2.
+    Build a synthetic Bellona's Waraxe minigame frame of full width w (default 1728).
+    s1_bar: tuple (left_x, right_x) for Side 1 bar (0 .. w//2).
+    s1_fish: int x coordinate of Side 1 fish notch.
+    s2_bar: tuple (left_x, right_x) for Side 2 bar (w//2 .. w).
+    s2_fish: int x coordinate of Side 2 fish notch.
     """
     frame = np.full((h, w, 3), bg_color, dtype=np.uint8)
     y0 = bar_offset_y
     y1 = min(h, bar_offset_y + bar_h)
 
-    # 1. Gambar bar Side 1
+    # 1. Draw Side 1 bar
     if s1_bar is not None:
         b_l, b_r = s1_bar
         frame[y0:y1, max(0, b_l):min(w, b_r + 1)] = bar_color
 
-    # 2. Gambar notch ikan Side 1
+    # 2. Draw Side 1 fish notch
     if s1_fish is not None and s1_fish >= 0:
         notch_w = 8
         fx0 = max(0, s1_fish - notch_w // 2)
         fx1 = min(w, s1_fish + notch_w // 2)
         frame[y0:y1, fx0:fx1] = fish_color
 
-    # 3. Gambar bar Side 2
+    # 3. Draw Side 2 bar
     if s2_bar is not None:
         b_l, b_r = s2_bar
         frame[y0:y1, max(0, b_l):min(w, b_r + 1)] = bar_color
 
-    # 4. Gambar notch ikan Side 2
+    # 4. Draw Side 2 fish notch
     if s2_fish is not None and s2_fish >= 0:
         notch_w = 8
         fx0 = max(0, s2_fish - notch_w // 2)
@@ -77,7 +77,7 @@ def make_bellona_frame(w=1728, h=46,
 
 
 class MockMouse:
-    """Mock mouse controller untuk mencatat panggilan press dan release."""
+    """Mock mouse controller recording press and release calls."""
     def __init__(self):
         self.pressed = set()
         self.history = []
@@ -149,7 +149,7 @@ class TestBellonaScan(unittest.TestCase):
         self.assertTrue(res["side1"]["bar_found"])
         self.assertFalse(res["side2"]["bar_found"])
 
-        # Cek koordinat bar Side 1
+        # Check Side 1 bar coordinates
         self.assertAlmostEqual(res["side1"]["bar_left"], 200, delta=8)
         self.assertAlmostEqual(res["side1"]["bar_right"], 450, delta=8)
         self.assertAlmostEqual(res["side1"]["fish_x"], 320, delta=8)
@@ -166,14 +166,14 @@ class TestBellonaScan(unittest.TestCase):
         self.assertFalse(res["side1"]["bar_found"])
         self.assertTrue(res["side2"]["bar_found"])
 
-        # Cek koordinat bar Side 2
+        # Check Side 2 bar coordinates
         self.assertAlmostEqual(res["side2"]["bar_left"], 1000, delta=8)
         self.assertAlmostEqual(res["side2"]["bar_right"], 1300, delta=8)
         self.assertAlmostEqual(res["side2"]["fish_x"], 1150, delta=8)
         self.assertTrue(res["side2"]["fish_found"])
 
     def test_dual_side_simultaneous_detection(self):
-        # Keduanya aktif secara simultan
+        # Both sides active simultaneously
         frame = make_bellona_frame(
             self.w, self.h,
             s1_bar=(150, 400), s1_fish=280,
@@ -196,8 +196,8 @@ class TestBellonaScan(unittest.TestCase):
         self.assertAlmostEqual(res["side2"]["fish_x"], 1240, delta=8)
 
     def test_faint_bar_seen_res_code_1(self):
-        # Bar dengan kontras sedang (28 <= best_sc < 120)
-        # Background = 30, Bar = 80 (delta = 50 -> >= 28 tapi < 120)
+        # Moderate-contrast bar (28 <= best_sc < 120)
+        # Background = 30, Bar = 80 (delta = 50 -> >= 28 but < 120)
         frame = make_bellona_frame(
             self.w, self.h,
             s1_bar=(200, 450),
@@ -243,14 +243,14 @@ class TestBellonaEdgeCases(unittest.TestCase):
         self.assertEqual(res["bel_res"], 0)
 
     def test_tiny_frame(self):
-        # Frame ukuran sangat kecil tidak boleh crash
+        # Tiny frame must not crash
         frame = np.full((6, 12, 3), 200, dtype=np.uint8)
         res = detect_bellona(frame)
         self.assertIsInstance(res, dict)
         self.assertIn("active", res)
 
     def test_unpadded_frame_height_28(self):
-        # Frame unpadded (tinggi 28) langsung dari crop tanpa bar_top_extra
+        # Unpadded frame (height 28) cropped directly without bar_top_extra
         frame = make_bellona_frame(1728, 28, s1_bar=(200, 450), s1_fish=320, bar_offset_y=0, bar_h=28)
         res = detect_bellona(frame)
         self.assertTrue(res["active"])
@@ -259,14 +259,14 @@ class TestBellonaEdgeCases(unittest.TestCase):
         self.assertAlmostEqual(res["side1"]["fish_x"], 320, delta=8)
 
     def test_bar_width_limits(self):
-        # Bar terlalu sempit (< minw = round(halfc * 0.15) = 32 kolom = 128 px)
-        # Lebar 40 px (< 128 px) harus diabaikan
+        # Bar too narrow (< minw = round(halfc * 0.15) = 32 cols = 128 px)
+        # Width 40 px (< 128 px) must be ignored
         frame_narrow = make_bellona_frame(1728, 46, s1_bar=(200, 240))
         res_narrow = detect_bellona(frame_narrow)
         self.assertFalse(res_narrow["side1"]["bar_found"])
 
-        # Bar terlalu lebar (> maxw = round(halfc * 0.85) = 184 kolom = 736 px)
-        # Lebar 800 px (> 736 px) harus diabaikan
+        # Bar too wide (> maxw = round(halfc * 0.85) = 184 cols = 736 px)
+        # Width 800 px (> 736 px) must be ignored
         frame_wide = make_bellona_frame(1728, 46, s1_bar=(20, 820))
         res_wide = detect_bellona(frame_wide)
         self.assertFalse(res_wide["side1"]["bar_found"])
@@ -361,35 +361,35 @@ class TestBellonaController(unittest.TestCase):
         self.assertIn(('release', Button.right), self.mouse.history)
 
     def test_fish_lost_failsafe(self):
-        # Saat fish < 0 tapi side > 0, controller harus tetap menahan tombol
+        # When fish < 0 while side > 0, controller must keep holding the button
         self.ctrl.side[1] = 1
         want = self.ctrl.drive_side(1, ok=True, bar_a=200, bar_b=400, fish=-1)
         self.assertTrue(want)
         self.assertTrue(self.ctrl.down[1])
 
-        # Saat side < 0, controller harus melepas tombol
+        # When side < 0, controller must release the button
         self.ctrl.side[2] = -1
         want = self.ctrl.drive_side(2, ok=True, bar_a=1000, bar_b=1200, fish=-1)
         self.assertFalse(want)
         self.assertFalse(self.ctrl.down[2])
 
     def test_out_of_zone_steering(self):
-        # Bar di kiri (center 300), fish di kanan (500) -> error posisi e = 300 - 500 = -200 (jauh di luar zona 36*rs)
-        # Controller harus ingin bergerak ke kanan -> want = True (LButton down)
+        # Bar left (center 300), fish right (500) -> position error e = 300 - 500 = -200 (far outside zone 36*rs)
+        # Controller wants rightward motion -> want = True (LButton down)
         want1 = self.ctrl.drive_side(1, ok=True, bar_a=200, bar_b=400, fish=500, now=1.0)
         self.assertTrue(want1)
         self.assertTrue(self.ctrl.down[1])
 
-        # Bar di kanan (center 1300), fish di kiri (1000) -> error posisi e = 1300 - 1000 = +300
-        # Controller harus ingin meluncur ke kiri -> want = False (RButton up)
+        # Bar right (center 1300), fish left (1000) -> position error e = 1300 - 1000 = +300
+        # Controller wants leftward glide -> want = False (RButton up)
         want2 = self.ctrl.drive_side(2, ok=True, bar_a=1200, bar_b=1400, fish=1000, now=1.0)
         self.assertFalse(want2)
         self.assertFalse(self.ctrl.down[2])
 
     def test_in_zone_duty_accumulator(self):
-        # Error posisi 0, velocity 0 -> in zone (|e| <= 27 pada rs=0.75)
+        # Zero position error, zero velocity -> in zone (|e| <= 27 at rs=0.75)
         # Base duty = 0.463
-        # Duty terakumulasi: frame 1 acc=0.463 (want=False), frame 2 acc=0.926 (want=False), frame 3 acc=1.389 (acc>=1 -> want=True, acc=0.389)
+        # Accumulated duty: frame 1 acc=0.463 (want=False), frame 2 acc=0.926 (want=False), frame 3 acc=1.389 (acc>=1 -> want=True, acc=0.389)
         t = 1.0
         w1 = self.ctrl.drive_side(1, ok=True, bar_a=300, bar_b=400, fish=350, window_width=1920, now=t)
         self.assertFalse(w1)
@@ -406,17 +406,17 @@ class TestBellonaController(unittest.TestCase):
         self.assertAlmostEqual(self.ctrl.acc[1], 0.389, delta=0.01)
 
     def test_bias_integration_and_clamping(self):
-        # Berikan error kecil konstan di dalam zona fine-control selama beberapa frame
+        # Apply constant small error inside fine-control zone over multiple frames
         # e = bar - fish = 345 - 350 = -5
         # dt = 0.02 (0 < dt < 0.1)
-        # bias -= 0.25 * kp * e * dt -> karena e negatif, bias bertambah positif
+        # bias -= 0.25 * kp * e * dt -> since e is negative, bias grows positive
         self.ctrl.prev_t[1] = 1.0
         self.ctrl.prev_f[1] = 350
         self.ctrl.prev_b[1] = 345
         self.ctrl.drive_side(1, ok=True, bar_a=295, bar_b=395, fish=350, window_width=1920, now=1.02)
         self.assertGreater(self.ctrl.bias[1], 0.0)
 
-        # Uji clamping bias pada [-0.2, 0.2]
+        # Test bias clamping within [-0.2, 0.2]
         self.ctrl.bias[1] = 0.199
         self.ctrl.prev_t[1] = 2.0
         self.ctrl.drive_side(1, ok=True, bar_a=200, bar_b=300, fish=260, window_width=1920, now=2.05)
@@ -424,8 +424,8 @@ class TestBellonaController(unittest.TestCase):
 
     def test_independent_dual_side_update(self):
         detection_info = {
-            "side1": {"ok": True, "bar_left": 200, "bar_right": 400, "fish_x": 500},   # Bar kiri, fish kanan -> want1 True
-            "side2": {"ok": True, "bar_left": 1200, "bar_right": 1400, "fish_x": 1000} # Bar kanan, fish kiri -> want2 False
+            "side1": {"ok": True, "bar_left": 200, "bar_right": 400, "fish_x": 500},   # Bar left, fish right -> want1 True
+            "side2": {"ok": True, "bar_left": 1200, "bar_right": 1400, "fish_x": 1000} # Bar right, fish left -> want2 False
         }
         w1, w2 = self.ctrl.update(detection_info, now=1.0)
         self.assertTrue(w1)
@@ -434,7 +434,7 @@ class TestBellonaController(unittest.TestCase):
         self.assertFalse(self.ctrl.down[2])
 
     def test_update_with_flat_bel_variables(self):
-        # Format variabel top-level (bel_ok, bel_a, bel_b, bel_f)
+        # Top-level flat variables format (bel_ok, bel_a, bel_b, bel_f)
         info = {
             "bel_ok": [True, True],
             "bel_a": [200, 1200],
@@ -477,7 +477,7 @@ class TestGameVisionIntegration(unittest.TestCase):
         gv = GameVision()
         frame = make_bellona_frame(1728, 46, s1_bar=(200, 450), s1_fish=320, s2_bar=(1000, 1300), s2_fish=1150)
 
-        # 1. Nama joran presisi "Bellona's Waraxe"
+        # 1. Exact rod name "Bellona's Waraxe"
         res1 = gv.detect_bar_and_fish(frame, special_rod="Bellona's Waraxe")
         self.assertEqual(res1["special_rod"], "Bellona's Waraxe")
         self.assertTrue(res1["active"])
@@ -495,7 +495,7 @@ class TestGameVisionIntegration(unittest.TestCase):
 
     def test_detect_bar_and_fish_with_none_frame(self):
         gv = GameVision()
-        # Harus tidak crash untuk joran standar maupun Bellona
+        # Must not crash for either standard rods or Bellona
         res_std = gv.detect_bar_and_fish(None, special_rod="Standard Rod")
         self.assertFalse(res_std["active"])
         self.assertFalse(res_std["bar_found"])
@@ -566,7 +566,7 @@ class TestCLIGUIIntegration(unittest.TestCase):
         widget = LiveBarWidget()
         widget.resize(800, 44)
 
-        # 1. State menunggu (inactive)
+        # 1. Waiting state (inactive)
         widget.update_vision({
             'special_rod': "Bellona's Waraxe",
             'side1': {'ok': False, 'bar_found': False},
@@ -582,7 +582,7 @@ class TestCLIGUIIntegration(unittest.TestCase):
         widget.render(painter)
         painter.end()
 
-        # 2. State aktif (keduanya terdeteksi)
+        # 2. Active state (both sides detected)
         widget.update_vision({
             'special_rod': "Bellona's Waraxe",
             'side1': {'ok': True, 'bar_found': True, 'bar_left': 200, 'bar_right': 450, 'fish_x': 320},
@@ -601,7 +601,7 @@ class TestCLIGUIIntegration(unittest.TestCase):
     def test_live_bar_widget_update_with_flat_bel_and_ok_flag(self):
         from fischflow.ui.main_window import LiveBarWidget
         widget = LiveBarWidget()
-        # Menggunakan format flat AHK
+        # Using AHK flat format
         widget.update_vision({
             'special_rod': "Bellona's Waraxe",
             'bel_ok': [True, False],

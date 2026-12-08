@@ -26,14 +26,14 @@ def _make_toxic_spire_frame(
     w=762,
     h=90,
 ):
-    """Membentuk frame sintetis minigame Toxic Spire Rod sesuai fase warna bar & ikan seiring waktu."""
+    """Build a synthetic Toxic Spire minigame frame matching time-varying bar & fish color stages."""
     frame = np.zeros((h, w, 3), dtype=np.uint8)
     frame[:, :] = (165, 152, 145)
 
-    # Track gelap khas Toxic Spire
+    # Dark Toxic Spire track
     frame[18:48, :] = (46, 43, 40)
 
-    # Warna kontrol bar sesuai posisi ikan & waktu
+    # Control bar color by fish position & elapsed time
     if bar_mode == "white":
         frame[20:46, bar_l:bar_r + 1] = (241, 241, 241)
     elif bar_mode == "brown":
@@ -52,7 +52,7 @@ def _make_toxic_spire_frame(
         frame[19:46, c1_l:min(bar_r, c1_l + 24)] = (140, 210, 70)
         frame[19:46, c2_l:min(bar_r, c2_l + 24)] = (140, 210, 70)
 
-    # Warna ikan berubah seiring waktu: early (biru-abu muda) -> mid (lavender) -> late (ungu tua/violet)
+    # Fish color shifts over time: early (light blue-gray) -> mid (lavender) -> late (deep purple/violet)
     stage_colors = {
         "early": (125, 143, 170),
         "mid": (111, 108, 166),

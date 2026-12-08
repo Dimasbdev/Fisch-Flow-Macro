@@ -7,9 +7,9 @@ from .common import find_row_runs, _select_best_fish_run, _neutral_white_mask
 
 def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None, min_bar_w=20, bar_mask_fn=None):
     """
-    Mendeteksi run bar putih/terang pada strip bar tanpa menarik rentang ke noise jauh
-    maupun latar belakang salju/air berwarna (chromatic background).
-    Mengembalikan tuple (best_run: (l, r) | None, col_bar).
+    Detect a bright/white bar run on the bar strip without stretching toward distant noise
+    or chromatic backgrounds such as snow or water.
+    Returns (best_run: (l, r) | None, col_bar).
     """
     if bar_mask_fn is not None:
         mask_neutral = bar_mask_fn(bar_frame)
@@ -19,7 +19,7 @@ def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None
         upper_bar = np.clip(np.array(config.COLOR_BAR) + config.COLOR_BAR_TOLERANCE, 0, 255)
         mask_bar = cv2.inRange(bar_frame, lower_bar, upper_bar)
 
-        # Filter piksel akromatik (bar putih asli memiliki R≈G≈B; salju/air kebiruan memiliki chroma tinggi)
+        # Achromatic filter (true white bar has R~=G~=B; bluish snow/water has high chroma)
         mask_neutral = _neutral_white_mask(bar_frame, mask_bar, 22)
     col_bar = np.sum(mask_neutral > 0, axis=0)
 
@@ -40,7 +40,7 @@ def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None
     max_bridge_gap = max(8, int(round(w * 0.05)))
     max_bar_w = max(100, int(w * 0.72))
 
-    # Bangun kandidat dengan menjembatani celah ikan gelap (hanya antar run yang wajar, bukan ke speck jauh)
+    # Build candidates by bridging the dark fish notch only across plausible runs, never distant specks
     bridged = [list(raw_runs[0])]
     for s, e in raw_runs[1:]:
         prev_s, prev_e = bridged[-1]
@@ -55,7 +55,7 @@ def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None
             bridged.append([s, e])
     runs_bar = [(r[0], r[1]) for r in bridged]
 
-    # Saring kandidat berdasarkan kepadatan vertikal & lebar maksimum
+    # Filter candidates by vertical density and maximum bar width
     candidates = []
     for s, e in runs_bar:
         rw = e - s + 1
@@ -81,7 +81,7 @@ def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None
         score = float(mass)
         if med_w >= min_bar_w:
             w_diff = abs(rw - med_w)
-            # Penalti besar untuk kandidat yang jauh lebih lebar atau jauh lebih sempit dari lebar bar yang diketahui
+            # Heavily penalize candidates much wider or narrower than the known bar width
             if rw > med_w * 1.25:
                 score -= w_diff * 20.0
             else:
@@ -97,12 +97,12 @@ def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None
 
 def _detect_standard_fish(bar_frame, w, last_fish_x=-1, allow_arrow_fallback=True):
     """
-    Mendeteksi posisi X garis ikan standar (COLOR_FISH) atau fallback panah (COLOR_ARROW)
-    menggunakan run sempit vertikal & kontinuitas last_fish_x (menolak garis border track lebar).
-    Mengembalikan (fish_found: bool, fish_x: int).
+    Detect standard fish line X position (COLOR_FISH) or arrow fallback (COLOR_ARROW)
+    using narrow vertical runs & last_fish_x continuity (rejecting wide track border lines).
+    Returns (fish_found: bool, fish_x: int).
     """
     bar_h = bar_frame.shape[0]
-    # Abaikan 2px tepi atas/bawah jika tinggi bar memadai agar garis horizontal track tidak ikut terbaca
+    # Trim 2px top/bottom edges when strip height allows so horizontal track lines are ignored
     scan_frame = bar_frame[2:-2] if bar_h >= 18 else bar_frame
     scan_h = scan_frame.shape[0]
     min_col_h = max(3, min(7, int(round(scan_h * 0.20)))) if scan_h >= 12 else max(2, scan_h // 4)

@@ -25,40 +25,40 @@ def _make_evil_pitchfork_frame(
     w=762,
     h=90,
 ):
-    """Membentuk frame sintetis minigame Evil Pitchfork untuk pengujian unit."""
+    """Build a synthetic Evil Pitchfork minigame frame for unit testing."""
     frame = np.zeros((h, w, 3), dtype=np.uint8)
-    # Latar pasir hangat di atas/bawah track
+    # Warm sand background above/below the track
     frame[:, :] = (162, 148, 144)
 
-    # Track merah gelap khas Evil Pitchfork pada baris 18..48
+    # Dark crimson track on rows 18..48
     frame[18:48, :] = (74, 36, 37)
-    # Border tipis track
+    # Thin track border
     frame[18, :] = (102, 92, 96)
     frame[47, :] = (102, 92, 96)
 
-    # Bar pemain
+    # Player bar
     if mode == "white":
         frame[20:46, bar_l:bar_r + 1] = (241, 241, 241)
     elif mode == "translucent":
         frame[20:46, bar_l:bar_r + 1] = (91, 61, 52)
-        # Panah kecil abu-abu di sisi bar
+        # Small gray inner arrows at bar edges
         frame[29:37, bar_l + 18:bar_l + 32] = (128, 128, 128)
     elif mode == "claws_only_edges":
         frame[20:46, bar_l:bar_r + 1] = (91, 61, 52)
 
     if claws:
-        # Cakar hijau Evil Pitchfork di dalam area bar
+        # Evil Pitchfork green claws inside the bar area
         c1_l = min(w - 10, bar_l + 40)
         c2_l = min(w - 10, max(c1_l + 20, bar_r - 65))
         frame[19:46, c1_l:min(bar_r, c1_l + 22)] = (145, 208, 72)
         frame[19:46, c2_l:min(bar_r, c2_l + 22)] = (145, 208, 72)
 
-    # Ikon ikan oranye miring di atas track
+    # Tilted orange fish icon above track
     fx_l = max(0, fish_x - 8)
     fx_r = min(w, fish_x + 9)
     frame[4:17, fx_l:fx_r] = (142, 74, 70)
 
-    # Garis indikator ikan vertikal merah tua (atau tertutup tebasan putih)
+    # Deep crimson vertical fish indicator line (or covered by white slash)
     line_l = max(0, fish_x - 3)
     line_r = min(w, fish_x + 4)
     if slash_cover_line:
@@ -106,7 +106,7 @@ class TestEvilPitchforkProfile(unittest.TestCase):
     def test_reject_crimson_quest_text_false_positive(self):
         frame = np.zeros((90, 762, 3), dtype=np.uint8)
         frame[:, :] = (32, 36, 48)
-        # Garis tipis teks merah & tooltip kuning di atas area bar (tanpa track tebal)
+        # Thin red text line & yellow tooltip above bar area (without thick track)
         frame[60:68, 220:480] = (140, 35, 35)
         frame[50:55, 250:450] = (230, 210, 80)
         res = self.gv.detect_bar_and_fish(frame, special_rod="Evil Pitchfork")

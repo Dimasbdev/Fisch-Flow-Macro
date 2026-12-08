@@ -24,7 +24,7 @@ def _make_verdant_oath_frame(
     w=762,
     h=90,
 ):
-    """Membentuk frame sintetis minigame Verdant Oath (sayap kayu/merah-flash + zona tengah hijau zamrud)."""
+    """Build a synthetic Verdant Oath minigame frame (wood/red-flash wings + emerald green center zone)."""
     frame = np.zeros((h, w, 3), dtype=np.uint8)
     frame[:, :] = (182, 168, 158)
 
@@ -48,12 +48,12 @@ def _make_verdant_oath_frame(
         frame[20:46, c_l:c_l + 3] = (145, 220, 120)
         frame[20:46, max(c_l, c_r - 2):c_r + 1] = (145, 220, 120)
 
-    # Ikon ikan oranye di atas track
+    # Overhead orange fish icon above track
     ox_l = max(0, fish_x - 8)
     ox_r = min(w, fish_x + 9)
     frame[4:16, ox_l:ox_r] = (212, 126, 72)
 
-    # Garis indikator ikan vertikal biru-abu
+    # Blue-gray vertical fish indicator line
     lx_l = max(0, fish_x - 3)
     lx_r = min(w, fish_x + 4)
     if slash_cover_line:

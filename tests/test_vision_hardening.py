@@ -1,14 +1,14 @@
 """
-Regression & hardening test suite untuk FischFlow:
+Regression & hardening test suite for FischFlow:
 1. Standard rod: stray white noise rejection (no min/max sweep), phantom fish rejection (no global median),
-   dan 1-5 frame fish occlusion coasting.
-2. Pinions Aria: multi-frame note_fresh update (memastikan note kedua setelah lock pertama tetap terdeteksi),
-   stray white noise rejection pada bar Pinions, dan kecepatan scan_all vektorisasi.
-3. Astraeus Serenade: anti-shrink history protection, arrow-fallback run selection, reset state saat inactive.
-4. Black Fairy: fallback run-based fish selection tanpa terpengaruh phantom jauh.
-5. BarOverlay: rendering strictly di bawah area tangkapan CV (non-overlapping) & repaint throttling.
-6. Config: update_screen_resolution menyinkronkan MONITOR_NOTE_REGION & BELLONA_BAR_* globals.
-7. ReelController: proteksi lonjakan kecepatan saat dt kecil atau jeda panjang.
+   and 1-5 frame fish occlusion coasting.
+2. Pinions Aria: multi-frame note_fresh updates (second note still detected after first lock),
+   stray white noise rejection on Pinions bar, and vectorized scan_all speed.
+3. Astraeus Serenade: anti-shrink history protection, arrow-fallback run selection, inactive state reset.
+4. Black Fairy: run-based fallback fish selection immune to distant phantoms.
+5. BarOverlay: strictly paints below CV capture area (non-overlapping) & repaint throttling.
+6. Config: update_screen_resolution synchronizes MONITOR_NOTE_REGION & BELLONA_BAR_* globals.
+7. ReelController: velocity-spike clamping across small dt or long gaps.
 """
 
 import os
@@ -35,7 +35,7 @@ from fischflow.core.controller import ReelController
 
 class TestStandardRodHardening(unittest.TestCase):
     def test_stray_white_block_does_not_stretch_bar(self):
-        """Blok putih liar di ujung kanan strip tidak boleh menarik bar_right ke x=759."""
+        """Stray white block on right strip edge must not stretch bar_right to x=759."""
         gv = GameVision()
         frame = np.zeros((46, 762, 3), dtype=np.uint8)
         frame[18:46, 100:400] = (241, 241, 241)
@@ -49,7 +49,7 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertAlmostEqual(info["bar_center"], 249, delta=2)
 
     def test_phantom_fish_does_not_pull_median(self):
-        """Dua pita gelap (ikan asli x=121 + phantom x=601) tidak boleh menghasilkan median x=361."""
+        """Two dark stripes (real fish x=121 + phantom x=601) must not average to median x=361."""
         gv = GameVision()
         f1 = np.zeros((46, 762, 3), dtype=np.uint8)
         f1[18:46, 100:400] = (241, 241, 241)
@@ -64,7 +64,7 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertAlmostEqual(info2["fish_x"], 121, delta=3)
 
     def test_fish_occlusion_coasting_while_bar_visible(self):
-        """Jika bar masih terlihat namun ikan tertutup 1-5 frame, posisi ikan dipertahankan lalu expire di frame 6."""
+        """While bar stays visible and fish is occluded 1-5 frames, keep fish position then expire on frame 6."""
         gv = GameVision()
         f_with_fish = np.zeros((46, 762, 3), dtype=np.uint8)
         f_with_fish[18:46, 200:360] = (241, 241, 241)
@@ -87,19 +87,19 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertEqual(res_exp["fish_x"], -1)
 
     def test_standard_rod_rejects_snow_and_wide_track_borders(self):
-        """Salju kebiruan di atas bar & border horizontal lebar di tepi track tidak boleh mengacaukan bar/fish."""
+        """Bluish snow above bar & wide horizontal track borders must not disrupt bar/fish detection."""
         gv = GameVision()
-        # Simulasikan tangkapan diperluas 90x762 (y=892..982):
-        # Baris atas (0..45) berisi salju kebiruan [214, 218, 244]
-        # Baris bawah (45..85) berisi track gelap & bar putih netral [241, 241, 241] di x=250..598
+        # Simulate extended 90x762 capture (y=892..982):
+        # Upper rows (0..45) contain bluish snow [214, 218, 244]
+        # Lower rows (45..85) contain dark track & neutral white bar [241, 241, 241] at x=250..598
         frame = np.zeros((90, 762, 3), dtype=np.uint8)
-        frame[0:45, 50:700] = (214, 218, 244)  # salju kebiruan
-        frame[45:85, :] = (32, 34, 42)          # track gelap
-        frame[45:85, 250:599] = (241, 241, 241) # bar putih netral
-        # Border horizontal track berwarna mirip COLOR_FISH di ujung kiri & kanan (lebar 55-60 px, tinggi 3 px)
+        frame[0:45, 50:700] = (214, 218, 244)  # bluish snow
+        frame[45:85, :] = (32, 34, 42)          # dark track
+        frame[45:85, 250:599] = (241, 241, 241) # neutral white bar
+        # Horizontal COLOR_FISH-like track borders on left & right ends (width 55-60 px, height 3 px)
         frame[46:49, 0:55] = (67, 75, 91)
         frame[46:49, 700:760] = (67, 75, 91)
-        # Garis ikan vertikal sempit asli di x=316..320 (tinggi penuh)
+        # True narrow full-height vertical fish line at x=316..320
         frame[47:83, 316:321] = (67, 75, 91)
 
         info = gv.detect_bar_and_fish(frame, special_rod="None")
@@ -109,16 +109,16 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertTrue(info["fish_found"])
         self.assertAlmostEqual(info["fish_x"], 318, delta=2)
 
-        # Jika ikan asli hilang (tertutup slash), border lebar di x=0..55 dan x=700..760 TIDAK boleh terpilih
+        # If true fish is lost (occluded by slash), wide borders at x=0..55 and x=700..760 must NOT be picked
         frame_no_fish = frame.copy()
         frame_no_fish[47:83, 316:321] = (241, 241, 241)
         gv_fresh = GameVision()
         info_nf = gv_fresh.detect_bar_and_fish(frame_no_fish, special_rod="None")
         self.assertTrue(info_nf["bar_found"])
-        self.assertFalse(info_nf["fish_found"], "Border horizontal lebar tidak boleh dipilih sebagai ikan")
+        self.assertFalse(info_nf["fish_found"], "Wide horizontal border must not be selected as fish")
 
     def test_standard_rod_translucent_bar_recovery_and_progress_bar_rejection(self):
-        """Saat ikan keluar dari bar standar hingga bar berwarna zaitun/cokelat & muncul slash putih, bar tetap terlacak dan progress bar bawah ditolak."""
+        """When fish exits standard bar turning it olive/brown + white slash appears, keep bar tracked and reject lower progress bar."""
         gv = GameVision()
         f1 = np.full((90, 762, 3), (32, 40, 48), dtype=np.uint8)
         f1[18:48, 50:390] = (241, 241, 241)
@@ -133,7 +133,7 @@ class TestStandardRodHardening(unittest.TestCase):
         f2[18:48, 25:365] = (81, 76, 62)
         f2[18:48, 390:405] = (250, 250, 250)
         f2[85:90, 171:700] = (255, 255, 255)
-        f2[6:17, 329:332] = (67, 75, 91)  # ujung atas ikan di atas bar (+108px)
+        f2[6:17, 329:332] = (67, 75, 91)  # upper fish tip above bar (+108px)
         r2 = gv.detect_bar_and_fish(f2, special_rod="None")
         self.assertTrue(r2["bar_found"])
         self.assertLessEqual(abs(r2["bar_left"] - 25), 3)
@@ -141,60 +141,60 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertTrue(r2["fish_found"])
         self.assertLessEqual(abs(r2["fish_x"] - 330), 3)
 
-        # Frame 3: minigame selesai (tidak ada track gelap, hanya salju terang + tooltip oranye "Grants infinite Strength")
+        # Frame 3: minigame finished (no dark track, only bright snow + orange "Grants infinite Strength" tooltip)
         f3 = np.full((90, 762, 3), (215, 222, 232), dtype=np.uint8)
         f3[24:44, 150:600] = (230, 100, 20)
         for _ in range(6):
             r3 = gv.detect_bar_and_fish(f3, special_rod="None")
-        self.assertFalse(r3["bar_found"], "Tooltip pasca-tangkap tanpa track gelap tidak boleh menahan minigame loop")
+        self.assertFalse(r3["bar_found"], "Post-catch tooltip without dark track must not stall minigame loop")
 
     def test_standard_rod_rejects_post_catch_bait_tooltip_band(self):
-        """Strip teks tooltip bait pasca-tangkap (tinggi 14px + salju/batu cokelat) tidak boleh mengunci _std_band palsu."""
+        """Post-catch bait tooltip strip (14px height + snow/brown rock) must not lock a false _std_band."""
         gv = GameVision()
         gv.standard_bar_widths = [342] * 6
         f_bait = np.full((90, 762, 3), (120, 118, 112), dtype=np.uint8)
-        f_bait[:, :280] = (72, 48, 42)  # sisi kiri batu gelap (<75,<75,<85 tapi >65)
-        # Strip teks tipis 14px di bawah (mirip "Current Bait: Seaweed")
+        f_bait[:, :280] = (72, 48, 42)  # dark left-side rock (<75,<75,<85 but >65)
+        # Thin 14px lower text strip (similar to "Current Bait: Seaweed")
         f_bait[76:90, 360:435] = (230, 230, 230)
         res = gv.detect_bar_and_fish(f_bait, special_rod="None")
-        self.assertFalse(res["bar_found"], "Teks tooltip tipis <=15px pasca-tangkap tidak boleh terdeteksi sebagai bar")
+        self.assertFalse(res["bar_found"], "Thin <=15px post-catch tooltip text must not be detected as bar")
 
     def test_standard_rod_reacquires_brown_bar_after_blink(self):
-        """Jika bar sempat berkedip >5 frame lalu muncul lagi dalam warna cokelat (ikan berat keluar bar), vision harus mengunci ulang bar cokelat tersebut."""
+        """If bar blinks >5 frames then reappears brown (heavy fish outside bar), vision must reacquire the brown bar."""
         gv = GameVision()
         gv.standard_bar_widths = [349] * 6
         f_brown = np.full((90, 762, 3), (125, 118, 108), dtype=np.uint8)
-        f_brown[18:48, :] = (28, 30, 34)  # track gelap minigame
-        f_brown[18:48, 195:544] = (102, 78, 68)  # bar cokelat transparan
-        f_brown[14:48, 150:155] = (67, 75, 91)  # ikan gelap di luar bar
+        f_brown[18:48, :] = (28, 30, 34)  # dark minigame track
+        f_brown[18:48, 195:544] = (102, 78, 68)  # translucent brown bar
+        f_brown[14:48, 150:155] = (67, 75, 91)  # dark fish outside bar
         res = gv.detect_bar_and_fish(f_brown, special_rod="None")
-        self.assertTrue(res["bar_found"], "Bar cokelat di atas track gelap harus terkunci ulang setelah blink")
+        self.assertTrue(res["bar_found"], "Brown bar over dark track must re-lock after blink")
         self.assertAlmostEqual(res["bar_left"], 195, delta=3)
         self.assertAlmostEqual(res["bar_right"], 543, delta=3)
         self.assertTrue(res["fish_found"])
         self.assertAlmostEqual(res["fish_x"], 152, delta=3)
 
-        # Pastikan malam gelap penuh (tanpa track horizontal diskret) TIDAK mengunci ulang palsu
+        # Ensure uniform dark night background (without discrete horizontal track) NEVER false-locks
         gv_night = GameVision()
         gv_night.standard_bar_widths = [349] * 6
         f_night = np.full((90, 762, 3), (22, 26, 34), dtype=np.uint8)
         f_night[18:48, 195:544] = (102, 78, 68)
         res_n = gv_night.detect_bar_and_fish(f_night, special_rod="None")
-        self.assertFalse(res_n["bar_found"], "Gelap malam seluruh crop tidak boleh memicu lock palsu")
+        self.assertFalse(res_n["bar_found"], "Full-crop night darkness must not trigger false lock")
 
     def test_standard_rod_ignores_bottom_overhang_rock_when_stab_occludes_fish(self):
-        """Saat overhang bawah pita bar mengandung warna mirip ikan di tepi kanan, potong overhang agar fokus ke ikan asli."""
+        """When lower overhang of bar band contains fish-colored soil on the right edge, trim overhang to track true fish."""
         gv = GameVision()
         f1 = np.zeros((90, 762, 3), dtype=np.uint8)
         f1[25:53, :] = (26, 30, 35)
-        f1[25:53, 180:528] = (241, 241, 241)  # bar 28px (y=7..34 di sub_std)
-        f1[53:59, 180:528] = (241, 241, 241)  # hanya untuk memperlebar _std_band jadi 34px di frame awal
-        f1[25:53, 348:353] = (67, 75, 91)     # ikan asli di x=350
+        f1[25:53, 180:528] = (241, 241, 241)  # 28px bar (y=7..34 in sub_std)
+        f1[53:59, 180:528] = (241, 241, 241)  # only to stretch initial _std_band to 34px
+        f1[25:53, 348:353] = (67, 75, 91)     # real fish at x=350
         r1 = gv.detect_bar_and_fish(f1, special_rod="None")
         self.assertTrue(r1["fish_found"])
         self.assertAlmostEqual(r1["fish_x"], 350, delta=3)
 
-        # Frame berikut: pita bawah (53:59) berisi tanah latar berwarna mirip ikan di x=754..759
+        # Next frame: lower band (53:59) contains fish-colored background ground at x=754..759
         f2 = np.zeros((90, 762, 3), dtype=np.uint8)
         f2[25:53, :] = (26, 30, 35)
         f2[25:53, 180:528] = (241, 241, 241)
@@ -205,7 +205,7 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertAlmostEqual(r2["fish_x"], 350, delta=3)
 
     def test_standard_rod_reacquires_vertical_bar_shift_over_snow(self):
-        """Saat bar spawn naik ke baris Y lebih tinggi, cache pita lama tidak boleh terkunci ke salju abu-abu di bawahnya."""
+        """When bar spawns higher up, stale band cache must not lock onto bright gray snow underneath."""
         gv = GameVision()
         f1 = np.full((90, 762, 3), (125, 118, 108), dtype=np.uint8)
         f1[58:88, :] = (24, 28, 32)
@@ -215,7 +215,7 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertTrue(r1["bar_found"])
         self.assertEqual(r1["bar_left"], 207)
 
-        # Frame berikutnya: bar naik ke rows 25..55, sementara rows 58..88 berisi salju abu-abu terang di x=391..691
+        # Next frame: bar shifts up to rows 25..55, while rows 58..88 hold bright gray snow at x=391..691
         f2 = np.full((90, 762, 3), (125, 118, 108), dtype=np.uint8)
         f2[25:55, :] = (24, 28, 32)
         f2[25:55, 207:555] = (241, 241, 241)
@@ -229,7 +229,7 @@ class TestStandardRodHardening(unittest.TestCase):
 
 class TestPinionMultiFrameHardening(unittest.TestCase):
     def test_detect_pinions_updates_note_on_subsequent_fresh_frames(self):
-        """detect_pinions tidak boleh membekukan note_fresh=False setelah frame pertama."""
+        """detect_pinions must not freeze note_fresh=False after the first frame."""
         gv = GameVision()
         bar_frame = np.zeros((111, 762, 3), dtype=np.uint8)
         bar_frame[18:46, 200:320] = (241, 241, 241)
@@ -241,12 +241,12 @@ class TestPinionMultiFrameHardening(unittest.TestCase):
         first_note_x = info1["note_x"]
         self.assertGreater(first_note_x, 0)
 
-        # Note pertama hilang, note baru muncul di x=700 (lebih dari 55px jauhnya)
+        # First note disappears, new note spawns at x=700 (>55px away)
         note2 = np.zeros((640, 1114, 3), dtype=np.uint8)
         note2[200:220, 700:725] = (178, 207, 255)
 
-        # Pada frame ke-2 dengan note_miss, note_scanner menjaga lock singkat (<=0.26s),
-        # lalu setelah >0.26s harus mengunci note baru di x=700!
+        # On frame 2 with note_miss, note_scanner holds a brief lock (<=0.26s),
+        # then after >0.26s must lock onto the new note at x=700!
         gv.note_scanner.note_miss_at = time.perf_counter() - 0.30
         info2 = detect_pinions(
             bar_frame,
@@ -256,7 +256,7 @@ class TestPinionMultiFrameHardening(unittest.TestCase):
             note_fresh=True,
             now=time.perf_counter()
         )
-        # Setelah miss timeout, frame berikut dengan note_fresh=True mengunci note2
+        # After miss timeout, next note_fresh=True frame locks onto note2
         info3 = detect_pinions(
             bar_frame,
             note_frame_rgb=note2,
@@ -293,8 +293,8 @@ class TestAstraeusAndFairyHardening(unittest.TestCase):
     def test_black_fairy_fallback_rejects_distant_phantom_fish(self):
         frame = np.zeros((46, 762, 3), dtype=np.uint8)
         frame[18:46, 150:450] = (241, 241, 241)
-        frame[18:46, 200:206] = (67, 75, 91)  # ikan asli (6px, tebal)
-        frame[18:46, 650:652] = (67, 75, 91)  # phantom tipis (2px) di luar bar
+        frame[18:46, 200:206] = (67, 75, 91)  # real fish (6px, thick)
+        frame[18:46, 650:652] = (67, 75, 91)  # thin phantom (2px) outside bar
         res = detect_black_fairy(frame, prev_fish_x=202)
         self.assertTrue(res["bar_found"])
         self.assertTrue(res["fish_found"])
@@ -329,14 +329,14 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
             painter.end()
 
             capture_bottom = bar.bar_y_offset + bar.bar_height
-            # Tidak ada piksel non-transparan di dalam area tangkapan CV [0 .. capture_bottom]
+            # No non-transparent pixels inside the CV capture area [0 .. capture_bottom]
             ptr = img.bits()
             ptr.setsize(img.byteCount())
             arr = np.frombuffer(ptr, dtype=np.uint8).reshape((img.height(), img.width(), 4))
             cv_region_alpha = arr[:capture_bottom + 1, :, 3]
             self.assertEqual(int(np.max(cv_region_alpha)), 0,
-                             "BarOverlay tidak boleh menggambar piksel apa pun di dalam area tangkapan CV!")
-            # Harus menggambar sesuatu di area HUD di bawah bar
+                             "BarOverlay must not draw any pixels inside the CV capture area!")
+            # Must draw content in the HUD band below the bar
             hud_region_alpha = arr[capture_bottom + 2:, :, 3]
             self.assertGreater(int(np.max(hud_region_alpha)), 0)
         finally:
@@ -359,23 +359,23 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
         ctrl.prev_fish_x = 200.0
         ctrl.prev_time = time.perf_counter() - 0.00001  # 10 us jitter
         ctrl.update(204.0, 200.0, frame_width=762, bar_left=150, bar_right=250)
-        # Dengan clamp dt >= 0.004, raw_bar_vel <= 1000 -> bar_vel <= 200 (bukan 400.000!)
+        # With dt >= 0.004 clamp, raw_bar_vel <= 1000 -> bar_vel <= 200 (not 400,000!)
         self.assertLessEqual(abs(ctrl.bar_vel), 250.0)
 
     def test_reel_controller_does_not_brake_prematurely_at_far_target(self):
-        """Saat ikan jauh di kanan (69px) dan bar melaju moderat (150px/s), controller harus HOLD bukan melepas klik."""
+        """When fish is far right (69px) and bar moves moderately (150px/s), controller must HOLD rather than release."""
         ctrl = ReelController()
         ctrl.prev_bar_x = 373.5
         ctrl.prev_fish_x = 450.0
         ctrl.bar_vel = 150.0
         ctrl.fish_vel = 0.0
         ctrl.prev_time = time.perf_counter() - 0.05
-        # bar_center = 381, fish = 450 -> pos_error = -69 (harus HOLD agar cepat mengejar ikan)
+        # bar_center = 381, fish = 450 -> pos_error = -69 (must HOLD to catch up quickly)
         ctrl.update(381.0, 450.0, frame_width=762, bar_left=321, bar_right=441)
-        self.assertTrue(ctrl.is_holding, "Controller tidak boleh melepas klik 69px sebelum mencapai ikan")
+        self.assertTrue(ctrl.is_holding, "Controller must not release 69px short of reaching the fish")
 
     def test_reel_controller_resets_opposing_velocity_on_direction_flip(self):
-        """Saat arah gerak ikan berbalik mendadak, fish_vel lama harus langsung direset agar klik tidak telat berbalik."""
+        """When fish direction reverses abruptly, old fish_vel must clear immediately so click response stays crisp."""
         ctrl = ReelController()
         now = time.perf_counter()
         ctrl.prev_bar_x = 380.0
@@ -383,25 +383,25 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
         ctrl.prev_time = now - 0.015
         ctrl.last_bar_move_t = now - 0.015
         ctrl.last_fish_move_t = now - 0.015
-        ctrl.fish_vel = 350.0  # Sebelumnya ikan melesat cepat ke kanan
+        ctrl.fish_vel = 350.0  # Fish was previously darting fast right
 
-        # Sekarang ikan berbalik ke kiri (-12px)
+        # Now fish reverses left (-12px)
         ctrl.update(380.0, 368.0, frame_width=762, bar_left=300, bar_right=460)
-        self.assertLess(ctrl.fish_vel, 0.0, "fish_vel harus langsung negatif saat ikan berbalik ke kiri")
-        self.assertFalse(ctrl.is_holding, "Harus langsung release (lepas klik) untuk mengejar ke kiri")
+        self.assertLess(ctrl.fish_vel, 0.0, "fish_vel must immediately turn negative when fish reverses left")
+        self.assertFalse(ctrl.is_holding, "Must release immediately to chase left")
 
     def test_reel_controller_ctrhold_pwm_center_lock(self):
-        """Saat ikan berada di zona tengah, CtrHold PWM harus aktif mengeklik-lepas cepat & mengoreksi bias ke tengah."""
+        """When fish is inside center zone, CtrHold PWM must pulse rapidly and correct center bias."""
         ctrl = ReelController()
         states = []
         for _ in range(12):
             ctrl.update(bar_center=381.0, fish_x=381.0, frame_width=762, bar_left=207, bar_right=555)
             states.append(ctrl.is_holding)
-        # Harus melakukan pulsa hold dan release berulang (duty ~0.463 -> campuran True & False)
+        # Must alternate hold and release pulses (duty ~0.463 -> mix of True & False)
         self.assertIn(True, states)
         self.assertIn(False, states)
 
-        # Jika ikan terus sedikit di kanan bar (pos_error < 0), ctr_bias harus meningkat positif
+        # If fish stays slightly right of bar center (pos_error < 0), ctr_bias must grow positive
         ctrl.reset()
         for _ in range(10):
             ctrl.prev_time = time.perf_counter() - 0.015
@@ -409,7 +409,7 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
         self.assertGreater(ctrl.ctr_bias, 0.0)
 
     def test_reel_controller_zeroes_inward_velocity_at_left_wall(self):
-        """Saat bar menyentuh dinding kiri (bar_left=0), bar_vel negatif harus dinolkan agar tidak terus menahan klik lalu memantul."""
+        """When bar hits left wall (bar_left=0), negative bar_vel must zero out to prevent holding and bouncing."""
         ctrl = ReelController()
         ctrl.prev_bar_x = 180.0
         ctrl.prev_fish_x = 180.0
@@ -420,7 +420,7 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
         ctrl.last_fish_move_t = ctrl.prev_time
         ctrl.update(bar_center=170.0, fish_x=179.0, frame_width=762, bar_left=0, bar_right=341, special_rod="None")
         self.assertEqual(ctrl.bar_vel, 0.0)
-        self.assertFalse(ctrl.is_holding, "Saat bar mentok kiri dan ikan bergerak ke kiri, controller harus melepas klik")
+        self.assertFalse(ctrl.is_holding, "When bar hits left wall and fish moves left, controller must release click")
 
     def test_bar_overlay_displays_true_worker_fps_when_provided(self):
         from PyQt5.QtWidgets import QApplication

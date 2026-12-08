@@ -1,12 +1,12 @@
 """
-Unit test suite untuk FischFlow In-Game HUD & Minigame Bar Overlay (overlay.py).
-Menguji:
-1. Konfigurasi overlay (ENABLE_SCREEN_OVERLAY, OVERLAY_HUD_* geometry).
-2. MiniHudOverlay (flags transparansi/click-through, stopwatch, state, profile, rendering).
-3. BarOverlay (flags, geometri bar, rendering Standard, Tryhard, Pinions, Astraeus, Bellona, Black Fairy).
-4. Robustness & edge cases pada BarOverlay (koordinat negatif, info kosong, dt 0, missing keys).
-5. ScreenOverlayManager (koordinasi show/hide, routing update_vision, update_stats, update_state).
-6. Integrasi GUI & BotWorker (chk_overlay toggle, sig_state emission).
+Unit test suite for FischFlow In-Game HUD & Minigame Bar Overlay (overlay.py).
+Tests:
+1. Overlay config (ENABLE_SCREEN_OVERLAY, OVERLAY_HUD_* geometry).
+2. MiniHudOverlay (transparency/click-through flags, stopwatch, state, profile, rendering).
+3. BarOverlay (flags, bar geometry, Standard, Tryhard, Pinions, Astraeus, Bellona, Black Fairy rendering).
+4. BarOverlay robustness & edge cases (negative coords, empty info, dt=0, missing keys).
+5. ScreenOverlayManager (show/hide coordination, update_vision / update_stats / update_state routing).
+6. GUI & BotWorker integration (chk_overlay toggle, sig_state emission).
 """
 
 import os
@@ -24,7 +24,7 @@ if PROJECT_DIR not in sys.path:
 from fischflow.core import config
 from fischflow.ui.overlay import MiniHudOverlay, BarOverlay, ScreenOverlayManager
 
-# Pastikan instance QApplication aktif untuk pengujian widget Qt
+# Ensure QApplication instance exists for Qt widget tests
 app = QApplication.instance()
 if app is None:
     app = QApplication(sys.argv)
@@ -109,7 +109,7 @@ class TestMiniHudOverlay(unittest.TestCase):
     def test_render_paint_event(self):
         img = QImage(self.hud.size(), QImage.Format_ARGB32)
         painter = QPainter(img)
-        # Verifikasi bahwa paintEvent tidak memicu unhandled exception
+        # Verify paintEvent does not raise an unhandled exception
         self.hud.update_state("Playing minigame")
         self.hud.update_profile("Black Fairy")
         self.hud.update_stats(10, 8, 2)
@@ -141,7 +141,7 @@ class TestBarOverlay(unittest.TestCase):
         self.assertGreater(self.bar.bar_y_offset, 0)
 
     def test_paint_inactive_clean(self):
-        # Saat minigame tidak aktif, render tidak boleh error
+        # When minigame is inactive, render must not error
         self.bar.update_vision({
             "active": False,
             "bar_found": False,
@@ -286,7 +286,7 @@ class TestBarOverlay(unittest.TestCase):
         painter.end()
 
     def test_robustness_negative_and_extreme_values(self):
-        # Menguji kestabilan saat input data vision cacat / boundary ekstrem
+        # Test stability when receiving malformed / extreme boundary vision values
         info = {
             "active": True,
             "bar_found": True,
@@ -350,9 +350,9 @@ class TestScreenOverlayManager(unittest.TestCase):
         self.assertFalse(self.manager.hud.is_running)
 
     def test_pause_and_state_change_clears_stale_bar_tracking(self):
-        """Memverifikasi bahwa saat macro di-pause atau berpindah fase, tracking bar dibersihkan."""
+        """Verify that pausing or switching phases clears stale bar tracking."""
         self.manager.set_enabled(True)
-        # 1. Simulasikan minigame aktif
+        # 1. Simulate active minigame
         self.manager.update_vision({
             "active": True,
             "bar_found": True,
@@ -365,26 +365,26 @@ class TestScreenOverlayManager(unittest.TestCase):
         })
         self.assertTrue(self.manager.bar.info.get("active"))
 
-        # 2. User menekan pause (F5) -> bar dibersihkan dan sinyal vision stale dari queue diabaikan
+        # 2. User presses pause (F5) -> bar cleared and queued stale vision updates ignored
         self.manager.update_status("PAUSED", "#ffb300")
-        self.assertEqual(self.manager.bar.info, {}, "Overlay bar harus bersih dari visual tracking saat di-pause")
+        self.assertEqual(self.manager.bar.info, {}, "Bar overlay must clear visual tracking when paused")
         self.manager.update_vision({"active": True, "bar_found": True, "bar_left": 100, "bar_right": 250, "fish_x": 180})
-        self.assertEqual(self.manager.bar.info, {}, "Sinyal vision stale saat PAUSED tidak boleh menggambar ulang overlay bar")
+        self.assertEqual(self.manager.bar.info, {}, "Stale vision signals while PAUSED must not redraw bar overlay")
 
-        # 3. Macro kembali RUNNING, minigame aktif lagi, lalu masuk fase Restarting
+        # 3. Macro resumes RUNNING, minigame activates, then enters Restarting phase
         self.manager.update_status("RUNNING", "#00e676")
         self.manager.update_vision({"active": True, "bar_found": True, "bar_left": 100, "bar_right": 200, "fish_x": 150})
         self.assertTrue(self.manager.bar.info.get("active"))
         self.manager.update_state("Restarting")
-        self.assertEqual(self.manager.bar.info, {}, "Overlay bar harus bersih dari visual tracking saat fase Restarting")
+        self.assertEqual(self.manager.bar.info, {}, "Bar overlay must clear visual tracking during Restarting phase")
 
-        # 4. Masuk fase Casting
+        # 4. Enter Casting phase
         self.manager.update_vision({"active": True, "bar_found": True, "bar_left": 100, "bar_right": 200, "fish_x": 150})
         self.manager.update_state("Casting")
-        self.assertEqual(self.manager.bar.info, {}, "Overlay bar harus bersih dari visual tracking saat fase Casting")
+        self.assertEqual(self.manager.bar.info, {}, "Bar overlay must clear visual tracking during Casting phase")
 
     def test_set_special_rod_clears_stale_data(self):
-        """Mengganti profil joran harus membersihkan cache visual tracking lama."""
+        """Switching rod profiles must clear cached visual tracking state."""
         self.manager.update_vision({"active": True, "bar_found": True, "bar_left": 100, "bar_right": 200, "fish_x": 150})
         self.manager.set_special_rod("Bellona's Waraxe")
         self.assertEqual(self.manager.bar.info, {})
@@ -397,11 +397,11 @@ class TestScreenOverlayManager(unittest.TestCase):
         self.assertFalse(hud.timer.isActive())
 
     def test_fps_smoothing_gap_protection(self):
-        """Memverifikasi bahwa jeda antar minigame tidak menjatuhkan smoothed FPS ke angka mendekati 0."""
+        """Verify inter-minigame gaps do not collapse smoothed FPS toward 0."""
         self.manager.bar.fps = 60.0
-        self.manager.bar.last_frame_time = time.time() - 2.0  # Jeda 2 detik
+        self.manager.bar.last_frame_time = time.time() - 2.0  # 2-second idle gap
         self.manager.update_vision({"active": True, "bar_found": True, "bar_left": 100, "bar_right": 200, "fish_x": 150})
-        self.assertGreater(self.manager.bar.fps, 40.0, "Smoothed FPS tidak boleh anjlok akibat jeda antar minigame")
+        self.assertGreater(self.manager.bar.fps, 40.0, "Smoothed FPS must not plummet due to inter-minigame gaps")
 
 
 class TestGuiIntegration(unittest.TestCase):
@@ -433,7 +433,7 @@ class TestGuiIntegration(unittest.TestCase):
             self.assertEqual(win.chk_overlay.text(), "On-Screen Minimal HUD && Overlay")
             self.assertTrue(win.chk_overlay.shortcut().isEmpty())
 
-            # Verifikasi toggle checkbox
+            # Verify checkbox toggle
             orig_enabled = config.ENABLE_SCREEN_OVERLAY
             win.chk_overlay.setChecked(False)
             self.assertFalse(config.ENABLE_SCREEN_OVERLAY)

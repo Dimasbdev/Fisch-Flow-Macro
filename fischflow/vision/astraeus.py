@@ -11,11 +11,11 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
                     arrow_colors=None, arrow_tol=15,
                     last_fish_x=-1, bar_width_history=None):
     """
-    Deteksi minigame untuk joran Astraeus Serenade (FischFlow AstraMigrateColours):
-    - Bar gradien: ujung kiri bernuansa emas/kuning (0xD8C55B / 0xCCC19A),
-                   ujung kanan bernuansa ungu kosmis (0x9E59FF / 0x845AC0).
-    - Ikan: garis cokelat / sepia (0x98816E / 0x8C7A7E / 0x434B5B).
-    - Fallback panah (0x848587) jika garis ikan tertutup.
+    Minigame detector for Astraeus Serenade (FischFlow AstraMigrateColours):
+    - Gradient bar: gold/yellow left edge (0xD8C55B / 0xCCC19A),
+                    cosmic purple right edge (0x9E59FF / 0x845AC0).
+    - Fish: brown / sepia vertical marker (0x98816E / 0x8C7A7E / 0x434B5B).
+    - Arrow fallback (0x848587) when the fish line is occluded.
     """
     if frame_rgb is None or not hasattr(frame_rgb, 'shape') or len(frame_rgb.shape) < 3 or frame_rgb.size == 0:
         return {
@@ -44,7 +44,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
             "special_rod": "Astraeus Serenade"
         }
 
-    # Potong area bar horizontal; dukung extended crop (90px) dengan isolasi track gelap + anti progress-bar
+    # Crop horizontal bar band; supports extended 90px crops by isolating the dark track away from the progress bar
     is_ext_crop = h > bar_height + bar_offset_y + 10
     if is_ext_crop:
         scan_h = (h - 12) if h >= 80 else h
@@ -59,7 +59,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
                 "bar_left": -1, "bar_right": -1, "fish_found": False,
                 "fish_x": -1, "frame_width": w, "special_rod": "Astraeus Serenade"
             }
-        # Jika hampir seluruh tinggi gelap (frame sintetis dark bg), pakai window sekitar bar_offset_y
+        # If nearly the full height is dark (synthetic dark-bg frame), use a window around bar_offset_y
         ts, te = max(track_runs, key=lambda r: (r[1] - r[0] + 1))
         if (te - ts + 1) > bar_height + 24:
             y0 = max(0, min(sub.shape[0] - bar_height, bar_offset_y - 6))
@@ -73,7 +73,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
     else:
         bar_frame = frame_rgb
 
-    # Resolusi default warna dari konfigurasi jika None / string / tuple
+    # Resolve default colors from config when None / string / tuple
     if left_colors is None:
         left_colors = getattr(config, 'ASTRAEUS_BAR_LEFT_COLORS', '0xD8C55B, 0xCCC19A')
     left_colors = parse_color_list(left_colors)
@@ -100,7 +100,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
 
     is_full_frame = (w >= 600)
 
-    # 1. Deteksi Bar Gradien / Track Arrows Astraeus (Emas di kiri, Ungu di kanan)
+    # 1. Detect Astraeus gradient bar / track arrows (gold on left, purple on right)
     mask_left = create_multi_color_mask(bar_frame, left_colors, bar_tol)
     mask_right = create_multi_color_mask(bar_frame, right_colors, bar_tol)
 
@@ -128,8 +128,8 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
         p_left = 0
         p_right = w
 
-    # 2. Deteksi Core Bintang Lavender-Putih (Celestial Star Marker)
-    # Core bintang Astraeus memiliki karakteristik RGB: R>180, G>140, B>200, B-G>=20, R-G>=15
+    # 2. Detect lavender-white star core (Celestial Star Marker)
+    # Astraeus star core RGB profile: R>180, G>140, B>200, B-G>=20, R-G>=15
     bf_int = bar_frame.astype(np.int16)
     core_mask = (
         (bar_frame[:, :, 0] > 180) &
@@ -158,7 +158,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
     max_w = int(round(w * 0.84))
 
     # 3. Candidate pairs (gradient bar)
-    # Bila ada border luar (Herculean >600px membungkus panah '<' / '>'), abaikan run panah dalam agar bar tidak terpotong
+    # When outer borders (>600px Herculean bar wrapping '<' / '>') exist, ignore inner arrow runs so the bar is not clipped
     has_outer_left = any(r[0] < l_min and r[1] < l_min for r in left_runs)
     has_outer_right = any(r[1] > r_max and r[0] > r_max for r in right_runs)
     cand_left_runs = [r for r in left_runs if not (has_outer_left and l_min <= r[0] and r[1] <= l_max)]
@@ -220,7 +220,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
             bar_found = True
 
     # 4. Structural Track Contrast (FischFlow FindBarRelative)
-    # Dijalankan jika track minigame atau star core terkonfirmasi
+    # Runs when either the minigame track or star core is confirmed
     if not bar_found and (track_arrows_present or has_real_core):
         col_lum = np.mean(bar_frame, axis=(0, 2))
         track_vals = col_lum[p_left:p_right]
@@ -246,7 +246,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
                     bar_center = (bar_left + bar_right) // 2
                     bar_found = True
 
-    # 5. Standard White Bar Fallback (hanya jika latar memiliki area track gelap agar UI terang/emote tidak false positive)
+    # 5. Standard white bar fallback (only when dark track surrounds exist so bright UI/emotes do not false-trigger)
     if not bar_found:
         bfr, bfg, bfb = bar_frame[:, :, 0], bar_frame[:, :, 1], bar_frame[:, :, 2]
         has_bf_dark = int(np.sum(np.sum((bfr < 65) & (bfg < 65) & (bfb < 75), axis=0) >= max(2, bar_frame.shape[0] // 3))) >= max(35, int(w * 0.08))
@@ -264,7 +264,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
                 bar_center = (bar_left + bar_right) // 2
                 bar_found = True
 
-    # Active gate: Jika tidak ada bar, tidak ada track arrows, dan tidak ada star core -> bukan minigame
+    # Active gate: no bar, no track arrows, and no star core -> not an active minigame
     if not bar_found and not track_arrows_present and not has_real_core:
         return {
             "active": False,
@@ -278,7 +278,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
             "special_rod": "Astraeus Serenade"
         }
 
-    # 6. Deteksi Ikan / Target Marker Astraeus (Celestial Star Marker Core + Sepia Aura + Fallback Panah)
+    # 6. Detect Astraeus fish / target marker (Celestial Star Marker Core + Sepia Aura + Arrow Fallback)
     fish_found = False
     fish_x = -1
     if has_real_core:

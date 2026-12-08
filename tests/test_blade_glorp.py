@@ -26,11 +26,11 @@ def _make_blade_glorp_frame(
     w=762,
     h=90,
 ):
-    """Membentuk frame sintetis minigame Blade of Glorp (limau, bronze, zaitun menyusut + laser + pet)."""
+    """Build a synthetic Blade of Glorp minigame frame (lime, bronze, shrunk olive + laser + pet)."""
     frame = np.zeros((h, w, 3), dtype=np.uint8)
     frame[:, :] = (165, 160, 158)
 
-    # Track gelap khas Blade of Glorp
+    # Dark Blade of Glorp track background
     frame[18:48, :] = (60, 61, 61)
 
     if mode == "bronze":
@@ -46,18 +46,18 @@ def _make_blade_glorp_frame(
         mid = (bar_l + bar_r) // 2
         frame[:, max(0, mid - 6):min(w, mid + 7)] = (242, 246, 235)
 
-    # Bayangan pet/avatar hitam lebar >= 18px di belakang track
+    # Wide (>= 18px) dark pet/avatar silhouette behind track
     if pet_silhouette_x >= 0:
         px_l = max(0, pet_silhouette_x - 9)
         px_r = min(w, pet_silhouette_x + 10)
         frame[18:48, px_l:px_r] = (34, 36, 37)
 
-    # Ikon ikan oranye/hijau alien di atas track
+    # Overhead orange/alien-green fish icon above track
     ix_l = max(0, fish_x - 7)
     ix_r = min(w, fish_x + 8)
     frame[4:16, ix_l:ix_r] = (182, 224, 112)
 
-    # Garis indikator vertikal ikan
+    # Vertical fish indicator line
     lx_l = max(0, fish_x - 3)
     lx_r = min(w, fish_x + 4)
     if slash_cover_line:
@@ -88,7 +88,7 @@ class TestBladeOfGlorpProfile(unittest.TestCase):
         self.assertAlmostEqual(res["fish_x"], 380, delta=5)
 
     def test_detect_shrunk_bar_during_ufo_laser(self):
-        # Simulasikan urutan nyata: bar normal ~270px lalu menyusut tiba-tiba ke ~90px saat laser (-66% Control)
+        # Simulate real transition: ~270px normal bar suddenly shrinks to ~90px on laser (-66% Control)
         norm = _make_blade_glorp_frame(bar_l=245, bar_r=515, fish_x=380, mode="lime")
         self.gv.detect_bar_and_fish(norm, special_rod="Blade of Glorp")
         frame = _make_blade_glorp_frame(

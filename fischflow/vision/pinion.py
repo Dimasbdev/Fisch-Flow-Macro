@@ -8,12 +8,12 @@ from .common import parse_color_list, find_row_runs, merge_runs, _select_best_fi
 from .standard import _detect_standard_bar, _detect_standard_fish
 
 # =============================================================================
-# Algoritma & Helper Khusus Pinions Aria (FischFlow)
+# Pinions Aria Specific Algorithms & Helpers (FischFlow)
 # =============================================================================
 
 def note_hold_zone(run_width):
     """
-    Sesuai NoteHoldZone(w) di FischFlow:
+    Matches NoteHoldZone(w) in FischFlow:
     z := w * 0.20
     if (z < 10) z := 10
     return z
@@ -23,11 +23,11 @@ def note_hold_zone(run_width):
 
 def read_pinion_progress(frame_rgb, bar_offset_y=18, bar_height=28, window_height=1080):
     """
-    Implementasi PinProgress() dari FischFlow:
-    Membaca persentase tangkapan (0.0 .. 1.0) dari progress bar yang terletak di bawah fish bar.
-    Menggunakan pencocokan warna segmen putih terisi (0xDEE4FA, tol 28, mode 2)
-    dan ungu tersisa (0x998FE4, tol 30, mode 0).
-    Mengembalikan nilai float 0.0 .. 1.0, atau -1.0 jika tidak terbaca.
+    Port of PinProgress() from FischFlow:
+    Reads catch progress (0.0 .. 1.0) from the progress bar beneath the fish bar
+    by matching filled white segments (0xDEE4FA, tol 28, mode 2)
+    and remaining purple segments (0x998FE4, tol 30, mode 0).
+    Returns a float in 0.0 .. 1.0, or -1.0 if unreadable.
     """
     if frame_rgb is None or not hasattr(frame_rgb, 'shape') or len(frame_rgb.shape) < 3:
         return -1.0
@@ -53,7 +53,7 @@ def read_pinion_progress(frame_rgb, bar_offset_y=18, bar_height=28, window_heigh
         g_ch = row[:, 1].astype(int)
         b_ch = row[:, 2].astype(int)
 
-        # Mode 2 White Match (0xDEE4FA, tol 28 atau terang seragam)
+        # Mode 2 White Match (0xDEE4FA, tol 28 or uniform bright white)
         match_w1 = (np.abs(r_ch - 222) <= 28) & (np.abs(g_ch - 228) <= 28) & (np.abs(b_ch - 250) <= 28)
         max_ch = np.maximum(np.maximum(r_ch, g_ch), b_ch)
         min_ch = np.minimum(np.minimum(r_ch, g_ch), b_ch)
@@ -70,7 +70,7 @@ def read_pinion_progress(frame_rgb, bar_offset_y=18, bar_height=28, window_heigh
         row_best = -1.0
         row_has_purple = False
 
-        # Cari pasangan run putih (completed) yang diikuti run ungu (remaining)
+        # Pair each white run (completed) with a trailing purple run (remaining)
         for ws, we in white_runs:
             ww = we - ws + 1
             pw = 0
@@ -86,7 +86,7 @@ def read_pinion_progress(frame_rgb, bar_offset_y=18, bar_height=28, window_heigh
                 row_best = cand_p
                 row_has_purple = cand_hp
 
-        # Evaluasi run ungu murni (kasus progress 0% atau awal tangkapan)
+        # Evaluate pure purple runs (0% progress or catch start)
         for ps, pe in purple_runs:
             pw = pe - ps + 1
             if (not row_has_purple and pw > 0) or (row_has_purple and pw > row_best_n):
@@ -106,10 +106,10 @@ def read_pinion_progress(frame_rgb, bar_offset_y=18, bar_height=28, window_heigh
 
 def pin_marker_x(frame_rgb, bar_offset_y=18, bar_height=28, window_height=1080):
     """
-    Sesuai PinMarkerX(cx) di FischFlow:
-    Mencari marker magenta (0xC580FC, tol 36) pada baris PinRowsM
-    dan cyan (0x5AF7F9, tol 45) pada baris PinRowsC.
-    Mengembalikan koordinat X marker (atau -1 jika tidak ditemukan).
+    Matches PinMarkerX(cx) in FischFlow:
+    Finds the magenta marker (0xC580FC, tol 36) along PinRowsM
+    and cyan marker (0x5AF7F9, tol 45) along PinRowsC.
+    Returns marker X coordinate (or -1 if not found).
     """
     if frame_rgb is None or not hasattr(frame_rgb, 'shape') or len(frame_rgb.shape) < 3:
         return -1
@@ -130,8 +130,8 @@ def pin_marker_x(frame_rgb, bar_offset_y=18, bar_height=28, window_height=1080):
         -round(window_height * 0.012)
     ]
 
-    # Cek Cyan di atas bar dulu (paling bersih terhadap gradien pink bar di bawah)
-    # lalu Magenta di bawah bar sebagai cadangan.
+    # Check Cyan above the bar first (cleanest against the pink bar gradient below)
+    # then fallback to Magenta below the bar.
     all_rows = [(rr, False) for rr in pin_rows_c] + [(rr, True) for rr in pin_rows_m]
 
     for rr, is_magenta in all_rows:
@@ -170,9 +170,9 @@ def pin_marker_x(frame_rgb, bar_offset_y=18, bar_height=28, window_height=1080):
 
 def pinion_scan(frame_rgb, bar_offset_y=18, bar_height=28, fish_color=(67, 75, 91), fish_tol=15, note_color=(178, 207, 255), note_tol=15):
     """
-    Sesuai PinionScan() di FischFlow:
-    Memindai baris tengah bar untuk menemukan garis ikan (width 3..25) dan note (width 2..10).
-    Mengembalikan (pin_fish_x, pin_note_x).
+    Matches PinionScan() in FischFlow:
+    Scans the center row of the bar to locate the fish line (width 3..25) and note (width 2..10).
+    Returns (pin_fish_x, pin_note_x).
     """
     if frame_rgb is None or not hasattr(frame_rgb, 'shape') or len(frame_rgb.shape) < 3:
         return -1, -1
@@ -218,9 +218,9 @@ def pinion_scan(frame_rgb, bar_offset_y=18, bar_height=28, fish_color=(67, 75, 9
 
 class NoteScanner:
     """
-    Implementasi NoteScanAll() dan NoteScan(refX) dari FischFlow:
-    Mendeteksi falling notes dari bawah ke atas pada area di atas bar.
-    Mendukung hand-off resonance ke note berikutnya dan peredam smoothing lock X.
+    Port of NoteScanAll() and NoteScan(refX) from FischFlow:
+    Scans falling notes bottom-up across the region above the bar.
+    Supports resonance hand-off to the next note and smoothed X locking.
     """
     def __init__(self):
         self.note_lock_x = -1.0
@@ -246,10 +246,10 @@ class NoteScanner:
 
     def scan_all(self, note_frame_rgb, note_colors, note_tol):
         """
-        Sesuai NoteScanAll() di FischFlow:
-        Memindai frame note_region dari bawah (y = note_h - 13) ke atas (step -16).
-        Mencari segmen horizontal piksel dengan run >= 8, menggabungkan jarak <= 45px.
-        Menghasilkan daftar note [(cx, y), ...] maksimal 2 note terendah.
+        Matches NoteScanAll() in FischFlow:
+        Scans note_frame_rgb bottom-up (y = note_h - 13, step -16).
+        Finds matching pixel segments and merges runs separated by <= 45px.
+        Populates note_all [(cx, y), ...] with up to the lowest 2 notes.
         """
         self.note_all = []
         if note_frame_rgb is None or not hasattr(note_frame_rgb, 'shape') or len(note_frame_rgb.shape) < 3:
@@ -279,8 +279,8 @@ class NoteScanner:
                 continue
             y = start_y - (idx * 16)
             runs = find_row_runs(mask > 0, gap=0)
-            # Gabungkan segmen yang berdekatan dengan gap <= 45 px (per AHK)
-            # Tidak membuang segmen < 8 px sebelum merge agar note multi-part atau sub-8px tetap terdeteksi
+            # Merge adjacent segments with gap <= 45 px (per AHK)
+            # Keep sub-8px fragments before merging so multi-part or narrow notes are not dropped
             merged_runs = merge_runs(runs, gap=45)
 
             for gl, gr in merged_runs:
@@ -310,9 +310,9 @@ class NoteScanner:
     def scan(self, note_frame_rgb, note_origin_x, bar_left, bar_right,
              note_colors, note_tol, note_handoff=50, note_fresh=True, now=None):
         """
-        Sesuai NoteScan(refX) di FischFlow.
-        Mengembalikan note_lock_x dalam koordinat yang sama dengan bar_left / bar_right.
-        Mendukung cache hit saat note_fresh=False untuk efisiensi CPU dan stabilitas time-to-impact.
+        Matches NoteScan(refX) in FischFlow.
+        Returns note_lock_x in the same coordinate space as bar_left / bar_right.
+        Supports cache reuse when note_fresh=False for CPU efficiency and stable time-to-impact.
         """
         if now is None:
             now = time.perf_counter()
@@ -393,12 +393,12 @@ class NoteScanner:
 
 class PinionPlanner:
     """
-    Implementasi PinionPlan(fishX, noteX, ByRef isNote) dari FischFlow:
-    - Melacak state glue & sweep ikan untuk mendeteksi mode Resonance
-    - Menghitung kecepatan jatuh note (PnFall)
-    - Memprediksi Time-To-Impact (tti)
-    - Mengambil keputusan apakah aman meninggalkan ikan untuk mengambil note (berdasarkan PnProg dan NoteBias)
-    - Resonance State: bar langsung mengambil note beruntun dengan hand-off.
+    Port of PinionPlan(fishX, noteX, ByRef isNote) from FischFlow:
+    - Tracks fish glue & sweep state to detect Resonance mode
+    - Estimates falling-note vertical speed (PnFall)
+    - Predicts Time-To-Impact (tti)
+    - Decides whether it is safe to leave the fish for a note (based on PnProg and NoteBias)
+    - Resonance State: chains consecutive notes directly with hand-off.
     """
     def __init__(self, window_width=1920, window_height=1080, perfect_catch=None):
         self.window_width = float(window_width)
@@ -477,7 +477,7 @@ class PinionPlanner:
              note_lock_y=-1.0, note_all=None, note_origin_x=0.0, note_h=640.0,
              note_bias=100, note_miss_at=False, now=None):
         """
-        Menghasilkan (target_x, is_note) sesuai algoritma PinionPlan AHK.
+        Compute (target_x, is_note) according to the AHK PinionPlan algorithm.
         """
         if now is None:
             now = time.perf_counter()
@@ -493,7 +493,7 @@ class PinionPlanner:
         margin = max(14.0, run_width * 0.30)
         reach = max(4.0, half_w - margin)
 
-        # 1. Melacak glue (ikan terkunci pada bar), away (ikan menjauh), & kecepatan ikan
+        # 1. Track glue (fish locked in bar), away (fish far from center), & fish velocity
         if fish_x >= 0:
             if self._prev_fish_t > 0.0:
                 dt_f = now - self._prev_fish_t
@@ -523,13 +523,13 @@ class PinionPlanner:
             else:
                 self.pn_away_at = 0.0
         elif self.pn_res:
-            # Jika ikan/bar hilang saat Resonance aktif (mis. minigame baru saja selesai), segera izinkan keluar
+            # If fish/bar disappears while Resonance is active (e.g. catch just ended), allow exiting promptly
             if not self.pn_away_at:
                 self.pn_away_at = now
         else:
             self.pn_glue_at = 0.0
 
-        # 2. Dua note beruntun (two-note condition) & update tracking note aktif
+        # 2. Two consecutive notes (two-note condition) & update active note tracking
         v_drop = self.pn_fall if (self.pn_fall_n >= 3 and self.pn_fall > 0) else (self.window_height * 0.60)
         if note_fresh:
             two_ok = (len(note_all) >= 2)
@@ -556,12 +556,12 @@ class PinionPlanner:
                         self.pn_impact_at = land_at
                 elif (note_miss_at or note_x < 0 or abs(note_x - self.pn_note_x) > 60 or
                       note_lock_y < self.pn_seen_y or (now - self.pn_seen_at) >= 0.15):
-                    # Jangan tandai hilang sebelum waktunya saat note memang sudah menyentuh tepi bawah NOTE_REGION
+                    # Do not mark the note missing prematurely right as it crosses the bottom edge of NOTE_REGION
                     near_bottom = self.pn_seen_y >= (note_h - max(65.0, self.window_height * 0.06))
                     if not (near_bottom and note_miss_at and now < self.pn_leave_at):
                         self.pn_gone = True
 
-        # 3. Transisi masuk & keluar Resonance State
+        # 3. Resonance State entry & exit transitions
         if not self.pn_res:
             if self.pn_glue_at and (now - self.pn_glue_at) >= 0.30 and (self.pn_glue_hi - self.pn_glue_lo) >= self.window_width * 0.08:
                 self.pn_res = 1
@@ -580,14 +580,14 @@ class PinionPlanner:
             self.pn_gone = False
             self.pn_res_block_until = now + 1.5
 
-        # 4. Mode Resonance Aktif: kejar setiap note (hanya saat tidak mengunci Perfect Catch agar tidak whipsaw)
+        # 4. Active Resonance Mode: chase every note (only when Perfect Catch lock is off to prevent whipsaw)
         perfect_mode = (
             bool(self._perfect_catch_override)
             if self._perfect_catch_override is not None
             else bool(getattr(config, "PINION_PERFECT_CATCH", True))
         )
-        # Cushion ekstra ketat (38% lebar bar, min 54px) menjaga ikan jauh dari tepi bar
-        # terhadap inersia/overshoot maupun gerakan mendadak ikan.
+        # Tight safety cushion (38% bar width, min 54px) keeps the fish well inside bar edges
+        # against inertia/overshoot and sudden fish dashes.
         fish_pad = max(54.0, run_width * 0.38)
         safe_shift = max(0.0, half_w - fish_pad)
         reach_with_fish = safe_shift + max(0.0, half_w - 14.0)
@@ -611,7 +611,7 @@ class PinionPlanner:
         def _perfect_is_note(cov_x, zone):
             if not perfect_mode:
                 return (cov_x != fish_x and abs(bar_c - cov_x) <= zone)
-            # Pada Perfect Catch Lock, pertahankan is_note=False agar ReelController selalu membaca fish_vel
+            # In Perfect Catch Lock, keep is_note=False so ReelController always accounts for fish_vel
             return False
 
         if self.pn_res and not perfect_mode:
@@ -639,7 +639,7 @@ class PinionPlanner:
             self.pn_why = "resonance: no note"
             return (fish_x if fish_x >= 0 else bar_c), False
 
-        # 5. Holding State (PnState = 1): menahan bar di posisi note sampai jatuh
+        # 5. Holding State (PnState = 1): hold bar at note position until impact
         if self.pn_state == 1:
             if now >= self.pn_impact_at or (self.pn_gone and now >= self.pn_leave_at):
                 self.pn_state = 0
@@ -661,12 +661,12 @@ class PinionPlanner:
                 self.pn_why = "hold"
                 return self.pn_cover_x, is_note
 
-        # 6. Tidak ada note atau NoteBias <= 0
+        # 6. No note or NoteBias <= 0
         if note_x < 0 or note_bias <= 0:
             self.pn_why = "no note"
             return fish_x, False
 
-        # 7. Estimasi kecepatan jatuh note (PnFall)
+        # 7. Estimate note falling velocity (PnFall)
         if note_fresh and note_lock_y >= 0 and not (note_miss_at and abs(note_x - self.pn_note_x) <= 60 and now >= self.pn_leave_at):
             if self.pn_prev_t > 0 and abs(note_x - self.pn_prev_x) <= 60 and note_lock_y > self.pn_prev_y:
                 dt_s = now - self.pn_prev_t
@@ -693,7 +693,7 @@ class PinionPlanner:
             self.pn_why = "no note"
             return fish_x, False
 
-        # Cek apakah bar bisa menjangkau ikan dan note sekaligus
+        # Check whether the bar can cover both fish and note simultaneously
         if perfect_mode and fish_x >= 0:
             cover, can_catch = _perfect_cover_for(note_x)
             if not can_catch:
@@ -726,7 +726,7 @@ class PinionPlanner:
             self.pn_why = f"wait {round(tti - t_travel, 1)}s"
             return fish_x, False
 
-        # Keputusan: GO!
+        # Decision: GO!
         self.pn_state = 1
         self.pn_note_x = note_x
         self.pn_cover_x = cover
@@ -744,11 +744,11 @@ class PinionPlanner:
 
 def _detect_pinion_bar(bar_frame, w, min_bar_w=20, allow_translucent=True, med_w=0, last_l=None, last_r=None, fish_x_hint=-1):
     """
-    Mendeteksi bar pemain Pinions Aria pada 3 kondisi:
-    1. Gradien pastel aktif biru-sian -> lavender/pink (B >= 234, chroma biru kuat).
-    2. Translucent outside-bar mauve/crimson saat ikan berada di luar bar (gated pastel track).
-    3. Fallback bar putih standar untuk kompatibilitas mundur / skin standar.
-    Mengembalikan tuple (run: (l, r) | None, is_confident_primary: bool).
+    Detect the Pinions Aria player bar across 3 states:
+    1. Active cyan -> lavender/pink pastel gradient (B >= 234, strong blue chroma).
+    2. Translucent outside-bar mauve/crimson when the fish leaves the bar (UI-gated).
+    3. Standard white bar fallback for backwards compatibility / default skin.
+    Returns (run: (l, r) | None, is_confident_primary: bool).
     """
     if bar_frame is None or bar_frame.size == 0:
         return None, False
@@ -760,7 +760,7 @@ def _detect_pinion_bar(bar_frame, w, min_bar_w=20, allow_translucent=True, med_w
     min_h = max(4, bh // 2)
     max_bar_w = max(100, int(w * 0.46))
 
-    # 1. Gradien aktif sian -> lavender (ikan di dalam bar); gap=14 mencegah split oleh marker ikan
+    # 1. Active cyan -> lavender gradient (fish inside bar); gap=14 prevents splitting across the fish marker
     m_hi = (b >= 234) & ((b - cmin) >= 24) & (r >= 115) & (g >= 115)
     col_hi = np.sum(m_hi, axis=0)
     raw_hi = [
@@ -806,12 +806,12 @@ def _detect_pinion_bar(bar_frame, w, min_bar_w=20, allow_translucent=True, med_w
     else:
         detached_hi = None
 
-    # 2. Fallback bar putih netral standar
+    # 2. Standard neutral white bar fallback
     std_run, _ = _detect_standard_bar(bar_frame, w, min_bar_w=min_bar_w)
     if std_run is not None:
         return std_run, True
 
-    # 3. Translucent outside-bar (mauve/slate/crimson saat ikan di luar bar, tervalidasi UI aktif)
+    # 3. Translucent outside-bar (mauve/slate/crimson when fish exits bar, gated by active UI)
     if allow_translucent:
         trk_cols = int(np.sum(np.sum((b >= 175) & (b <= 232) & (g >= 155), axis=0) >= min_h))
         if trk_cols >= max(80, int(w * 0.15)):
@@ -843,7 +843,7 @@ def _detect_pinion_bar(bar_frame, w, min_bar_w=20, allow_translucent=True, med_w
                     l, rr = max(runs_out, key=lambda item: item[1] - item[0] + 1)
                 rw = rr - l + 1
                 if med_w >= 60 and rw < med_w * 0.78:
-                    # Gunakan border vertikal terang (B >= 225) sambil abaikan marker ikan
+                    # Anchor using bright vertical borders (B >= 225) while ignoring the fish marker
                     edge_cols = np.sum((b >= 225) & ((b - cmin) >= 22), axis=0) >= max(8, bh // 2)
                     if fish_x_hint >= 0:
                         fx_i = int(round(fish_x_hint))
@@ -872,12 +872,12 @@ def detect_pinions(frame_rgb, note_frame_rgb=None, note_scanner=None, pinion_pla
                    note_colors=None, note_tol=15, note_bias=100, note_handoff=50,
                    note_fresh=True, fish_bar_left=None, fish_bar_right=None, now=None):
     """
-    Pemindaian lengkap Pinions Aria:
-    1. Deteksi posisi bar pemain.
-    2. Deteksi ikan menggunakan marker khusus PinionMarkerX / PinionScan / fish color.
-    3. Membaca progress bar minigame (PinProgress).
-    4. Mendeteksi note jatuh pada note_frame_rgb (NoteScan).
-    5. Menghitung rencana target pergerakan bar (PinionPlan).
+    Complete Pinions Aria scan:
+    1. Detect player bar position.
+    2. Detect fish using PinionMarkerX / PinionScan / standard fish color.
+    3. Read minigame progress bar (PinProgress).
+    4. Detect falling notes in note_frame_rgb (NoteScan).
+    5. Compute target bar trajectory plan (PinionPlan).
     """
     if now is None:
         now = time.perf_counter()
@@ -908,7 +908,7 @@ def detect_pinions(frame_rgb, note_frame_rgb=None, note_scanner=None, pinion_pla
     if fish_bar_right is None:
         fish_bar_right = getattr(config, 'BAR_RIGHT', 1341)
 
-    # 1. Baca marker ikan & progress lebih dulu sebagai sinyal aktivitas UI yang aman
+    # 1. Read fish marker & progress first as safe UI activity signals
     pre_fcx = pin_marker_x(frame_rgb, bar_offset_y, bar_height, window_height)
     prog = read_pinion_progress(frame_rgb, bar_offset_y, bar_height, window_height)
     if pinion_planner is not None and prog >= 0:
@@ -922,7 +922,7 @@ def detect_pinions(frame_rgb, note_frame_rgb=None, note_scanner=None, pinion_pla
         last_l = getattr(pinion_planner, "last_bar_l", None)
         last_r = getattr(pinion_planner, "last_bar_r", None)
 
-    # 2. Deteksi Bar Pemain (gradien aktif / standar / translusen ter-validasi UI aktif)
+    # 2. Detect Player Bar (active gradient / standard / UI-gated translucent)
     if h >= bar_offset_y + bar_height:
         bar_frame = frame_rgb[bar_offset_y:bar_offset_y + bar_height]
     else:
@@ -948,7 +948,7 @@ def detect_pinions(frame_rgb, note_frame_rgb=None, note_scanner=None, pinion_pla
         bw = bar_right - bar_left + 1
         bar_found = True
         if pinion_planner is not None:
-            # Redam kedipan 1-3 frame yang membuat salah satu tepi bar menyusut >= 9% mendadak
+            # Suppress 1-3 frame flicker causing either bar edge to shrink >= 9% suddenly
             if med_w >= 80 and bw < med_w * 0.91:
                 pinion_planner._narrow_streak += 1
                 if pinion_planner._narrow_streak < 4 and last_l is not None and last_r is not None:
@@ -981,7 +981,7 @@ def detect_pinions(frame_rgb, note_frame_rgb=None, note_scanner=None, pinion_pla
                         pinion_planner._narrow_streak = 0
         bar_center = (bar_left + bar_right) // 2
 
-    # 3. Deteksi Ikan (Marker cyan/magenta -> PinionScan -> run-based standar)
+    # 3. Detect Fish (cyan/magenta marker -> PinionScan -> standard run-based)
     fish_x = -1
     if bar_found:
         if pre_fcx >= 0:
@@ -995,7 +995,7 @@ def detect_pinions(frame_rgb, note_frame_rgb=None, note_scanner=None, pinion_pla
 
     fish_found = (fish_x >= 0)
 
-    # 4. Memindai Falling Note
+    # 4. Scan Falling Notes
     note_x = -1.0
     note_next_x = -1.0
     note_all_rel = []
@@ -1010,7 +1010,7 @@ def detect_pinions(frame_rgb, note_frame_rgb=None, note_scanner=None, pinion_pla
 
     if note_frame_rgb is not None and note_scanner is not None:
         note_h = float(note_frame_rgb.shape[0])
-        # Hitung offset horizontal note_origin terhadap bar_left (0..w)
+        # Compute horizontal offset of note_origin relative to bar_left (0..w)
         note_left_screen = getattr(config, 'NOTE_LEFT', int(window_width * 0.21))
         rel_note_origin_x = float(note_left_screen - fish_bar_left)
 

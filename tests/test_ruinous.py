@@ -1,11 +1,11 @@
 """
-Unit test suite untuk profil joran khusus Ruinous Oath:
-1. Konfigurasi khusus Ruinous Oath (RUINOUS_MIN_BAR_WIDTH, RUINOUS_STOPPING_DISTANCE_MULTIPLIER).
-2. Deteksi bar multi-state (Putih -> Pink/Salmon -> Merah pekat Perfect Catch) & anti-salju.
-3. Tracking penyusutan bar secara real-time tanpa anti-shrink clamp.
-4. Bridging tebasan diagonal (slash) dan isolasi garis ikan.
-5. Coasting 1-5 frame & expire di frame 6, serta reset() state.
-6. Integrasi ReelController, BarOverlay, CLI (--ruinous / --oath), dan GUI combo_rod.
+Unit test suite for the Ruinous Oath special rod profile:
+1. Ruinous Oath configuration (RUINOUS_MIN_BAR_WIDTH, RUINOUS_STOPPING_DISTANCE_MULTIPLIER).
+2. Multi-state bar detection (White -> Pink/Salmon -> Deep crimson Perfect Catch) & snow rejection.
+3. Real-time bar shrinking tracking without anti-shrink clamping.
+4. Diagonal slash gap bridging and fish-line isolation.
+5. 1-5 frame coasting & frame 6 expiration, plus reset() state clearing.
+6. Integration with ReelController, BarOverlay, CLI (--ruinous / --oath), and GUI combo_rod.
 """
 
 import os
@@ -35,8 +35,8 @@ class TestRuinousVision(unittest.TestCase):
         self.gv = GameVision()
 
     def test_detects_white_pink_and_crimson_shrinking_bar(self):
-        """Bar Ruinous harus terbaca mulus saat putih, memerah/pink, hingga merah pekat & menyusut."""
-        # 1. Putih awal (w=294: 236..529)
+        """Ruinous bar must read cleanly across white, pink/salmon, and deep red shrink phases."""
+        # 1. Initial white (w=294: 236..529)
         f_white = np.zeros((46, 762, 3), dtype=np.uint8)
         f_white[18:46, 236:530] = (241, 241, 241)
         f_white[18:46, 380:385] = (67, 75, 91)
@@ -46,7 +46,7 @@ class TestRuinousVision(unittest.TestCase):
         self.assertAlmostEqual(r1["bar_right"] - r1["bar_left"] + 1, 294, delta=2)
         self.assertAlmostEqual(r1["fish_x"], 382, delta=2)
 
-        # 2. Pink transisi (w=200: 260..459)
+        # 2. Transition pink (w=200: 260..459)
         f_pink = np.zeros((46, 762, 3), dtype=np.uint8)
         f_pink[18:46, 260:460] = (245, 140, 139)
         f_pink[18:46, 340:345] = (67, 75, 91)
@@ -56,31 +56,31 @@ class TestRuinousVision(unittest.TestCase):
         self.assertAlmostEqual(r2["bar_right"] - r2["bar_left"] + 1, 200, delta=2)
         self.assertAlmostEqual(r2["fish_x"], 342, delta=2)
 
-        # 3. Merah pekat Perfect Catch menyusut (w=116: 173..288)
+        # 3. Shrunk Perfect Catch deep crimson (w=116: 173..288)
         f_red = np.zeros((46, 762, 3), dtype=np.uint8)
         f_red[18:46, 173:289] = (252, 0, 0)
         f_red[18:46, 230:235] = (67, 75, 91)
         r3 = self.gv.detect_bar_and_fish(f_red, special_rod="Ruinous Oath")
         self.assertTrue(r3["bar_found"])
         self.assertTrue(r3["ruinous_active"])
-        # Lebar bar TIDAK boleh ditahan ke 294 px; harus mengikuti penyusutan aktual (~116 px)
+        # Bar width MUST NOT be clamped back to 294 px; it must track actual shrink (~116 px)
         self.assertAlmostEqual(r3["bar_left"], 173, delta=2)
         self.assertAlmostEqual(r3["bar_right"], 288, delta=2)
         self.assertAlmostEqual(r3["fish_x"], 232, delta=2)
 
     def test_tiny_shrunken_dark_red_bar_with_arrow_and_fish(self):
-        """Bar merah yang menyusut sangat kecil (20-24px) & agak redup dengan panah + ikan di dalam tetap wajib terdeteksi."""
+        """Very small & dim red shrunken bar (20-24px) with arrow + fish inside must remain detected."""
         gv = GameVision()
         f_small = np.zeros((90, 762, 3), dtype=np.uint8)
         f_small[45:85, :] = (28, 30, 38)
-        # Bar merah kecil 24px (300..323) dengan warna merah translusen agak redup (145, 22, 28)
+        # Small 24px red bar (300..323) with slightly dim translucent red (145, 22, 28)
         f_small[45:85, 300:324] = (145, 22, 28)
-        # Panah abu-abu di kiri dalam bar + garis ikan di tengah bar
+        # Gray arrow inside bar left + fish line in bar center
         f_small[58:72, 303:310] = (132, 133, 135)
         f_small[45:85, 312:317] = (67, 75, 91)
 
         res = gv.detect_bar_and_fish(f_small, special_rod="Ruinous Oath")
-        self.assertTrue(res["bar_found"], "Bar merah kecil 24px harus tetap terdeteksi")
+        self.assertTrue(res["bar_found"], "Small 24px red bar must still be detected")
         self.assertTrue(res["ruinous_active"])
         self.assertAlmostEqual(res["bar_left"], 300, delta=3)
         self.assertAlmostEqual(res["bar_right"], 323, delta=3)
@@ -88,13 +88,13 @@ class TestRuinousVision(unittest.TestCase):
         self.assertAlmostEqual(res["fish_x"], 314, delta=3)
 
     def test_slash_gap_bridging_and_snow_rejection(self):
-        """Tebasan diagonal gelap di tengah bar merah tidak boleh membelah bar; salju kebiruan ditolak."""
+        """Dark diagonal slash across red bar center must not split bar; bluish snow must be rejected."""
         frame = np.zeros((90, 762, 3), dtype=np.uint8)
-        frame[0:45, 40:720] = (214, 218, 244)  # Salju kebiruan di atas
-        frame[45:85, 220:360] = (252, 0, 0)    # Bar merah menyusut (140 px)
-        # Efek diagonal slash gelap membelah bar selebar 8 px di kolom 280..287
+        frame[0:45, 40:720] = (214, 218, 244)  # Bluish snow above
+        frame[45:85, 220:360] = (252, 0, 0)    # Shrunken red bar (140 px)
+        # Dark diagonal slash splitting bar across columns 280..287 (8 px wide)
         frame[45:85, 280:288] = (25, 0, 0)
-        # Garis ikan vertikal di kolom 292..296
+        # Vertical fish line at columns 292..296
         frame[47:83, 292:297] = (67, 75, 91)
 
         res = self.gv.detect_bar_and_fish(frame, special_rod="Ruinous Oath")
@@ -106,7 +106,7 @@ class TestRuinousVision(unittest.TestCase):
         self.assertAlmostEqual(res["fish_x"], 294, delta=2)
 
     def test_coasting_and_reset(self):
-        """Saat frame hilang sesaat, bar Ruinous bertahan 5 frame dan berakhir di frame 6."""
+        """On brief frame drop, Ruinous bar persists for 5 frames and expires on frame 6."""
         f_red = np.zeros((46, 762, 3), dtype=np.uint8)
         f_red[18:46, 200:320] = (250, 10, 10)
         f_red[18:46, 258:263] = (67, 75, 91)
@@ -186,7 +186,7 @@ class TestRuinousIntegration(unittest.TestCase):
             try:
                 items = [win.combo_rod.itemText(i) for i in range(win.combo_rod.count())]
                 idx = next((i for i, t in enumerate(items) if "ruinous" in t.lower()), -1)
-                self.assertGreaterEqual(idx, 0, "GUI combo_rod harus memiliki profil Ruinous Oath")
+                self.assertGreaterEqual(idx, 0, "GUI combo_rod must contain the Ruinous Oath profile")
                 win.combo_rod.setCurrentIndex(idx)
                 self.assertEqual(win.worker.special_rod, "Ruinous Oath")
             finally:
@@ -197,7 +197,7 @@ class TestRuinousIntegration(unittest.TestCase):
             config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
 
     def test_live_translucent_brownred_bar_with_snow_and_slash(self):
-        """Bar live cokelat-kemerahan [84,61,53] di atas track gelap + salju [210,214,224] di bawah + slash hitam-merah."""
+        """Live brownish-red [84,61,53] bar over dark track + bottom snow [210,214,224] + dark-red slash."""
         config.update_resolution(1920, 1080)
         gv = GameVision()
         h = config.MONITOR_BAR_STANDARD["height"]  # 90
@@ -205,13 +205,13 @@ class TestRuinousIntegration(unittest.TestCase):
         gv._roi_w = w
 
         frame = np.full((h, w, 3), (120, 128, 140), dtype=np.uint8)
-        # Track gelap di baris klasik (sub_y 18..51 -> y=18..51 di frame standar 90px)
+        # Dark track in classic band (sub_y 18..51 -> y=18..51 in standard 90px frame)
         frame[18:52, 5:757] = (48, 49, 53)
-        # Salju abu-abu kebiruan & progress bar di bagian bawah (baris 72..89)
+        # Bluish-gray snow & progress bar in lower band (rows 72..89)
         frame[72:88, 15:310] = (210, 214, 224)
-        # Bar live Ruinous Oath (cokelat kemerahan transparan di atas track gelap, x=474..755)
+        # Live Ruinous Oath bar (translucent brownish-red over dark track, x=474..755)
         frame[18:52, 474:755] = (84, 61, 53)
-        # Ikan (x=380) di track + slash hitam-merah miring memotong di tengah ikan
+        # Fish (x=380) on track + tilted black-red slash cutting across fish center
         frame[12:60, 379:382] = (67, 75, 91)
         for dy in range(18, 52):
             sx = 376 + (dy - 18) // 3
@@ -226,18 +226,18 @@ class TestRuinousIntegration(unittest.TestCase):
         self.assertLessEqual(abs(res["fish_x"] - 380), 3)
 
     def test_pale_pink_transition_slash_island_and_arrow_no_hijack(self):
-        """Bar pink pucat [240,224,222] tetap terdeteksi (salju ditolak), pulau 1px dijembatani, panah tidak membajak fish_x."""
+        """Pale pink bar [240,224,222] remains detected (snow rejected), 1px island bridged, arrow never hijacks fish_x."""
         config.update_resolution(1920, 1080)
         gv = GameVision()
         h = config.MONITOR_BAR_STANDARD["height"]
         w = config.MONITOR_BAR_STANDARD["width"]
         gv._roi_w = w
 
-        # Frame 1: bar pink pucat dengan pulau 1px di dalam celah slash & panah COLOR_ARROW di kanan
+        # Frame 1: pale pink bar with 1px island inside slash gap & COLOR_ARROW on the right
         frame = np.full((h, w, 3), (30, 32, 38), dtype=np.uint8)
-        frame[72:88, 20:260] = (210, 214, 224)  # salju dingin di bawah harus ditolak
-        frame[18:50, 280:460] = (240, 224, 222)  # pink pucat [240,224,222]
-        # Celah ikan + slash memutus bar di x=362..374, dengan pulau 1px di x=368
+        frame[72:88, 20:260] = (210, 214, 224)  # lower cold snow must be rejected
+        frame[18:50, 280:460] = (240, 224, 222)  # pale pink [240,224,222]
+        # Fish + slash gap splits bar at x=362..374, leaving a 1px island at x=368
         frame[18:50, 362:375] = (32, 0, 0)
         frame[18:50, 368:369] = (240, 224, 222)
         frame[14:54, 365:368] = config.COLOR_FISH
@@ -250,7 +250,7 @@ class TestRuinousIntegration(unittest.TestCase):
         self.assertTrue(r1["fish_found"])
         self.assertLessEqual(abs(r1["fish_x"] - 366), 2)
 
-        # Frame 2: ikan tertutup total sesaat oleh slash saat panah COLOR_ARROW masih terlihat di x=427 -> tidak boleh loncat ke x=427
+        # Frame 2: fish briefly covered by slash while COLOR_ARROW stays visible at x=427 -> must not jump to x=427
         frame2 = frame.copy()
         frame2[12:58, 362:372] = (20, 5, 5)
         r2 = gv.detect_ruinous(frame2)
@@ -258,7 +258,7 @@ class TestRuinousIntegration(unittest.TestCase):
         self.assertLessEqual(abs(r2["fish_x"] - 366), 2)
 
     def test_controller_tiny_ruinous_bar_stays_locked(self):
-        """Saat bar Ruinous menyusut kecil (24px), ReelController harus menjaga pusat bar tetap mengunci ikan tanpa overshoot."""
+        """When Ruinous bar shrinks small (24px), ReelController must keep bar center locked without overshoot."""
         from fischflow.core import controller as ctrl_mod
         import math
 
@@ -293,7 +293,7 @@ class TestRuinousIntegration(unittest.TestCase):
             ctrl_mod.time.perf_counter = orig_pc
 
     def test_taupe_olive_recovery_and_progress_bar_rejection(self):
-        """Bar live taupe [81,76,62] / zaitun [77,104,78] tetap terlacak dan progress bar putih bawah ditolak."""
+        """Live taupe [81,76,62] / olive [77,104,78] bars remain tracked and lower white progress bar is rejected."""
         config.update_resolution(1920, 1080)
         gv = GameVision()
         h = config.MONITOR_BAR_STANDARD["height"]  # 90
@@ -301,9 +301,9 @@ class TestRuinousIntegration(unittest.TestCase):
         gv._roi_w = w
 
         frame = np.full((h, w, 3), (32, 40, 48), dtype=np.uint8)
-        # Progress bar putih sangat terang di dasar crop 90px (baris 84..89, x=172..520) -> wajib diabaikan
+        # Very bright white progress bar at bottom of 90px crop (rows 84..89, x=172..520) -> must ignore
         frame[84:89, 172:520] = (255, 255, 255)
-        # Bar live zaitun/taupe di baris klasik (18..48) saat Perfect Catch terputus
+        # Live olive/taupe bar in classic band (18..48) when Perfect Catch resets
         frame[18:48, 220:510] = (77, 104, 78)
         frame[12:54, 399:402] = config.COLOR_FISH
 
@@ -317,32 +317,32 @@ class TestRuinousIntegration(unittest.TestCase):
         self.assertLessEqual(abs(res["fish_x"] - 400), 2)
 
     def test_top_tip_fish_recovery_and_pet_phantom_jump_rejection(self):
-        """Saat garis ikan di dalam bar merah neon tertindih slash, deteksi harus mengambil ujung atas (0..17) & menolak pet 3D jauh."""
+        """When fish line inside neon red bar is occluded by slash, detector uses overhead tip (0..17) & rejects distant 3D pets."""
         config.update_resolution(1920, 1080)
         gv = GameVision()
         h = config.MONITOR_BAR_RUINOUS["height"]  # 58
         w = config.MONITOR_BAR_RUINOUS["width"]   # 762
         gv._roi_w = w
 
-        # Frame 1: ikan jelas di x=380
+        # Frame 1: clear fish at x=380
         f1 = np.full((h, w, 3), (32, 40, 48), dtype=np.uint8)
         f1[18:46, 300:460] = (254, 0, 0)
         f1[6:52, 379:382] = config.COLOR_FISH
         r1 = gv.detect_ruinous(f1)
         self.assertEqual(r1["fish_x"], 380)
 
-        # Frame 2: di dalam bar (18..46) ikan tertutup merah neon & slash, tapi ujung atas (y=5..17) di x=382 tetap utuh,
-        # sementara ada objek pet 3D berwarna COLOR_FISH di x=702
+        # Frame 2: inside bar (18..46) fish is covered by neon red & slash, but overhead tip (y=5..17) at x=382 stays intact,
+        # while a distant 3D pet has COLOR_FISH pixels at x=702
         f2 = np.full((h, w, 3), (32, 40, 48), dtype=np.uint8)
         f2[18:46, 300:460] = (254, 0, 0)
-        f2[18:46, 378:386] = (120, 45, 65)  # blended -> tidak masuk COLOR_FISH
-        f2[4:17, 381:384] = config.COLOR_FISH  # ujung atas di atas bar
-        f2[18:46, 698:706] = config.COLOR_FISH  # pet 3D jauh
+        f2[18:46, 378:386] = (120, 45, 65)  # blended -> outside COLOR_FISH
+        f2[4:17, 381:384] = config.COLOR_FISH  # overhead tip above bar
+        f2[18:46, 698:706] = config.COLOR_FISH  # distant 3D pet
         r2 = gv.detect_ruinous(f2)
         self.assertTrue(r2["fish_found"])
         self.assertLessEqual(abs(r2["fish_x"] - 382), 2)
 
-        # Frame 3: tidak ada ikan di x=382 sama sekali, hanya pet 3D jauh di x=702 -> ditolak (coasting ke 382)
+        # Frame 3: no fish near x=382, only distant 3D pet at x=702 -> rejected (coasting at 382)
         f3 = np.full((h, w, 3), (32, 40, 48), dtype=np.uint8)
         f3[18:46, 300:460] = (254, 0, 0)
         f3[18:46, 698:706] = config.COLOR_FISH

@@ -9,14 +9,14 @@ from .common import find_row_runs, _select_best_fish_run, _neutral_white_mask
 from .standard import _detect_standard_bar, _detect_standard_fish
 
 # =============================================================================
-# Algoritma & Helper Khusus Black Fairy (FischFlow)
+# Black Fairy Specific Algorithms & Helpers (FischFlow)
 # =============================================================================
 
 class FairyScanner:
     """
-    Stateful scanner untuk Black Fairy (Knife Needle & Center Star Detection).
-    Porting presisi dari FairyStep(t), FairyHole, FairyWide, FairyRows, FairyCap,
-    FairyCapAt, FairyObserve, FairyFit, FairyFire, dan FairyReset di FischFlow.
+    Stateful scanner for Black Fairy (Knife Needle & Center Star Detection).
+    Precision port of FairyStep(t), FairyHole, FairyWide, FairyRows, FairyCap,
+    FairyCapAt, FairyObserve, FairyFit, FairyFire, and FairyReset from FischFlow.
     """
     def __init__(self, screen_width=1920, screen_height=1080, key_ms=0, key=None, check_maroon=True):
         self.screen_width = screen_width
@@ -80,7 +80,7 @@ class FairyScanner:
         self.clear_obs()
 
     def clear_obs(self):
-        """Mereset trajectory & status observasi needle (FairyObsClear di AHK)."""
+        """Reset needle trajectory & observation state (FairyObsClear in AHK)."""
         self.fd = self.gap
         self.ts = []
         self.xs = []
@@ -101,7 +101,7 @@ class FairyScanner:
         self._static_cand_t = None
 
     def rod_gap_add(self, d):
-        """Menghitung rolling median interval antar frame (RodGapAdd di AHK)."""
+        """Compute rolling median inter-frame interval (RodGapAdd in AHK)."""
         if 0.002 < d < 0.25:
             self.gaps.append(d)
             if len(self.gaps) > 9:
@@ -113,7 +113,7 @@ class FairyScanner:
         return max(0.004, min(0.12, g))
 
     def rod_frame(self, ts, gap):
-        """Menghitung median durasi frame lokal (RodFrame di AHK)."""
+        """Compute local median frame duration (RodFrame in AHK)."""
         n = len(ts)
         if n < 3:
             return gap
@@ -126,7 +126,7 @@ class FairyScanner:
         return max(gap, min(0.12, f))
 
     def rod_key_lead(self, ms, gap, fd):
-        """Lead time penekanan Space dalam detik (RodKeyLead di AHK)."""
+        """Space/ability key press lead time in seconds (RodKeyLead in AHK)."""
         try:
             m = float(ms)
         except (ValueError, TypeError):
@@ -136,8 +136,8 @@ class FairyScanner:
 
     def fairy_hole(self, frame):
         """
-        Memindai kolom FairyHx untuk mendeteksi segmen gelap center hole/star (FairyHole di AHK).
-        Mengembalikan (found: bool, hc: float, hl: int).
+        Scan column FairyHx for the dark center hole/star segment (FairyHole in AHK).
+        Returns (found: bool, hc: float, hl: int).
         """
         h, w = frame.shape[:2]
         x = self.fairy_hx
@@ -167,7 +167,7 @@ class FairyScanner:
         if best < 2 * st or bs < 0:
             return False, -1.0, 0
 
-        # Refinement batas atas dan bawah dengan step 1
+        # Refine top and bottom bounds in 1px steps
         top = bs
         be = min(h - 1, bs + best - st)
         lim_top = max(0, bs - st + 1)
@@ -190,10 +190,10 @@ class FairyScanner:
 
     def has_maroon_border(self, frame, hc, hx=None):
         """
-        Memeriksa keberadaan border kemerahan/maroon di sekeliling lubang bintang tengah.
-        Border maroon memiliki karakteristik R > G dan R > B di antara lubang gelap
-        dan bodi pisau metal.
-        Mendukung toleransi adaptif untuk grafis rendah dan pencahayaan malam.
+        Check for the reddish/maroon border surrounding the center star hole.
+        The maroon border satisfies R > G and R > B between the dark hole
+        and the metallic knife body.
+        Supports adaptive tolerances for low graphics and night lighting.
         """
         h, w = frame.shape[:2]
         x_c = self.fairy_hx if hx is None else hx
@@ -207,7 +207,7 @@ class FairyScanner:
         total_samples = 0
         sum_lum = 0.0
 
-        # Cek zona border horizontal: dx antara 8*scale s/d 18*scale
+        # Sample horizontal border zone: dx from 8*scale to 18*scale
         for sign in [-1, 1]:
             for dx in [8, 10, 12, 14, 16, 18]:
                 col = int(round(x_c + sign * dx * scale))
@@ -220,7 +220,7 @@ class FairyScanner:
                             (r - g >= 1 and r - b >= 1 and 10 <= r <= 220)):
                         maroon_count += 1
 
-        # Cek zona border vertikal: dy antara 12*scale s/d 24*scale
+        # Sample vertical border zone: dy from 12*scale to 24*scale
         for sign in [-1, 1]:
             for dy in [13, 15, 17, 19, 21, 23]:
                 row = int(round(y_c + sign * dy * scale))
@@ -236,8 +236,8 @@ class FairyScanner:
         if maroon_count >= 1:
             return True
 
-        # Relaxasi adaptif untuk pencahayaan malam atau grafis rendah:
-        # Jika luminansi rata-rata border redup (< 48) di malam hari
+        # Adaptive relaxation for night lighting or low graphics:
+        # accept when average border luminance is dim (< 48) at night
         if total_samples > 0 and (sum_lum / total_samples) < 48:
             return True
 
@@ -245,10 +245,10 @@ class FairyScanner:
 
     def fairy_wide(self, frame, hc, check_maroon=None):
         """
-        Memvalidasi ketebalan horizontal lubang/star (FairyWide di AHK).
-        dx in [-8, -4, 4, 8]*scale harus gelap (< 20).
-        dx in [-18, 18]*scale tidak boleh gelap (>= 50).
-        Secara default juga memvalidasi keberadaan border maroon (check_maroon=True).
+        Validate horizontal thickness of the center hole/star (FairyWide in AHK).
+        dx in [-8, -4, 4, 8]*scale must be dark (< 20).
+        dx in [-18, 18]*scale must not be dark (>= 50).
+        Also validates maroon border presence by default (check_maroon=True).
         """
         if check_maroon is None:
             check_maroon = getattr(self, 'check_maroon', True)
@@ -285,7 +285,7 @@ class FairyScanner:
 
     def fairy_rows(self, sy, h):
         """
-        Menyiapkan offset baris pemindaian green cap dan core knife (FairyRows di AHK).
+        Compute scan row offsets for the green cap and knife core (FairyRows in AHK).
         """
         y = int(round(sy))
         if self.rows_y == y:
@@ -312,8 +312,8 @@ class FairyScanner:
 
     def fairy_cap_at(self, frame, lo, hi, allow_wide_bg=False):
         """
-        Mengukur centroid dan massa green cap pada baris r1, r2, r3 serta memverifikasi
-        kegelapan core blade di bawah cap (FairyCapAt di AHK).
+        Measure green-cap centroid and mass on rows r1, r2, r3 and verify
+        the dark knife core beneath the cap (FairyCapAt in AHK).
         """
         h, w = frame.shape[:2]
         lo = max(0, lo)
@@ -342,7 +342,7 @@ class FairyScanner:
         if col < 0 or col >= w:
             return False, 0.0, 0
 
-        # Verifikasi kegelapan core knife (FairyCore)
+        # Verify dark knife core (FairyCore)
         core_ys = [cy for cy in self.core if 0 <= cy < h]
         if not core_ys:
             return False, 0.0, 0
@@ -356,8 +356,8 @@ class FairyScanner:
 
     def fairy_cap(self, frame, xa, xb, pred=None, exclude_xs=None):
         """
-        Memindai rentang kolom [xa, xb] pada baris r2 untuk mencari green cap needle (FairyCap di AHK).
-        Mendukung sub-scan core blade gelap saat latar belakang (kabut/air hijau) menyatu dengan cap.
+        Scan columns [xa, xb] along row r2 for the needle green cap (FairyCap in AHK).
+        Supports dark-core blade sub-scanning when green fog/water merges with the cap.
         """
         if self.r2 is None or self.r2 >= frame.shape[0]:
             return False, None
@@ -405,7 +405,7 @@ class FairyScanner:
                         best = c
                         bd = d
             elif core_ys:
-                # Latar belakang hijau lebar: cari celah bilah gelap tajam di self.core di dalam rentang [rs..x_end]
+                # Wide green background: find sharp dark blade notch in self.core within [rs..x_end]
                 sub_lo = max(xa_c, rs - st)
                 sub_hi = min(xb_c, x_end)
                 if sub_hi > sub_lo + 2:
@@ -432,13 +432,13 @@ class FairyScanner:
 
     def observe(self, t, x):
         """
-        Merekam observasi needle pada waktu t dan posisi x (FairyObserve di AHK).
+        Record needle observation at time t and position x (FairyObserve in AHK).
         """
         self.obs_t = t
         scale = self.scale
         bx = self.fairy_bx
 
-        # Deteksi apakah needle berhenti bergerak (stasioner)
+        # Detect whether the needle has stopped moving (stationary)
         if self.last_x is not None and abs(x - self.last_x) < 0.4 * scale:
             if self.still_t is None:
                 self.still_t = self.last_xt
@@ -450,11 +450,11 @@ class FairyScanner:
         self.still_t = None
         n = len(self.ts)
 
-        # Pada FPS capture tinggi (>120 FPS), frame game 60Hz yang sama bisa berulang dengan jitter < 1.1*scale
+        # At high capture rates (>120 FPS), identical 60Hz game frames may repeat with < 1.1*scale jitter
         if n > 0 and (t - self.ts[-1]) < 0.025 and abs(x - self.xs[-1]) <= 1.1 * scale:
             return
 
-        # Penolakan outlier terhadap model lintasan kecepatan
+        # Outlier rejection against velocity trajectory model
         if self.v is not None and n >= 3:
             gt = 443.0 * scale * self.fd
             max_dev = max(18.0 * scale, gt)
@@ -475,7 +475,7 @@ class FairyScanner:
             d = x - self.xs[-1]
             if dt <= 0:
                 return
-            # Abaikan jitter kuantisiasi kecil pada frame duplikat high-FPS agar tidak menghapus lintasan
+            # Ignore minor quantization jitter across duplicate high-FPS frames to avoid resetting trajectory
             if abs(d) <= 2.0 * scale and d * (bx - self.xs[-1]) <= 0:
                 return
             is_jump = abs(d) > (1500.0 * scale * dt + 12.0 * scale)
@@ -505,9 +505,9 @@ class FairyScanner:
 
     def fit(self):
         """
-        Menghitung kecepatan k dan waktu kedatangan needle t_arr menggunakan
-        regresi linier & snap ke kecepatan nominal (FairyFit di AHK).
-        Mendukung estimasi dari 2 frame untuk framerate rendah (30-40 FPS).
+        Compute needle velocity k and arrival time t_arr via linear regression
+        & nominal-velocity snapping (FairyFit in AHK).
+        Supports 2-frame estimation at lower framerates (30-40 FPS).
         """
         n = len(self.ts)
         if n < 2 or (self.ts[-1] - self.ts[0]) < 0.02:
@@ -572,7 +572,7 @@ class FairyScanner:
 
         k_snap, t_arr, too_noisy, wi, _, _ = _ols_fit(self.ts, self.xs)
         if k_snap is None and len(self.ts) >= 4:
-            # Cek jendela ekor terbaru terlebih dahulu agar outlier titik awal (high-leverage) tidak mengorbankan data baru
+            # Check recent tail window first so an early high-leverage outlier does not corrupt fresh samples
             for start in range(1, len(self.ts) - 1):
                 if (self.ts[-1] - self.ts[start]) < 0.04 or (len(self.ts) - start) < 3:
                     continue
@@ -594,8 +594,8 @@ class FairyScanner:
 
     def fire(self, t, key_ms=None, now=None):
         """
-        Memeriksa apakah sudah saatnya menembak tombol kemampuan (FairyFire di AHK).
-        Mengizinkan aktuasi jika len(self.ts) >= 2 atau 3 untuk loop framerate rendah.
+        Check whether it is time to press the ability key (FairyFire in AHK).
+        Permits actuation when len(self.ts) >= 2 or 3 for lower-FPS capture loops.
         """
         if self.done or self.v is None or len(self.ts) < 2 or (t - self.t0) < 0.04:
             return
@@ -623,7 +623,7 @@ class FairyScanner:
 
     def step(self, frame, t=None, key_ms=None):
         """
-        Menjalankan 1 siklus pemindaian needle & star Black Fairy (FairyStep di AHK).
+        Run one Black Fairy needle & star scan cycle (FairyStep in AHK).
         """
         fairy_k = getattr(self, 'key', None) or getattr(config, 'FAIRY_KEY', 'shift')
         if not self.ready or frame is None or not hasattr(frame, "shape") or frame.size == 0 or len(frame.shape) < 2:
@@ -806,8 +806,8 @@ class FairyScanner:
 
 def fairy_cross_at(c, sc, bar_frame):
     """
-    Memeriksa keberadaan cross marker di tengah bar Black Fairy (FairyCrossAt di AHK).
-    Mendukung variasi pencahayaan siang/malam Roblox dan shader air.
+    Verify presence of the cross marker at the Black Fairy bar center (FairyCrossAt in AHK).
+    Handles Roblox day/night lighting and water shader variations.
     """
     h, w = bar_frame.shape[:2]
     hw = int(round(36 * sc))
@@ -836,36 +836,36 @@ def fairy_cross_at(c, sc, bar_frame):
     return abs(mean_x - c) <= 16 * sc
 
 
-# Buffer histori lebar bar adaptif Black Fairy (FairyLw di AHK)
+# Adaptive Black Fairy bar-width history buffer (FairyLw in AHK)
 _fairy_lw_history = []
 
 def fairy_lw_push(w):
-    """Menyimpan lebar bar Black Fairy terkonfirmasi ke dalam history buffer adaptif (FairyLwPush di AHK)."""
+    """Store a confirmed Black Fairy bar width in the adaptive history buffer (FairyLwPush in AHK)."""
     global _fairy_lw_history
-    # Hanya menerima lebar yang masuk akal (>= 80 px) agar tidak diracuni oleh dagger ~25-35px
+    # Accept only plausible bar widths (>= 80 px) so ~25-35px daggers never poison it
     if w is not None and 80 <= w <= 550:
         _fairy_lw_history.append(float(w))
         if len(_fairy_lw_history) > 10:
             _fairy_lw_history.pop(0)
 
 def fairy_lw_get(fallback=None):
-    """Mengembalikan median lebar bar yang telah dipelajari, atau fallback jika buffer masih kosong."""
+    """Return learned median bar width, or fallback if buffer is still empty."""
     global _fairy_lw_history
     if _fairy_lw_history:
         return float(np.median(_fairy_lw_history))
     return fallback
 
 def fairy_lw_clear():
-    """Mereset history buffer lebar bar adaptif."""
+    """Reset the adaptive bar-width history buffer."""
     global _fairy_lw_history
     _fairy_lw_history.clear()
 
 
 def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, screen_width=None, prev_bar_age=None):
     """
-    Deteksi bar dan fish marker untuk Black Fairy menggunakan edge profiling (FairyLines di AHK).
-    Mendukung adaptive bar width learning (FairyLwPush), Mode 2 candidate acceptance,
-    dan tracking proximity dengan penalti jarak pc.
+    Detect Black Fairy bar and fish marker via edge profiling (FairyLines in AHK).
+    Supports adaptive bar width learning (FairyLwPush), Mode 2 candidate acceptance,
+    and proximity tracking with previous-center penalty.
     """
     if bar_frame is None or not hasattr(bar_frame, "shape") or bar_frame.size == 0 or len(bar_frame.shape) < 2:
         return {"bar_found": False, "bar_left": -1, "bar_right": -1, "bar_center": -1, "fish_found": False, "fish_x": -1, "has_cross": False}
@@ -874,7 +874,7 @@ def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, s
     sc = w / 1016.0
     norm_scale = sc / 0.75
 
-    # Menentukan fallback lebar bar Black Fairy (~372 px pada 1920p, ~403 px toleransi lama)
+    # Fallback Black Fairy bar widths (~372 px at 1080p, ~403 px legacy tolerance)
     base_372 = 372.0 * norm_scale
     base_403 = 402.816 * norm_scale
 
@@ -892,7 +892,7 @@ def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, s
         effective_age is not None and effective_age <= 12
     )
 
-    # Hitung LineHits: selisih intensitas vertikal antar kolom bersebelahan
+    # Compute LineHits: vertical intensity differences between adjacent columns
     gray = bar_frame[0:h:3, :, :].astype(np.int32).sum(axis=2)
     diff = np.abs(np.diff(gray, axis=1))
     hits = np.sum(diff > 54, axis=0)
@@ -938,7 +938,7 @@ def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, s
                     tol = max(sw_ref * 0.05 + 4, 20.0)
                     s_score = (0 if d <= tol else 1000) + d
 
-                    # Penalti jarak pc terhadap bar posisi frame sebelumnya agar tracking mengunci bar bergerak
+                    # Penalize distance from previous bar center pc so tracking stays locked on moving bars
                     if is_tracking and prev_bar_l is not None and prev_bar_l >= 0:
                         pc = prev_bar_l + (prev_bar_w if prev_bar_w and prev_bar_w >= 80 else sw) / 2.0
                         cand_c = (edges[a] + edges[b]) / 2.0
@@ -966,15 +966,15 @@ def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, s
                 fairy_lw_push(hi - lo)
                 break
 
-        # Upstream AHK Mode 2: menerima kandidat tracking tanpa konfirmasi cross marker
-        # jika cross tertutup sementara oleh ikan atau animasi air
+        # Upstream AHK Mode 2: accept tracking candidate without cross-marker confirmation
+        # when the cross is temporarily occluded by the fish or water animations
         if not bar_found and track_cand is not None:
             lo = track_cand[1]
             hi = track_cand[2]
             bar_found = True
             has_cross = False
 
-    # Single-edge check jika bar menyentuh batas kiri/kanan layar (FairyPick di AHK)
+    # Single-edge check when bar touches left/right screen bounds (FairyPick in AHK)
     if not bar_found and edges:
         for x in edges:
             if x + sw > w - 3 and fairy_cross_at(x + sw / 2.0 + 13 * sc, sc, bar_frame):
@@ -992,7 +992,7 @@ def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, s
                 fairy_lw_push(hi - lo)
                 break
         if not bar_found:
-            # Fallback batas layar saat lebar adaptif belum dipelajari / berbeda dari sw (misal tepi kanan terpotong > w-3)
+            # Screen-edge fallback when adaptive width is unlearned or differs from sw (e.g. clipped past w-3)
             for x in edges:
                 if x >= w * 0.45 and (w - 1 - x) >= 80 * sc:
                     cands_r = [float(c_ed) for c_ed in line_list if c_ed >= x + 40 * sc]
@@ -1023,7 +1023,7 @@ def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, s
                     if bar_found:
                         break
 
-    # Tracking posisi bar dari frame sebelumnya jika hanya 1 edge terdeteksi
+    # Track bar position from previous frame when only 1 edge is detected
     if not bar_found and edges and is_tracking:
         pL = prev_bar_l
         pR = prev_bar_l + (prev_bar_w if prev_bar_w is not None and prev_bar_w > 0 else sw) - 1
@@ -1159,9 +1159,9 @@ def detect_black_fairy(frame_rgb, note_frame_rgb=None, fairy_scanner=None, key_m
                        bar_offset_y=18, bar_height=28, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None,
                        prev_bar_age=None):
     """
-    Pemindaian lengkap joran Black Fairy:
-    1. Pemindaian bar dan fish pada frame pancingan (FairyLines / standard fallback).
-    2. Pemindaian pergerakan needle pisau & star pada area di atas bar (FairyStep).
+    Complete Black Fairy rod scan:
+    1. Scan bar and fish on the bar frame (FairyLines / standard fallback).
+    2. Scan knife needle & star movement above the bar (FairyStep).
     """
     if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.size == 0 or len(frame_rgb.shape) < 2:
         return {
@@ -1195,13 +1195,13 @@ def detect_black_fairy(frame_rgb, note_frame_rgb=None, fairy_scanner=None, key_m
     config_bar_h = getattr(config, 'BAR_HEIGHT', bar_height)
     config_top_extra = getattr(config, 'BAR_TOP_EXTRA', bar_offset_y)
 
-    # Pisahkan strip bar jika frame mencakup padding
+    # Extract the bar strip when the frame includes top padding
     if h >= config_bar_h + config_top_extra - 2:
         bar_frame = frame_rgb[config_top_extra:config_top_extra + config_bar_h]
     else:
         bar_frame = frame_rgb
 
-    # 1. Pemindaian Fairy Knife & Star di area note terlebih dahulu agar timestamp dan aktuasi lebih responsif
+    # 1. Scan Fairy Knife & Star in note region first for more responsive timestamps & actuation
     fairy_info = {
         "active": False,
         "needle_x": None,
@@ -1220,13 +1220,13 @@ def detect_black_fairy(frame_rgb, note_frame_rgb=None, fairy_scanner=None, key_m
 
     scan_target_frame = note_frame_rgb
     if scan_target_frame is None and h > 100:
-        # Jika satu frame besar vertikal diberikan
+        # When a tall vertical frame is passed directly
         scan_target_frame = frame_rgb
 
     if scan_target_frame is not None and fairy_scanner is not None:
         fairy_info = fairy_scanner.step(scan_target_frame, t=scan_t, key_ms=key_ms)
 
-    # 2. Deteksi Bar & Fish menggunakan FairyLines
+    # 2. Detect Bar & Fish using FairyLines
     lines_res = fairy_lines(
         bar_frame,
         prev_bar_l=prev_bar_l,
@@ -1243,14 +1243,14 @@ def detect_black_fairy(frame_rgb, note_frame_rgb=None, fairy_scanner=None, key_m
     fish_found = lines_res["fish_found"]
     fish_x = lines_res["fish_x"]
 
-    # Fallback ke deteksi warna standar (run-based) jika FairyLines belum mengunci bar
+    # Fallback to standard color bar detection (run-based) if FairyLines has not locked on yet
     if not bar_found:
         best_fb, _ = _detect_standard_bar(bar_frame, w, min_bar_w=80)
         if best_fb is not None:
             fb_left, fb_right = best_fb
             fb_w = fb_right - fb_left
             if fb_w >= 80:
-                # Tolak false positive awan/UI terang dengan mensyaratkan track gelap di luar area bar
+                # Reject cloud/bright UI false positives by requiring dark track surround outside the bar
                 bg_mask = np.ones(w, dtype=bool)
                 bg_mask[max(0, fb_left - 4):min(w, fb_right + 4)] = False
                 outside = bar_frame[:, bg_mask]
@@ -1265,7 +1265,7 @@ def detect_black_fairy(frame_rgb, note_frame_rgb=None, fairy_scanner=None, key_m
                     bar_center = bar_left + (bar_w // 2)
                     bar_found = True
                     has_cross = True
-                    # Fallback warna ikan HANYA diizinkan jika bar ditemukan lewat fallback warna sintetis
+                    # Fish color fallback is ONLY allowed when the bar came from synthetic color fallback
                     if not fish_found:
                         fish_found, fish_x = _detect_standard_fish(
                             bar_frame, w, last_fish_x=prev_fish_x if prev_fish_x is not None else -1

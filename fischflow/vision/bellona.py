@@ -7,11 +7,11 @@ from .common import find_row_runs
 
 def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
     """
-    Deteksi minigame bar khusus Bellona's Waraxe.
-    Porting presisi dari fungsi BellonaScan() di FischFlow (lines 8202-8389).
-    Membagi lebar capture menjadi 2 separuh (Side 1 = Left Click, Side 2 = Right Click).
-    Melakukan profiling rata-rata luminansi kolom, prefix sum, histogram background (20%)
-    dan peak (98%), thresholding kontras, serta deteksi fish notch gelap di dalam bar.
+    Dual-bar minigame detector for Bellona's Waraxe.
+    Precision port of BellonaScan() from FischFlow (lines 8202-8389).
+    Splits the capture width into two halves (Side 1 = Left Click, Side 2 = Right Click),
+    profiles per-column average luminance, prefix sums, background (20%) / peak (98%)
+    histograms, contrast thresholding, and dark fish-notch detection inside each bar.
     """
     empty_result = {
         "active": False,
@@ -48,7 +48,7 @@ def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
         res["frame_width"] = w
         return res
 
-    # Penanganan padding bar_top_extra
+    # Handle bar_top_extra padding
     bar_top_extra = getattr(config, 'BAR_TOP_EXTRA', 18)
     config_bar_h = getattr(config, 'BAR_HEIGHT', 28)
 
@@ -67,7 +67,7 @@ def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
         res["frame_width"] = w
         return res
 
-    # Crop bagian strip bar vertikal
+    # Crop the vertical bar strip
     bar_strip = frame_rgb[bar_offset_y:min(h, bar_offset_y + bar_height)]
     h_bar = bar_strip.shape[0]
     if h_bar <= 0:
@@ -83,14 +83,14 @@ def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
         res["frame_width"] = w
         return res
 
-    # Sampling vertikal: y dari 5 sampai h_bar - 5 dengan interval 4 (FischFlow)
+    # Vertical sampling: y from 5 to h_bar - 5 in steps of 4 (FischFlow)
     y_indices = list(range(5, h_bar - 5, 4))
     if not y_indices:
-        # Fallback jika bar sangat tipis / h_bar kecil
+        # Fallback for very thin / short bars
         y_indices = [max(0, min(h_bar - 1, h_bar // 2))]
 
-    # Profiling luminansi rata-rata per kolom: col[i]
-    # Mendukung input 2D (grayscale), 3D 1-channel, 3D 3-channel (RGB), 3D 4-channel (RGBA/BGRA)
+    # Per-column mean luminance profiling: col[i]
+    # Supports 2D (grayscale), 3D 1-channel, 3D 3-channel (RGB), and 3D 4-channel (RGBA/BGRA) inputs
     x_indices = np.arange(ncol) * step
     if bar_strip.ndim == 2:
         sub = bar_strip[y_indices, :][:, x_indices]
@@ -113,7 +113,7 @@ def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
 
     col = (np.sum(lum, axis=0) // len(y_indices)).astype(np.int32)
 
-    # Prefix sum untuk query rata-rata luminansi rentang [bestS, bestE] secara O(1)
+    # Prefix sum for O(1) range mean luminance queries over [bestS, bestE]
     pref = np.zeros(ncol + 1, dtype=np.int64)
     pref[1:] = np.cumsum(col)
 
@@ -247,7 +247,7 @@ def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
     bel_res = 2 if (bel_ok[0] or bel_ok[1]) else (1 if bel_seen else 0)
     active = bool(bel_res > 0)
 
-    # Susun detail side 1 dan side 2
+    # Assemble side 1 and side 2 details
     s1_center = int((bel_a[0] + bel_b[0]) // 2) if bel_ok[0] else -1
     s1_w = int(bel_b[0] - bel_a[0]) if bel_ok[0] else 0
     side1 = {
@@ -274,7 +274,7 @@ def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
         "fish_x": int(bel_f[1])
     }
 
-    # Atribut umum (kompatibilitas dengan API standar)
+    # Common attributes (compatibility with standard API)
     common_bar_found = bool(bel_ok[0] or bel_ok[1])
     common_fish_found = bool(bel_f[0] >= 0 or bel_f[1] >= 0)
     if common_bar_found:
@@ -310,8 +310,8 @@ def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
 
 class BellonaScanner:
     """
-    Stateful scanner untuk Bellona's Waraxe.
-    Menyimpan history BelA, BelB, BelF, BelOK, BelSeen, serta failsafe counters.
+    Stateful scanner for Bellona's Waraxe.
+    Tracks BelA, BelB, BelF, BelOK, BelSeen, and failsafe counters across frames.
     """
     def __init__(self):
         self.reset()

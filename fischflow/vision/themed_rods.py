@@ -8,13 +8,13 @@ from .standard import _detect_standard_fish
 
 def _ruinous_bar_mask(frame_rgb):
     """
-    Masking multi-state khusus Ruinous Oath:
-    1. Putih awal / reset: R>=224, G>=224, B>=224, akromatik ketat (chroma <= 16)
-       agar tidak tertipu salju/lantai abu-abu terang (~200-220, chroma > 16).
-    2. Pink / Salmon transisi: R>=185, R-G>=12, |G-B|<=40, G<=215
-    3. Merah pekat / Red shader & bar cokelat-kemerahan transparan di atas track gelap:
+    Multi-state mask for Ruinous Oath:
+    1. Initial / reset white: R>=224, G>=224, B>=224, strict achromatic (chroma <= 16)
+       to avoid snow/bright gray floor false hits (~200-220, chroma > 16).
+    2. Transition pink / salmon: R>=185, R-G>=12, |G-B|<=40, G<=215.
+    3. Deep red / red-tinted translucent brown bar over the dark track:
        R>=70, R-G>=14, R-B>=18, G<=135, B<=130
-       (mencakup bar live [84, 61, 53] di atas track gelap [48, 49, 53] sekaligus merah solid [252, 0, 0]).
+       (covers live bar [84, 61, 53] on dark track [48, 49, 53] as well as solid red [252, 0, 0]).
     """
     r, g, b = frame_rgb[:, :, 0], frame_rgb[:, :, 1], frame_rgb[:, :, 2]
     mx = cv2.max(cv2.max(r, g), b)
@@ -28,7 +28,7 @@ def _ruinous_bar_mask(frame_rgb):
     white_m = (r >= 224) & (g >= 224) & (b >= 224) & (chroma <= 16)
     pink_m = (r >= 185) & ((r_i - g_i) >= 10) & ((r_i - b_i) >= 10) & (np.abs(g_i - b_i) <= 45) & (g <= 232)
     crimson_m = (r >= 70) & ((r_i - g_i) >= 14) & ((r_i - b_i) >= 18) & (g <= 135) & (b <= 130)
-    # Bar transparan live saat netral/taupe/zaitun di atas track gelap biru-abu [31..48, 38..49, 45..55]
+    # Live translucent neutral/taupe/olive bar over dark blue-gray track [31..48, 38..49, 45..55]
     warm_neutral_m = (
         (r >= 68) & (r <= 155) & (g >= 40) & (g <= 155) & (b <= 105)
         & (((r_i - b_i) >= 7) | ((g_i - b_i) >= 12)) & ((g_i - b_i) >= -4)
@@ -38,9 +38,9 @@ def _ruinous_bar_mask(frame_rgb):
 
 def _detect_ruinous_bar(bar_frame, w, last_bar_l=None, last_bar_r=None, min_bar_w=8, include_white=True):
     """
-    Mendeteksi posisi dan lebar aktual bar Ruinous Oath secara real-time tanpa anti-shrink clamp,
-    karena penyusutan bar saat Perfect Catch adalah perilaku fisik asli joran Ruinous Oath.
-    Menjembatani celah garis ikan, panah abu-abu di dalam bar kecil, dan efek tebasan slash.
+    Detect actual Ruinous Oath bar position and width in real time without anti-shrink clamping,
+    since bar shrinking on Perfect Catch is Ruinous Oath's native physical mechanic.
+    Bridges gaps caused by the fish line, small inner gray arrows, and slash effects.
     """
     mask_all, crimson_m, pink_m = _ruinous_bar_mask(bar_frame)
     if not include_white:
@@ -57,7 +57,7 @@ def _detect_ruinous_bar(bar_frame, w, last_bar_l=None, last_bar_r=None, min_bar_
     if not raw_runs:
         return None, False
 
-    # Buang pulau 1px agar tidak menghalangi bridging celah ikan/slash
+    # Drop 1px islands so they do not interrupt fish/slash gap bridging
     wide_runs = [r for r in raw_runs if (r[1] - r[0] + 1) >= 2]
     if wide_runs:
         raw_runs = wide_runs
@@ -103,7 +103,7 @@ def _detect_ruinous_bar(bar_frame, w, last_bar_l=None, last_bar_r=None, min_bar_
     best = max(candidates, key=_score_ruinous)
     bl, br = best[0], best[1]
 
-    # Cek apakah pasif Perfect Catch (bar memerah/pink) sedang aktif pada segmen bar terpilih
+    # Check whether the Perfect Catch passive (bar turns red/pink) is active on the chosen segment
     crimson_mass = int(np.sum(crimson_m[:, bl:br + 1]))
     pink_mass = int(np.sum(pink_m[:, bl:br + 1]))
     total_bar_mass = max(1, best[3])
@@ -112,7 +112,7 @@ def _detect_ruinous_bar(bar_frame, w, last_bar_l=None, last_bar_r=None, min_bar_
 
 
 def _sanguine_bar_mask(frame_rgb):
-    """Masking crimson / merah pekat khusus bar Sanguine Spire (menolak batu cokelat & track gelap)."""
+    """Crimson / deep red mask for Sanguine Spire bar (rejects brown rocks and dark track)."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -121,7 +121,7 @@ def _sanguine_bar_mask(frame_rgb):
 
 
 def _rainbow_bar_mask(frame_rgb):
-    """Masking gradien pastel rainbow & outline cerah khusus bar Rainbow Cluster."""
+    """Pastel rainbow gradient & bright outline mask for Rainbow Cluster bar."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -131,7 +131,7 @@ def _rainbow_bar_mask(frame_rgb):
 
 
 def _toxinburst_bar_mask(frame_rgb):
-    """Masking multi-state bar Toxinburst (putih normal, ungu neon burst, & cokelat/tinted translusen)."""
+    """Multi-state mask for Toxinburst bar (normal white, neon purple burst, & tinted/brown translucent)."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -140,16 +140,16 @@ def _toxinburst_bar_mask(frame_rgb):
     mx_gb = np.maximum(g, b)
     is_fish_slate = (b > g) & (g >= r) & (b <= 115) & (r <= 85) & ((b - r) >= 12)
     m_white = (r >= 190) & (g >= 190) & (b >= 190) & ((mx - mn) <= 38)
-    # Ungu neon toxic burst membutuhkan R>=118 & B>=140 agar garis air ungu [58..106, 59..82, 105..180] ditolak
+    # Neon toxic purple burst requires R>=118 & B>=140 so purple water streaks [58..106, 59..82, 105..180] are rejected
     m_purple = (r >= 118) & (b >= 140) & ((b - g) >= 30) & ((r - g) >= 12) & (b >= r - 5)
     m_brown = (r >= 70) & ((r - g) >= 12) & ((r - b) >= 16) & (r * 10 >= mx_gb * 12)
-    # Translusen hangat/hijau/pastel: tolak air biru-ungu gelap yang didominasi B > max(R,G)+8 kecuali pastel terang (R>=180)
+    # Warm/green/pastel translucent bar: reject dark blue-purple water dominated by B > max(R,G)+8 unless bright pastel (R>=180)
     m_tint = (mx >= 72) & ((r + g + b) >= 175) & ((mx - mn) >= 15) & (~is_fish_slate) & ((b <= np.maximum(r, g) + 8) | (r >= 180))
     return m_white | m_purple | m_brown | m_tint
 
 
 def _fabulous_bar_mask(frame_rgb):
-    """Masking bar Fabulous Rod (putih-pink pastel, burst lilac +0.2 control, & luar translusen)."""
+    """Mask for Fabulous Rod bar (pastel white-pink, +0.2 control lilac burst, & outside translucent)."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -165,7 +165,7 @@ def _fabulous_bar_mask(frame_rgb):
 
 
 def _evil_pitchfork_bar_mask(frame_rgb):
-    """Mask bar Evil Pitchfork (putih terang, translucent khaki/coklat di atas track merah gelap, serta efek cakar hijau)."""
+    """Mask for Evil Pitchfork bar (bright white, translucent khaki/brown over dark red track, & green claw FX)."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -180,7 +180,7 @@ def _evil_pitchfork_bar_mask(frame_rgb):
 
 
 def _toxic_spire_bar_mask(frame_rgb):
-    """Mask bar Toxic Spire (putih terang, coklat->merah-marun translusen seiring waktu, panah netral, serta efek cakar hijau)."""
+    """Mask for Toxic Spire bar (bright white, brown->maroon translucent fade over time, neutral arrows, & green claw FX)."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -196,7 +196,7 @@ def _toxic_spire_bar_mask(frame_rgb):
 
 
 def _onirifalx_bar_mask(frame_rgb):
-    """Mask bar pastel gradasi biru langit khas Onirifalx sambil mengecualikan garis/simbol hitam."""
+    """Sky-blue pastel gradient mask for Onirifalx bar, excluding dark lines/symbols."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -209,7 +209,7 @@ def _onirifalx_bar_mask(frame_rgb):
 
 
 def _verdant_oath_bar_mask(frame_rgb):
-    """Mask bar Verdant Oath (zona tengah hijau zamrud, sayap kayu coklat/merah-flash, serta border cahaya hijau)."""
+    """Mask for Verdant Oath bar (emerald green center zone, brown/red-flash wood wings, & green glow borders)."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -221,7 +221,7 @@ def _verdant_oath_bar_mask(frame_rgb):
 
 
 def _blade_glorp_bar_mask(frame_rgb):
-    """Mask bar Blade of Glorp (limau terang normal, bronze/zaitun gelap saat keluar/menyusut, serta inti putih laser)."""
+    """Mask for Blade of Glorp bar (normal bright lime, dark bronze/olive when outside/shrinking, & white laser core)."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -236,7 +236,7 @@ def _blade_glorp_bar_mask(frame_rgb):
 
 
 def _halibut_harpoon_bar_mask(frame_rgb):
-    """Mask bar ungu-indigo khas Halibut Harpoon sambil membedakan dari track biru-navy & garis harpoon hitam."""
+    """Indigo-purple bar mask for Halibut Harpoon, distinguishing it from the navy-blue track & black harpoon line."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -249,7 +249,7 @@ def _halibut_harpoon_bar_mask(frame_rgb):
 
 
 def _detect_masked_bar_run(bar_frame, w, mask_fn, med_w=0, last_bar_l=None, last_bar_r=None, min_bar_w=16, max_bar_frac=0.72):
-    """Detektor run bar umum berbasis mask warna + gap-bridging + skor kontinuitas/lebar."""
+    """Generic bar run detector using color mask + gap-bridging + width/continuity scoring."""
     mask_bar = mask_fn(bar_frame)
     col_bar = np.sum(mask_bar, axis=0)
     bar_h = bar_frame.shape[0]
@@ -314,7 +314,7 @@ def _detect_masked_bar_run(bar_frame, w, mask_fn, med_w=0, last_bar_l=None, last
 
 
 def _detect_sanguine_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi slider ikan Sanguine Spire (outline terang di dalam bar merah, fallback COLOR_FISH / chevron atas / slider luar)."""
+    """Detect Sanguine Spire fish slider (bright outline inside red bar, fallback COLOR_FISH / top chevron / outer slider)."""
     scan_frame = bar_frame[2:-2] if bar_frame.shape[0] >= 12 else bar_frame
     scan_h = scan_frame.shape[0]
     min_col_h = max(2, min(6, int(round(scan_h * 0.25))))
@@ -350,7 +350,7 @@ def _detect_sanguine_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fis
 
 
 def _detect_rainbow_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi ikan Rainbow Cluster (slider putih vertikal di bar & ikon ikan pelangi mengambang di atas bar)."""
+    """Detect Rainbow Cluster fish (vertical white slider inside bar & floating rainbow fish icon above bar)."""
     scan_frame = bar_frame[2:-2] if bar_frame.shape[0] >= 12 else bar_frame
     scan_h = scan_frame.shape[0]
     min_col_h = max(2, min(6, int(round(scan_h * 0.25))))
@@ -378,7 +378,7 @@ def _detect_rainbow_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish
 
 
 def _detect_toxinburst_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi slider ikan Toxinburst (COLOR_FISH di bar/track + scan atas bila tertutup efek tebasan)."""
+    """Detect Toxinburst fish slider (COLOR_FISH in bar/track + upper scan when obscured by slash effects)."""
     ff, fx = _detect_standard_fish(bar_frame, w, last_fish_x=last_fish_x, allow_arrow_fallback=False)
     if not ff:
         h_f = frame_rgb.shape[0]
@@ -388,7 +388,7 @@ def _detect_toxinburst_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_f
 
 
 def _detect_fabulous_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi slider ikan pastel pink Fabulous Rod di dalam/luar bar & ikon ikan mengambang di atas track."""
+    """Detect Fabulous Rod pastel pink fish slider inside/outside bar & floating fish icon above the track."""
     scan = bar_frame[2:-2] if bar_frame.shape[0] >= 12 else bar_frame
     min_h = max(2, min(6, int(round(scan.shape[0] * 0.25))))
     max_w = max(24, int(round(w * 0.045)))
@@ -413,7 +413,7 @@ def _detect_fabulous_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fis
 
 
 def _detect_evil_pitchfork_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi slider vertikal merah tua khas Evil Pitchfork dengan cadangan ikon ikan oranye di atas track."""
+    """Detect Evil Pitchfork deep crimson vertical slider with orange overhead fish icon fallback."""
     r = bar_frame[:, :, 0].astype(np.int16)
     g = bar_frame[:, :, 1].astype(np.int16)
     b = bar_frame[:, :, 2].astype(np.int16)
@@ -440,7 +440,7 @@ def _detect_evil_pitchfork_fish(bar_frame, frame_rgb, w, bar_left, bar_right, la
 
 
 def _detect_toxic_spire_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi slider ikan Toxic Spire yang berubah warna seiring waktu (biru-abu muda -> lavender -> ungu tua)."""
+    """Detect Toxic Spire fish slider as it shifts color over time (light blue-gray -> lavender -> dark purple)."""
     r = bar_frame[:, :, 0].astype(np.int16)
     g = bar_frame[:, :, 1].astype(np.int16)
     b = bar_frame[:, :, 2].astype(np.int16)
@@ -466,7 +466,7 @@ def _detect_toxic_spire_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_
 
 
 def _detect_onirifalx_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi garis vertikal hitam pekat khas Onirifalx (menolak simbol sabit kecil di bar) + cadangan ikon burung hitam di atas track."""
+    """Detect Onirifalx pitch-black vertical line (rejecting small crescent symbols inside bar) + overhead black bird icon fallback."""
     r = bar_frame[:, :, 0].astype(np.int16)
     g = bar_frame[:, :, 1].astype(np.int16)
     b = bar_frame[:, :, 2].astype(np.int16)
@@ -492,7 +492,7 @@ def _detect_onirifalx_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fi
 
 
 def _detect_verdant_oath_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi slider vertikal biru-abu khas Verdant Oath dengan cadangan ikon oranye di atas track."""
+    """Detect Verdant Oath blue-gray vertical slider with orange overhead icon fallback."""
     r = bar_frame[:, :, 0].astype(np.int16)
     g = bar_frame[:, :, 1].astype(np.int16)
     b = bar_frame[:, :, 2].astype(np.int16)
@@ -518,14 +518,14 @@ def _detect_verdant_oath_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last
 
 
 def _detect_blade_glorp_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi slider ikan Blade of Glorp (celah gelap di dalam bar limau diprioritaskan agar kebal pet/bayangan hitam di track)."""
+    """Detect Blade of Glorp fish slider (prioritizes dark notch inside lime bar to stay immune to black pets/shadows on track)."""
     r = bar_frame[:, :, 0].astype(np.int16)
     g = bar_frame[:, :, 1].astype(np.int16)
     b = bar_frame[:, :, 2].astype(np.int16)
     min_h = max(6, int(round(bar_frame.shape[0] * 0.42)))
     max_w = max(14, int(round(w * 0.025)))
 
-    # 1. Prioritaskan celah gelap di dalam rentang bar pemain [bar_left..bar_right] (gap=3 untuk menembus kilatan slash tipis)
+    # 1. Prioritize dark notch inside player bar [bar_left..bar_right] (gap=3 bridges thin slash flashes)
     if bar_left >= 0 and bar_right >= bar_left:
         xl = max(0, int(bar_left) + 2)
         xr = min(w, int(bar_right) - 1)
@@ -537,13 +537,13 @@ def _detect_blade_glorp_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_
             if fx_in >= 0:
                 return True, fx_in
 
-    # 2. Garis gelap sempit pada track/bronze bar (batasi max_run_w=12 agar menolak siluet pet/batu >= 15px)
+    # 2. Narrow dark line on track/bronze bar (cap max_run_w=12 to reject pet/rock silhouettes >= 15px)
     m_dark_line = (r <= 51) & (g <= 53) & (b <= 53)
     fx_dark = _select_best_fish_run(np.sum(m_dark_line, axis=0), w, last_fish_x=last_fish_x, min_col_h=min_h, gap=1, max_run_w=12)
     if fx_dark >= 0:
         return True, fx_dark
 
-    # 3. Cadangan ikon ikan oranye/hijau alien tepat di atas track
+    # 3. Overhead orange/alien-green fish icon fallback just above track
     if band_top_abs >= 4:
         top_slice = frame_rgb[max(0, band_top_abs - 24):max(1, band_top_abs - 1)]
         tr = top_slice[:, :, 0].astype(np.int16)
@@ -560,14 +560,14 @@ def _detect_blade_glorp_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_
 
 
 def _detect_halibut_harpoon_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Mendeteksi garis harpoon hitam vertikal Halibut Harpoon + cadangan ikon ikan bertopi di atas track."""
+    """Detect Halibut Harpoon vertical black harpoon line + overhead top-hat fish icon fallback."""
     r = bar_frame[:, :, 0].astype(np.int16)
     g = bar_frame[:, :, 1].astype(np.int16)
     b = bar_frame[:, :, 2].astype(np.int16)
-    # Toleransi sedikit ungu akibat anti-aliasing/motion blur di atas bar indigo (tetap menolak bar & track b>=112)
+    # Allow slight purple tint from anti-aliasing/motion blur over indigo bar (still rejects bar & track b>=112)
     m_harpoon = (r <= 52) & (g <= 50) & (b <= 72) & ((b - r) <= 28)
     col_h = np.sum(m_harpoon, axis=0)
-    # Tepi lengkung bingkai kiri/kanan (x<16 / x>w-17) butuh hitam pekat penuh agar tidak memicu false lock x=12..14
+    # Curved left/right frame borders (x<16 / x>w-17) require pure black to prevent false lock at x=12..14
     edge_pad = min(16, w // 12)
     if edge_pad > 0:
         m_strict = (r <= 22) & (g <= 22) & (b <= 26)
@@ -597,7 +597,7 @@ def _detect_halibut_harpoon_fish(bar_frame, frame_rgb, w, bar_left, bar_right, l
 
 
 def _igneous_bar_mask(frame_rgb):
-    """Masking bar Igneous Rupturer: putih netral standar maupun kilatan oranye/peach magma spire."""
+    """Mask for Igneous Rupturer bar: neutral standard white or magma spire orange/peach flashes."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)
@@ -609,7 +609,7 @@ def _igneous_bar_mask(frame_rgb):
 
 
 def _igneous_translucent_mask(frame_rgb):
-    """Masking bar translusen hangat (abu-zaitun/tembaga) saat ikan keluar dari bar Igneous Rupturer."""
+    """Mask for warm translucent bar (olive-gray/copper) when the fish leaves the Igneous Rupturer bar."""
     r = frame_rgb[:, :, 0].astype(np.int16)
     g = frame_rgb[:, :, 1].astype(np.int16)
     b = frame_rgb[:, :, 2].astype(np.int16)

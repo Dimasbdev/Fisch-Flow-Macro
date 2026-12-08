@@ -1,6 +1,6 @@
 """
-Unit test suite untuk Tryhard Rod (FischFlow)
-Menguji helper vision, run finder, multi-tier scanning, PD controller, dan edge cases.
+Unit test suite for Tryhard Rod (FischFlow)
+Tests vision helpers, run finder, multi-tier scanning, PD controller, and edge cases.
 """
 
 import os
@@ -141,9 +141,9 @@ class TestTryhardHelpers(unittest.TestCase):
 
     def test_try_track_at_float_index(self):
         frame = np.zeros((46, 762, 3), dtype=np.uint8)
-        # Track pixel gelap (0, 0, 0) cocok dengan warna track TryTrackAt
+        # Dark track pixel (0, 0, 0) matches TryTrackAt track color
         self.assertTrue(try_track_at(frame, bar_offset_y=18, x=50.0, w=762, h_bar=28))
-        # Pixel terang bukan track
+        # Bright pixel is not track
         frame[18:, 50] = [200, 200, 200]
         self.assertFalse(try_track_at(frame, bar_offset_y=18, x=50.0, w=762, h_bar=28))
         # Out of bounds
@@ -275,7 +275,7 @@ class TestTryhardDetectionScenarios(unittest.TestCase):
         self.assertAlmostEqual(fX, 277, delta=2)
 
     def test_invalid_and_empty_frames(self):
-        """Frame None, dimensi salah, atau dimensi kecil return False."""
+        """None frame, wrong dimensionality, or tiny dimensions return False."""
         self.assertEqual(tryhard_scan(None), (False, -1, -1, -1, -1))
         self.assertEqual(tryhard_scan(np.zeros((10, 10), dtype=np.uint8)), (False, -1, -1, -1, -1))
         self.assertEqual(tryhard_scan(np.zeros((5, 100, 3), dtype=np.uint8)), (False, -1, -1, -1, -1))
@@ -334,67 +334,67 @@ class TestGameVisionIntegration(unittest.TestCase):
         self.assertTrue(hasattr(config, 'TRYHARD_STOPPING_DISTANCE_MULTIPLIER'))
 
     def test_continuity_with_last_fish_x(self):
-        """Mengecek apakah kandidat yang lebih dekat dengan last_fish_x diprioritaskan saat ada 2 marker."""
+        """Check whether the candidate closer to last_fish_x is prioritized when 2 markers exist."""
         frame = np.zeros((46, 762, 3), dtype=np.uint8)
         frame[18:, :] = [40, 25, 30]
         frame[18:, 300:361] = [190, 12, 14]
-        # Marker 1 di col 200 (width 8)
+        # Marker 1 at col 200 (width 8)
         frame[11, 200:208] = [47, 2, 12]
         frame[13, 200:208] = [47, 2, 12]
         frame[15, 200:208] = [47, 2, 12]
-        # Marker 2 di col 500 (width 8)
+        # Marker 2 at col 500 (width 8)
         frame[11, 500:508] = [47, 2, 12]
         frame[13, 500:508] = [47, 2, 12]
         frame[15, 500:508] = [47, 2, 12]
 
-        # Jika last_fish_x = 490 -> pilih marker 2 (~503)
+        # If last_fish_x = 490 -> select marker 2 (~503)
         found1, _, _, _, fx1 = tryhard_scan(frame, last_fish_x=490)
         self.assertTrue(found1)
         self.assertAlmostEqual(fx1, 503, delta=2)
 
-        # Jika last_fish_x = 210 -> pilih marker 1 (~203)
+        # If last_fish_x = 210 -> select marker 1 (~203)
         found2, _, _, _, fx2 = tryhard_scan(frame, last_fish_x=210)
         self.assertTrue(found2)
         self.assertAlmostEqual(fx2, 203, delta=2)
 
     def test_edge_case_small_frame(self):
-        """Frame terlalu kecil (< 40 lebar atau < 6 tinggi) harus gracefully return False."""
+        """Undersized frames (< 40 wide or < 6 tall) must gracefully return False."""
         tiny_frame = np.zeros((5, 30, 3), dtype=np.uint8)
         found, bL, bR, bC, fX = tryhard_scan(tiny_frame)
         self.assertFalse(found)
         self.assertEqual(fX, -1)
 
     def test_try_fish_line_at(self):
-        """Menguji TryFishLineAt: mendeteksi perbedaan kontras di titik c terhadap tetangga."""
+        """Test TryFishLineAt: detects contrast delta at column c relative to neighbors."""
         frame = np.zeros((46, 762, 3), dtype=np.uint8)
-        # Background warna gelap (30, 30, 30)
+        # Dark background color (30, 30, 30)
         frame[18:, :] = [30, 30, 30]
-        # Titik kontras di c = 350 (warna terang: 100, 100, 100)
+        # High-contrast line at c = 350 (bright color: 100, 100, 100)
         frame[18:, 350] = [100, 100, 100]
 
-        # Validasi dengan k = 5
+        # Validate with k = 5
         self.assertTrue(try_fish_line_at(frame, bar_offset_y=18, c=350, k=5, w=762, h_bar=28))
-        # Titik rata tanpa kontras di c = 100
+        # Flat point with no contrast at c = 100
         self.assertFalse(try_fish_line_at(frame, bar_offset_y=18, c=100, k=5, w=762, h_bar=28))
 
     def test_dark_bar_edge_adjustment(self):
-        """Memverifikasi penyesuaian tepi bar saat marker ikan berada di dekat tepi bar gelap."""
+        """Verify bar edge adjustment when fish marker sits right near dark bar edge."""
         frame = np.zeros((46, 762, 3), dtype=np.uint8)
         frame[18:, :] = [40, 25, 30]
-        # Bar gelap red = 51 di 300..360
+        # Dark bar red = 51 at 300..360
         frame[18:, 300:361] = [51, 3, 11]
-        # Marker ikan tepat di tepi kiri: col 301
+        # Fish marker right at left edge: col 301
         frame[11, 298:304] = [47, 2, 12]
         frame[13, 298:304] = [47, 2, 12]
         frame[15, 298:304] = [47, 2, 12]
 
         found, bL, bR, bC, fX = tryhard_scan(frame)
         self.assertTrue(found)
-        # Tepi kiri harus ditarik ke kanan sedikit (bL > 300)
+        # Left edge should be trimmed right slightly (bL >= 300)
         self.assertGreaterEqual(bL, 300)
 
     def test_controller_min_max_reach(self):
-        """Controller harus melepaskan klik jika ikan di luar MinReach (kiri) dan menahan jika di MaxReach (kanan)."""
+        """Controller must release click if fish is past MinReach (left) and hold if past MaxReach (right)."""
         ctrl = ReelController()
         # Bar width 60, bar_center 100, bar_left 70, bar_right 130 -> half_w = 30.5
         # frame_width = 762
@@ -413,24 +413,24 @@ class TestGameVisionIntegration(unittest.TestCase):
         self.assertTrue(ctrl.is_holding)
 
     def test_controller_tryhard_parameter_override(self):
-        """Controller update dengan special_rod='Tryhard Rod' menggunakan multiplier Tryhard."""
+        """Controller update with special_rod='Tryhard Rod' applies the Tryhard stopping multiplier."""
         ctrl = ReelController()
         config.TRYHARD_STOPPING_DISTANCE_MULTIPLIER = 4.5
         ctrl.reset()
-        # Bar di kanan target -> release (is_holding=False)
+        # Bar right of target -> release (is_holding=False)
         ctrl.update(bar_center=350, fish_x=300, frame_width=762, special_rod="Tryhard Rod")
         self.assertFalse(ctrl.is_holding)
 
-        # Bar di kiri target -> hold (is_holding=True)
+        # Bar left of target -> hold (is_holding=True)
         ctrl.update(bar_center=250, fish_x=300, frame_width=762, special_rod="Tryhard Rod")
         self.assertTrue(ctrl.is_holding)
 
     def test_outer_crimson_pill_over_sand_track(self):
-        """Fallback 3 mendeteksi pil ikan crimson gelap [72,14,14] di atas track pasir [74,57,57]."""
+        """Fallback 3 detects dark crimson fish pill [72,14,14] over sand track [74,57,57]."""
         frame = np.zeros((90, 762, 3), dtype=np.uint8)
         frame[18:46, :] = [74, 57, 57]
         frame[18:46, 170:263] = [165, 10, 12]
-        # Pil ikan di x=378..384 dengan border kapsul gelap [38,30,30]
+        # Fish pill at x=378..384 with dark capsule borders [38,30,30]
         frame[18:46, 376:378] = [38, 30, 30]
         frame[18:46, 378:385] = [72, 14, 14]
         frame[18:46, 385:387] = [38, 30, 30]
@@ -442,13 +442,13 @@ class TestGameVisionIntegration(unittest.TestCase):
         self.assertAlmostEqual(info["fish_x"], 381, delta=2)
 
     def test_white_pill_inside_bright_bar(self):
-        """Fallback 1b mendeteksi pil ikan putih [255,255,255] di tengah bar merah terang tanpa tertipu panah tepi."""
+        """Fallback 1b detects white fish pill [255,255,255] inside bright red bar center without arrow distraction."""
         frame = np.zeros((90, 762, 3), dtype=np.uint8)
         frame[18:46, :] = [74, 57, 57]
         frame[18:46, 334:427] = [175, 14, 14]
-        # Panah tepi di ~10%
+        # Inner arrow at ~10%
         frame[24:40, 342:346] = [200, 155, 155]
-        # Pil ikan putih di tengah bar (376..383)
+        # White fish pill inside bar center (376..383)
         frame[18:46, 376:384] = [255, 255, 255]
 
         found, bL, bR, bC, fX = tryhard_scan(frame, bar_offset_y=18, bar_height=28)
@@ -456,7 +456,7 @@ class TestGameVisionIntegration(unittest.TestCase):
         self.assertAlmostEqual(fX, 380, delta=2)
 
     def test_edge_crimson_pill_not_swallowed_by_bar(self):
-        """Pil ikan crimson dekat tepi bar dengan border gelap tidak ikut tergabung menjadi lebar bar."""
+        """Crimson fish pill near bar edge with dark border must not be merged into bar width."""
         frame = np.zeros((46, 762, 3), dtype=np.uint8)
         frame[18:46, :] = [44, 30, 36]
         frame[18:46, 138:231] = [65, 14, 17]
@@ -471,16 +471,16 @@ class TestGameVisionIntegration(unittest.TestCase):
         self.assertAlmostEqual(fX, 238, delta=2)
 
     def test_90px_sliding_in_detected_and_thin_progress_rejected(self):
-        """Crop 90px menangkap bar Tryhard saat sliding-in di y=56..84 tetapi menolak progress bar tipis 5px."""
+        """90px crop catches Tryhard bar sliding in at y=56..84 while rejecting 5px thin progress bar."""
         gv = GameVision()
-        # 1. Sliding-in bar setinggi 26px di band bawah
+        # 1. Sliding-in 26px bar in lower band
         f_slide = np.zeros((90, 762, 3), dtype=np.uint8)
         f_slide[56:82, :] = [44, 30, 36]
         f_slide[56:82, 330:425] = [170, 12, 14]
         info_slide = gv.detect_bar_and_fish(f_slide, special_rod="Tryhard Rod")
         self.assertTrue(info_slide["bar_found"])
 
-        # 2. Progress bar tipis 5px pasca-tangkap harus ditolak
+        # 2. Thin 5px post-catch progress bar must be rejected
         gv.reset()
         f_prog = np.zeros((90, 762, 3), dtype=np.uint8)
         f_prog[:, :] = [120, 130, 140]

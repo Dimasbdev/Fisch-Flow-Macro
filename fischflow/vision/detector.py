@@ -437,7 +437,7 @@ class GameVision:
 
         n_cols = parse_color_list(getattr(config, "NOTE_COLOR", "0xB2CFFF"))
         if n_cols == [(178, 207, 255)]:
-            # Tambahkan warna spawn awal not (#C8C0F8) agar not terdeteksi pada frame pertama
+            # Add initial note spawn color (#C8C0F8) so notes are detected on their very first frame
             n_cols = [(178, 207, 255), (200, 192, 248)]
 
         return detect_pinions(

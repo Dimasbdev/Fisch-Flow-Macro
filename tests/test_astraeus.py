@@ -1,7 +1,7 @@
 """
-Unit test suite untuk Astraeus Serenade (FischFlow)
-Menguji deteksi bar gradien emas-ungu, garis ikan sepia, fallback panah/warna, ring buffer,
-kontroler PD, toleransi boundary, dan edge cases.
+Unit test suite for Astraeus Serenade (FischFlow)
+Tests gold-purple gradient bar detection, sepia fish line, arrow/color fallbacks,
+ring buffer, PD controller, boundary tolerances, and edge cases.
 """
 
 import os
@@ -33,7 +33,7 @@ def make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=350, fish_x=280,
                         bar_top_extra=18, bar_h=28,
                         arrow_x=-1):
     """
-    Membuat frame sintetis minigame bar dengan gradien emas-ungu Astraeus Serenade.
+    Create a synthetic Astraeus Serenade minigame frame with a gold-purple gradient bar.
     """
     frame = np.full((h, w, 3), bg_color, dtype=np.uint8)
 
@@ -49,12 +49,12 @@ def make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=350, fish_x=280,
             b = int(round(left_color[2] * (1.0 - t) + right_color[2] * t))
             frame[y_start:y_end, x] = [np.clip(r, 0, 255), np.clip(g, 0, 255), np.clip(b, 0, 255)]
 
-    # Gambar garis ikan vertikal jika valid
+    # Draw vertical fish line when valid
     if fish_x >= 0 and fish_color is not None:
         for fx in range(max(0, fish_x - 1), min(w, fish_x + 2)):
             frame[y_start:y_end, fx] = fish_color
 
-    # Gambar fallback panah jika fish_color None tapi arrow_x diberikan
+    # Draw arrow fallback if fish_color is None but arrow_x is specified
     if arrow_x >= 0:
         arrow_col = getattr(config, 'ASTRAEUS_ARROW_COLOR', (132, 133, 135))
         for ax in range(max(0, arrow_x - 1), min(w, arrow_x + 2)):
@@ -104,13 +104,13 @@ class TestCreateMultiColorMask(unittest.TestCase):
         img[5, 5] = [204, 193, 154]  # Fallback
         img[7, 7] = [100, 100, 100]  # Non-matching
 
-        # Toleransi 10: hanya gold yang cocok
+        # Tolerance 10: only gold matches
         mask1 = create_multi_color_mask(img, [(216, 197, 91)], 10)
         self.assertEqual(mask1[2, 3], 255)
         self.assertEqual(mask1[5, 5], 0)
         self.assertEqual(mask1[7, 7], 0)
 
-        # Multi-color: keduanya cocok
+        # Multi-color: both match
         mask2 = create_multi_color_mask(img, [(216, 197, 91), (204, 193, 154)], 10)
         self.assertEqual(mask2[2, 3], 255)
         self.assertEqual(mask2[5, 5], 255)
@@ -119,8 +119,8 @@ class TestCreateMultiColorMask(unittest.TestCase):
     def test_boundary_tolerance(self):
         img = np.zeros((5, 5, 3), dtype=np.uint8)
         base = np.array([150, 150, 150])
-        img[0, 0] = base + 10  # Pas di batas toleransi 10
-        img[0, 1] = base + 11  # Di luar toleransi 10
+        img[0, 0] = base + 10  # Exactly at tolerance 10 boundary
+        img[0, 1] = base + 11  # Outside tolerance 10
 
         mask = create_multi_color_mask(img, [tuple(base)], 10)
         self.assertEqual(mask[0, 0], 255)
@@ -135,7 +135,7 @@ class TestAstraeusBarDetection(unittest.TestCase):
         self.assertTrue(res["active"])
         self.assertTrue(res["bar_found"])
         self.assertTrue(res["fish_found"])
-        # Cek akurasi bar edges (toleransi +-2 px)
+        # Check bar edge accuracy (+-2 px tolerance)
         self.assertAlmostEqual(res["bar_left"], 200, delta=2)
         self.assertAlmostEqual(res["bar_right"], 350, delta=2)
         self.assertAlmostEqual(res["bar_center"], 275, delta=2)
@@ -143,14 +143,14 @@ class TestAstraeusBarDetection(unittest.TestCase):
         self.assertEqual(res["special_rod"], "Astraeus Serenade")
 
     def test_bar_at_different_positions(self):
-        # Sisi kiri
+        # Left side
         f_left = make_astraeus_frame(w=762, h=46, bar_l=40, bar_r=160, fish_x=100)
         r_left = detect_astraeus(f_left)
         self.assertTrue(r_left["bar_found"])
         self.assertAlmostEqual(r_left["bar_left"], 40, delta=2)
         self.assertAlmostEqual(r_left["bar_right"], 160, delta=2)
 
-        # Sisi kanan
+        # Right side
         f_right = make_astraeus_frame(w=762, h=46, bar_l=550, bar_r=700, fish_x=620)
         r_right = detect_astraeus(f_right)
         self.assertTrue(r_right["bar_found"])
@@ -158,20 +158,20 @@ class TestAstraeusBarDetection(unittest.TestCase):
         self.assertAlmostEqual(r_right["bar_right"], 700, delta=2)
 
     def test_bar_width_variations(self):
-        # Bar sempit (lebar 35 px)
+        # Narrow bar (width 35 px)
         f_narrow = make_astraeus_frame(w=762, h=46, bar_l=300, bar_r=335, fish_x=315)
         r_narrow = detect_astraeus(f_narrow)
         self.assertTrue(r_narrow["bar_found"])
         self.assertAlmostEqual(r_narrow["bar_right"] - r_narrow["bar_left"], 35, delta=2)
 
-        # Bar lebar (lebar 250 px)
+        # Wide bar (width 250 px)
         f_wide = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=450, fish_x=300)
         r_wide = detect_astraeus(f_wide)
         self.assertTrue(r_wide["bar_found"])
         self.assertAlmostEqual(r_wide["bar_right"] - r_wide["bar_left"], 250, delta=2)
 
     def test_bar_with_fallback_colors(self):
-        # Fallback emas 0xCCC19A (204, 193, 154) dan ungu 0x845AC0 (132, 90, 192)
+        # Fallback gold 0xCCC19A (204, 193, 154) and purple 0x845AC0 (132, 90, 192)
         frame = make_astraeus_frame(
             w=762, h=46, bar_l=180, bar_r=320, fish_x=250,
             left_color=(204, 193, 154),
@@ -183,7 +183,7 @@ class TestAstraeusBarDetection(unittest.TestCase):
         self.assertAlmostEqual(res["bar_right"], 320, delta=2)
 
     def test_frame_without_top_padding(self):
-        # Frame pas 28 px (tanpa 18 px BAR_TOP_EXTRA)
+        # Exact 28 px frame (without 18 px BAR_TOP_EXTRA)
         frame = make_astraeus_frame(w=762, h=28, bar_l=150, bar_r=280, fish_x=200, bar_top_extra=0, bar_h=28)
         res = detect_astraeus(frame, bar_offset_y=18, bar_height=28)
         self.assertTrue(res["bar_found"])
@@ -211,27 +211,27 @@ class TestAstraeusFishMarkers(unittest.TestCase):
         self.assertAlmostEqual(res["fish_x"], 220, delta=2)
 
     def test_arrow_fallback_when_fish_color_missing(self):
-        # Garis ikan tidak ada (fish_color=None), tapi ada panah pada arrow_x=270
+        # No fish line (fish_color=None), but arrow present at arrow_x=270
         frame = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=350, fish_x=-1, fish_color=None, arrow_x=270)
         res = detect_astraeus(frame)
         self.assertTrue(res["fish_found"])
         self.assertAlmostEqual(res["fish_x"], 270, delta=2)
 
     def test_fish_at_bar_boundaries(self):
-        # Ikan di tepi kiri bar
+        # Fish at left bar edge
         f1 = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=350, fish_x=202)
         r1 = detect_astraeus(f1)
         self.assertTrue(r1["fish_found"])
         self.assertAlmostEqual(r1["fish_x"], 202, delta=2)
 
-        # Ikan di tepi kanan bar
+        # Fish at right bar edge
         f2 = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=350, fish_x=348)
         r2 = detect_astraeus(f2)
         self.assertTrue(r2["fish_found"])
         self.assertAlmostEqual(r2["fish_x"], 348, delta=2)
 
     def test_fish_outside_bar_on_track(self):
-        # Ikan berada jauh di luar bar pemain
+        # Fish far outside the player bar
         frame = make_astraeus_frame(w=762, h=46, bar_l=300, bar_r=450, fish_x=80)
         res = detect_astraeus(frame)
         self.assertTrue(res["bar_found"])
@@ -239,16 +239,16 @@ class TestAstraeusFishMarkers(unittest.TestCase):
         self.assertAlmostEqual(res["fish_x"], 80, delta=2)
 
     def test_temporal_tracking_with_last_fish_x(self):
-        # Dua kandidat marker garis ikan
+        # Two candidate fish line markers
         frame = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=400, fish_x=230)
-        # Tambah marker distraktor di x=370
+        # Add distractor marker at x=370
         frame[18:46, 369:372] = (152, 129, 110)
 
-        # Jika last_fish_x = 365, harus memilih kandidat di x=370
+        # With last_fish_x = 365, must pick candidate at x=370
         res = detect_astraeus(frame, last_fish_x=365)
         self.assertAlmostEqual(res["fish_x"], 370, delta=2)
 
-        # Jika last_fish_x = 225, harus memilih kandidat di x=230
+        # With last_fish_x = 225, must pick candidate at x=230
         res2 = detect_astraeus(frame, last_fish_x=225)
         self.assertAlmostEqual(res2["fish_x"], 230, delta=2)
 
@@ -275,7 +275,7 @@ class TestAstraeusEdgeCases(unittest.TestCase):
 
     def test_speckle_noise_rejection(self):
         frame = make_astraeus_frame(w=762, h=46, bar_l=250, bar_r=380, fish_x=300)
-        # Tambah noise isolated 1 piksel warna emas di x=20 dan ungu di x=700
+        # Add 1-pixel isolated gold noise at x=20 and purple at x=700
         frame[25, 20] = (216, 197, 91)
         frame[26, 700] = (158, 89, 255)
 
@@ -285,41 +285,41 @@ class TestAstraeusEdgeCases(unittest.TestCase):
         self.assertAlmostEqual(res["bar_right"], 380, delta=2)
 
     def test_oversized_bar_rejection(self):
-        # RunWidth <= CaptureW * 0.75 (571 px pada lebar 762)
+        # RunWidth <= CaptureW * 0.75 (571 px at width 762)
         frame = make_astraeus_frame(w=762, h=46, bar_l=50, bar_r=700, fish_x=300)
-        # Lebar 650 > 571
+        # Width 650 > 571
         res = detect_astraeus(frame)
-        # Seharusnya tidak menerima bar yang melampaui 75% frame width
+        # Should reject bar exceeding 75% frame width
         self.assertFalse(res["bar_found"])
 
     def test_partial_occlusion_left_edge_only_with_history(self):
-        # Sisi ungu kanan tertutup hitam total, tapi emas kiri terlihat
+        # Right purple edge fully occluded, but left gold edge visible
         frame = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=320, fish_x=240)
         frame[18:46, 260:325] = (30, 30, 36)
 
-        # Riwayat lebar bar sebelumnya = 120 px
+        # Previous bar width history = 120 px
         res = detect_astraeus(frame, bar_width_history=[120, 120])
         self.assertTrue(res["bar_found"])
         self.assertAlmostEqual(res["bar_left"], 200, delta=2)
         self.assertAlmostEqual(res["bar_right"], 320, delta=2)
 
     def test_partial_occlusion_right_edge_only_with_history(self):
-        # Sisi emas kiri tertutup total, tapi ungu kanan terlihat
+        # Left gold edge fully occluded, but right purple edge visible
         frame = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=320, fish_x=280)
         frame[18:46, 195:260] = (30, 30, 36)
 
-        # Riwayat lebar bar sebelumnya = 120 px
+        # Previous bar width history = 120 px
         res = detect_astraeus(frame, bar_width_history=[120, 120])
         self.assertTrue(res["bar_found"])
         self.assertAlmostEqual(res["bar_right"], 320, delta=2)
         self.assertAlmostEqual(res["bar_left"], 200, delta=2)
 
     def test_fallback_to_standard_white_bar(self):
-        # Profil Astraeus aktif tapi frame berisi bar putih standard
+        # Astraeus profile active, but frame contains a standard white bar
         frame = np.full((46, 762, 3), (30, 30, 36), dtype=np.uint8)
-        # Gambar bar putih 0xF1F1F1 pada x=220..340
+        # Draw white bar 0xF1F1F1 at x=220..340
         frame[18:46, 220:341] = (241, 241, 241)
-        # Garis ikan standar 0x434B5B pada x=280
+        # Standard fish line 0x434B5B at x=280
         frame[18:46, 279:282] = (67, 75, 91)
 
         res = detect_astraeus(frame)
@@ -335,7 +335,7 @@ class TestAstraeusControllerIntegration(unittest.TestCase):
         self.ctrl = ReelController()
 
     def test_astraeus_steering_hold_when_behind(self):
-        # Target (fish) di kanan bar (pos_error < -stop_dist) -> harus HOLD
+        # Target (fish) right of bar (pos_error < -stop_dist) -> must HOLD
         self.ctrl.reset()
         self.ctrl.update(
             bar_center=200, fish_x=350, frame_width=762,
@@ -344,7 +344,7 @@ class TestAstraeusControllerIntegration(unittest.TestCase):
         self.assertTrue(self.ctrl.is_holding)
 
     def test_astraeus_steering_release_when_ahead(self):
-        # Bar sudah meluncur melebihi target ke kanan -> harus RELEASE
+        # Bar already overshot past target to the right -> must RELEASE
         self.ctrl.reset()
         self.ctrl.is_holding = True
         self.ctrl.update(
@@ -354,7 +354,7 @@ class TestAstraeusControllerIntegration(unittest.TestCase):
         self.assertFalse(self.ctrl.is_holding)
 
     def test_astraeus_min_reach_boundary(self):
-        # Target berada di luar MinReach (sangat mepet ke kiri frame) -> release
+        # Target outside MinReach (pressed right up against left edge) -> release
         self.ctrl.reset()
         self.ctrl.is_holding = True
         self.ctrl.update(
@@ -364,7 +364,7 @@ class TestAstraeusControllerIntegration(unittest.TestCase):
         self.assertFalse(self.ctrl.is_holding)
 
     def test_astraeus_max_reach_boundary(self):
-        # Target berada di luar MaxReach (sangat mepet ke kanan frame) -> hold
+        # Target outside MaxReach (pressed right up against right edge) -> hold
         self.ctrl.reset()
         self.ctrl.update(
             bar_center=660, fish_x=750, frame_width=762,
@@ -398,7 +398,7 @@ class TestAstraeusGameVisionIntegration(unittest.TestCase):
         self.assertEqual(self.vision.last_fish_x, -1)
 
     def test_config_special_rod_routing(self):
-        # Mengubah config.SPECIAL_ROD global
+        # Modifying global config.SPECIAL_ROD
         orig_rod = getattr(config, 'SPECIAL_ROD', 'None')
         try:
             config.SPECIAL_ROD = "Astraeus Serenade"
@@ -451,7 +451,7 @@ class TestAstraeusCLIAndGUI(unittest.TestCase):
 
 class TestAstraeusRobustnessAndEdgeFixes(unittest.TestCase):
     def test_color_input_types_string_tuple_int(self):
-        # Memastikan detect_astraeus tidak crash saat menerima warna bertipe string, tuple, atau int
+        # Ensure detect_astraeus never crashes when given string, tuple, or int colors
         frame = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=340, fish_x=270)
         res = detect_astraeus(
             frame,
@@ -466,7 +466,7 @@ class TestAstraeusRobustnessAndEdgeFixes(unittest.TestCase):
         self.assertAlmostEqual(res["bar_right"], 340, delta=2)
 
     def test_parse_color_list_with_various_types(self):
-        # Format list of tuples tidak boleh terkorupsi oleh string split
+        # List-of-tuples format must not be mangled by string splitting
         parsed_tuples = parse_color_list([(216, 197, 91), (204, 193, 154)])
         self.assertEqual(parsed_tuples, [(216, 197, 91), (204, 193, 154)])
 
@@ -479,23 +479,23 @@ class TestAstraeusRobustnessAndEdgeFixes(unittest.TestCase):
         self.assertEqual(parsed_int, [(216, 197, 91)])
 
     def test_history_noise_rejection(self):
-        # Bar asli di x=200..325 (lebar 125, tepian tebal)
+        # Real bar at x=200..325 (width 125, thick edges)
         frame = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=325, fish_x=250)
-        # Tambah noise specks 2-piksel di x=500 dan x=620 (lebar 120 persis med_hist)
+        # Add 2-pixel noise specks at x=500 and x=620 (width 120 matching med_hist)
         frame[20:22, 500] = (216, 197, 91)
         frame[20:22, 620] = (158, 89, 255)
 
         res = detect_astraeus(frame, bar_width_history=[120, 120, 120])
-        # Harus memilih bar asli di x=200..325, BUKAN specks noise di x=500..620
+        # Must select real bar at x=200..325, NOT noise specks at x=500..620
         self.assertTrue(res["bar_found"])
         self.assertAlmostEqual(res["bar_left"], 200, delta=2)
         self.assertAlmostEqual(res["bar_right"], 325, delta=2)
 
     def test_partial_occlusion_with_opposite_noise(self):
         frame = np.full((46, 762, 3), (30, 30, 36), dtype=np.uint8)
-        # Sisi kiri bar asli terlihat kuat di x=50..55
+        # Left edge of real bar strongly visible at x=50..55
         frame[18:46, 50:56] = (216, 197, 91)
-        # Sisi kanan bar tertutup, namun ada noise kecil ungu di x=750..751
+        # Right edge occluded, but tiny purple noise exists at x=750..751
         frame[20:22, 750] = (158, 89, 255)
 
         res = detect_astraeus(frame, bar_width_history=[120, 120])
@@ -512,10 +512,10 @@ class TestAstraeusRobustnessAndEdgeFixes(unittest.TestCase):
 
     def test_fish_tracking_search_window(self):
         frame = make_astraeus_frame(w=762, h=46, bar_l=200, bar_r=350, fish_x=280)
-        # Tambahkan spek kecil di dekat posisi lama x=100
+        # Add tiny speck near old position x=100
         frame[20:22, 100] = (152, 129, 110)
 
-        # Ikan berada di x=280 (> 55 px dari x=100), spek kecil di x=100 tidak boleh mengunci tracking
+        # Fish is at x=280 (> 55 px from x=100), so tiny speck at x=100 must not hijack tracking
         res = detect_astraeus(frame, last_fish_x=100)
         self.assertTrue(res["fish_found"])
         self.assertAlmostEqual(res["fish_x"], 280, delta=2)
@@ -574,26 +574,26 @@ class TestAstraeusGUIWidget(unittest.TestCase):
             self.assertEqual(config.ASTRAEUS_BAR_TOLERANCE, 12)
             self.assertEqual(config.ASTRAEUS_FISH_TOLERANCE, 22)
 
-            # Pastikan rod yang belum dibuat macronya sudah dihapus dari daftar dropdown GUI
+            # Ensure unimplemented rods were removed from GUI dropdown list
             for unimpl in ("Castbound", "Splitbranch", "Recordbreaker", "Tranquility", "Lullaby"):
-                self.assertFalse(any(unimpl.lower() in t.lower() for t in combo_texts), f"{unimpl} harus dihapus dari dropdown")
+                self.assertFalse(any(unimpl.lower() in t.lower() for t in combo_texts), f"{unimpl} should be removed from dropdown")
         finally:
             win.close()
             config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
 
     def test_extended_capture_herculean_bar_and_progress_bar_rejection(self):
-        """Extended capture (90px) mendukung bar lebar Herculean (~623px) tanpa terbajak progress bar atau UI terang."""
+        """Extended capture (90px) supports wide Herculean bars (~623px) without progress bar or bright UI hijacking."""
         frame = np.full((90, 762, 3), (48, 42, 46), dtype=np.uint8)
-        # Track gelap pada baris y=19..49
+        # Dark track on rows y=19..49
         frame[19:50, :] = (30, 23, 40)
-        # Bar Herculean (bar_l=69..bar_r=692) + outline atas & bawah gradien
+        # Herculean bar (bar_l=69..bar_r=692) + top & bottom gradient outlines
         frame[12:52, 69:71] = (216, 197, 91)
         frame[12:52, 691:693] = (158, 89, 255)
         frame[19:50, 98:114] = (216, 197, 91)
         frame[19:50, 653:670] = (158, 89, 255)
-        # Star core ikan di tengah (x=380)
+        # Star fish core at center (x=380)
         frame[24:44, 372:389] = (225, 189, 251)
-        # Progress bar tipis di bagian bawah (y=77..87) yang harus diabaikan
+        # Thin lower progress bar (y=77..87) that must be ignored
         frame[77:87, 168:284] = (158, 89, 255)
         frame[77:87, 168:175] = (216, 197, 91)
 
@@ -606,7 +606,7 @@ class TestAstraeusGUIWidget(unittest.TestCase):
         self.assertTrue(res["fish_found"])
         self.assertAlmostEqual(res["fish_x"], 380, delta=6)
 
-        # Frame terang UI/emote tanpa track gelap wajib ditolak
+        # Bright UI/emote frame without dark track must be rejected
         f_ui = np.full((90, 762, 3), (185, 178, 192), dtype=np.uint8)
         f_ui[20:48, 220:340] = (241, 241, 241)
         res_ui = gv.detect_bar_and_fish(f_ui, special_rod="Astraeus Serenade")
@@ -695,7 +695,7 @@ class TestAstraeusRealScreenshotData(unittest.TestCase):
         self.assertAlmostEqual(res_r["bar_right"], 634, delta=25)
 
     def test_all_water_slices_inactive(self):
-        # Menguji berbagai ketinggian air dari screenshot nyata untuk memastikan tidak ada false positive
+        # Test various water slices from the real screenshot to ensure zero false positives
         left = config.BAR_LEFT
         right = config.BAR_RIGHT
         gv = GameVision()
@@ -719,14 +719,14 @@ class TestAstraeusRealScreenshotData(unittest.TestCase):
         right = config.BAR_RIGHT
         crop = self.img_rgb[top:bottom, left:right].copy()
 
-        # Tutup panah kanan dengan air/noise untuk mensimulasikan percikan air
+        # Cover right arrow with water/noise to simulate water splashes
         crop[:, 640:680] = crop[:, 540:580]
         res = detect_astraeus(crop)
-        # Minigame tetap terdeteksi melalui star core dan panah kiri
+        # Minigame remains active via star core and left arrow
         self.assertTrue(res["active"])
         self.assertTrue(res["fish_found"])
         self.assertAlmostEqual(res["fish_x"], 380, delta=15)
-        # Ikan tidak boleh melompat ke panah kiri stasioner (~98)
+        # Fish must not jump to the stationary left arrow (~98)
         self.assertNotAlmostEqual(res["fish_x"], 98, delta=15)
 
     def test_real_screenshot_empty_water_slice_inactive(self):

@@ -7,8 +7,8 @@ from .common import parse_color_list, rod_cap, find_row_runs, merge_runs
 
 def try_track_px(px):
     """
-    Mengecek apakah satu pixel merupakan warna track merah gelap.
-    Sesuai TryTrackPx() di FischFlow:
+    Check whether a pixel matches the dark crimson track color.
+    Matches TryTrackPx() in FischFlow:
     R + 16 >= B and R < 70 and B < 70 and G >= 18 and (G < 40 or (G < 48 and R >= G))
     """
     r, g, b = int(px[0]), int(px[1]), int(px[2])
@@ -17,8 +17,8 @@ def try_track_px(px):
 
 def try_track_at(frame_rgb, bar_offset_y, x, w, h_bar, extra_track=None, extra_track_tol=20):
     """
-    Mengecek apakah kolom X pada baris 30%, 50%, 70% cocok dengan warna track.
-    Sesuai TryTrackAt() & TryTrackAtX() di FischFlow.
+    Check whether column X at the 30%, 50%, 70% rows matches the track color.
+    Matches TryTrackAt() & TryTrackAtX() in FischFlow.
     """
     xi = int(round(x))
     if xi < 0 or xi >= w:
@@ -44,8 +44,8 @@ def try_track_at(frame_rgb, bar_offset_y, x, w, h_bar, extra_track=None, extra_t
 
 def try_gap_bright(row_rgb, a, b, w):
     """
-    Mengecek apakah celah antar run merupakan bar terang (red >= 140).
-    Sesuai TryGapBright() di FischFlow.
+    Check whether the gap between runs is part of the bright bar (red >= 140).
+    Matches TryGapBright() in FischFlow.
     """
     ai = int(round(a))
     bi = int(round(b))
@@ -59,8 +59,8 @@ def try_gap_bright(row_rgb, a, b, w):
 
 def try_fish_line_at(frame_rgb, bar_offset_y, c, k, w, h_bar):
     """
-    Memvalidasi kontras garis ikan terhadap tetangga kiri/kanan.
-    Sesuai TryFishLineAt() di FischFlow.
+    Validate fish-line contrast against left and right neighbors.
+    Matches TryFishLineAt() in FischFlow.
     """
     ci = int(round(c))
     if ci < 0 or ci >= w:
@@ -99,23 +99,23 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
                  extra_fish_colors=None, extra_fish_tol=14,
                  extra_track_colors=None, extra_track_tol=20):
     """
-    Implementasi penuh algoritma deteksi Tryhard Rod dari FischFlow:
-    TryhardScan() dan TryhardScanX().
-    
-    Tahapan:
-    1. Mencari marker ikan di 3 baris di ATAS bar (tfO = ~3, 5, 7 px).
-       Warna target TryPrmF: 0x2F020C (47, 2, 12), tol 14.
-    2. Mencari bar di 3 baris di DALAM bar (30%, 50%, 70% tinggi bar).
-       Warna target:
+    Full Python port of the FischFlow Tryhard Rod detection algorithm:
+    TryhardScan() and TryhardScanX().
+
+    Stages:
+    1. Search for fish markers on 3 rows ABOVE the bar (tfO = ~3, 5, 7 px).
+       Target color TryPrmF: 0x2F020C (47, 2, 12), tol 14.
+    2. Search for the bar on 3 rows INSIDE the strip (30%, 50%, 70% bar height).
+       Target colors:
          - TryPrm1: 0x33030B (51, 3, 11), tol 14
          - TryPrm2: 0x5F020A (95, 2, 10), tol 30
          - TryPrm3: 0xBE0C0E (190, 12, 14), tol 66
-       Menggabungkan potongan bar yang terang (TryGapBright), memvalidasi batas track (TryTrackAt),
-       dan menyesuaikan batas bar gelap (Red avg <= 90).
-    3. Fallback 1: Jika ikan belum ditemukan di atas bar, cari celah gelap di dalam bar merah terang.
-    4. Fallback 2: Jika masih belum ditemukan, cari garis ikan di track luar (0x3A0608).
-    
-    Mengembalikan: (bar_found, bar_left, bar_right, bar_center, fish_x)
+       Bridges bright fragments (TryGapBright), validates track borders (TryTrackAt),
+       and adjusts dark bar bounds (Red avg <= 90).
+    3. Fallback 1: If no fish was found above the bar, look for the dark notch inside the bright red bar.
+    4. Fallback 2: If still missing, look for the fish line on the outer track (0x3A0608).
+
+    Returns: (bar_found, bar_left, bar_right, bar_center, fish_x)
     """
     if frame_rgb is None or not hasattr(frame_rgb, 'shape') or len(frame_rgb.shape) < 3:
         return False, -1, -1, -1, -1
@@ -128,7 +128,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
     tf_near = round(w * 0.003) + 1
 
     # -------------------------------------------------------------------------
-    # 1. Deteksi Marker Ikan di Atas Bar (3 baris sampling)
+    # 1. Detect Fish Marker Above Bar (3 sampled rows)
     # -------------------------------------------------------------------------
     tfC = []
     offsets = [round(window_height * 0.0028), round(window_height * 0.0049), round(window_height * 0.0069)]
@@ -145,7 +145,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
         mask_f = np.all(np.abs(row_rgb.astype(int) - target_f) <= 14, axis=-1)
         runs_f = find_row_runs(mask_f, gap=1)
 
-        # Tambahkan extra fish colors jika ada
+        # Append extra fish colors if provided
         if extra_fish_colors:
             for f_rgb in extra_fish_colors:
                 mask_ef = np.all(np.abs(row_rgb.astype(int) - np.array(f_rgb)) <= extra_fish_tol, axis=-1)
@@ -158,7 +158,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
             if 3 <= run_len <= tf_max_w:
                 tfC.append(((s + e) / 2.0, tf_i))
 
-    # Jika extra fish colors digunakan, filter dengan TryFishLineAt
+    # When extra fish colors are used, filter with TryFishLineAt
     if extra_fish_colors and len(extra_fish_colors) > 0:
         tv_k = round(w * 0.012) + 2
         tfC = [v for v in tfC if try_fish_line_at(frame_rgb, bar_offset_y, v[0], tv_k, w, h_bar)]
@@ -170,7 +170,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
         for c2, r2 in tfC:
             if abs(c2 - c1) <= tf_near:
                 seen.add(r2)
-        # Konsensus: minimal 2 dari 3 baris melihat marker
+        # Consensus: at least 2 of 3 rows detect the marker
         if len(seen) >= 2:
             tf_d = abs(c1 - last_fish_x) if last_fish_x >= 0 else abs(c1 - w / 2.0)
             if tf_d < tf_best_d:
@@ -178,14 +178,14 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
                 tf_best = c1
 
     # -------------------------------------------------------------------------
-    # 2. Deteksi Bar di Dalam Strip Bar (3 baris sampling: 30%, 50%, 70%)
+    # 2. Detect Bar Inside Bar Strip (3 sampled rows: 30%, 50%, 70%)
     # -------------------------------------------------------------------------
     tb_gap = round(w * 0.006)
     tb_min_w = max(8, round(w * 0.012))
     tbLs = []
     tbRs = []
 
-    # Target warna bar (TryPrm1, TryPrm2, TryPrm3)
+    # Bar target colors (TryPrm1, TryPrm2, TryPrm3)
     prm_bars = [
         (np.array([51, 3, 11]), 14),   # 0x33030B
         (np.array([95, 2, 10]), 30),   # 0x5F020A
@@ -220,7 +220,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
             should_merge = False
             if tbS >= 0 and (gap_len <= tb_gap or try_gap_bright(row_rgb, tbE + 1, s - 1, w)):
                 should_merge = True
-                # Jangan menggabungkan pil ikan di tepi luar yang terpisah border netral gelap dari bar utama
+                # Do not merge an outer edge fish pill separated from the main bar by a dark neutral border
                 if gap_len >= 3 and tbE + 1 < s:
                     gap_seg = row_rgb[tbE + 1:s]
                     if int(np.max(gap_seg[:, 0])) <= 55:
@@ -229,7 +229,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
                         if left_len >= min_main_bar_w and right_len <= tf_max_w:
                             should_merge = False
                         elif left_len <= tf_max_w and right_len >= min_main_bar_w:
-                            # Buang fragmen pil kiri dan mulai bar utama dari fragmen kanan
+                            # Discard left pill fragment and restart main bar from right fragment
                             tbS = s
                             tbE = e
                             continue
@@ -260,13 +260,13 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
         tbA = int(round(float(sum(tbLs) / len(tbLs))))
         tbB = int(round(float(sum(tbRs) / len(tbRs))))
 
-    # Validasi track pembatas di kiri dan kanan bar
+    # Validate track borders to the left and right of the bar
     tbO = round(w * 0.006) + 2
     tbTL = try_track_at(frame_rgb, bar_offset_y, tbA - tbO, w, h_bar, extra_track_colors, extra_track_tol)
     tbTR = try_track_at(frame_rgb, bar_offset_y, tbB + tbO, w, h_bar, extra_track_colors, extra_track_tol)
     track_ok = ((tbTL or tbA - tbO < 0) and (tbTR or tbB + tbO >= w) and (tbTL or tbTR))
     if not track_ok:
-        # Fallback contrast check: jika track ambient lebih terang tetapi bar merah memiliki kontras terukur
+        # Fallback contrast check: ambient track may be brighter while the red bar still has measurable contrast
         mid_y = min(total_h - 1, bar_offset_y + int(h_bar * 0.50))
         row_mid = frame_rgb[mid_y]
         pts = [int(round(tbA + (tbB - tbA) * (i + 1) / 10.0)) for i in range(1, 9)]
@@ -279,14 +279,14 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
             track_red_r = int(row_mid[tk_r, 0]) - max(int(row_mid[tk_r, 1]), int(row_mid[tk_r, 2]))
             if bar_red >= 12 and (bar_red - min(track_red_l, track_red_r) >= 4):
                 track_ok = True
-        # Konsistensi multi-row sampling: jika 2 baris sampling menemukan bar di kolom yang sama
+        # Multi-row sampling consistency: if 2 sampled rows find the bar at the same columns
         if not track_ok and len(tbLs) >= 2:
             if abs(tbLs[0] - tbLs[1]) <= max(4, round(w * 0.015)) and abs(tbRs[0] - tbRs[1]) <= max(4, round(w * 0.015)):
                 track_ok = True
     if not track_ok:
         return False, -1, -1, -1, -1
 
-    # Penyesuaian batas bar gelap jika ikan berada di luar bar (hanya untuk bar lebar > 40px)
+    # Trim dark bar bounds when fish sits outside the bar (only for bars wider than 40px)
     if tf_best >= 0 and (tbB - tbA + 1) > 40:
         mid_y = bar_offset_y + int(h_bar * 0.50)
         if mid_y < total_h:
@@ -306,7 +306,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
         return False, -1, -1, -1, -1
 
     # -------------------------------------------------------------------------
-    # 3. Fallback 1: Ikan di dalam bar merah terang (dark notch)
+    # 3. Fallback 1: Fish inside bright red bar (dark notch)
     # -------------------------------------------------------------------------
     if tf_best < 0:
         tqC = []
@@ -348,7 +348,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
                     tq_best_d = tq_d
                     tf_best = c1
 
-        # Fallback 1b: Pil ikan putih terang ([215..255]) tepat di tengah bar merah terang
+        # Fallback 1b: Bright white fish pill ([215..255]) inside the bright red bar center
         if tf_best < 0 and x_hi > x_lo:
             bar_w = tbB - tbA + 1
             inner_pad = max(12, int(round(bar_w * 0.16)))
@@ -385,7 +385,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
                             tf_best = c1
 
     # -------------------------------------------------------------------------
-    # 4. Fallback 2: Ikan di track luar bar (TryPrmT: 0x3A0608)
+    # 4. Fallback 2: Fish on outer track (TryPrmT: 0x3A0608)
     # -------------------------------------------------------------------------
     if tf_best < 0:
         ttC = []
@@ -423,7 +423,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
                     tf_best = c1
 
     # -------------------------------------------------------------------------
-    # 5. Fallback 3: Pil ikan crimson gelap di atas track terang/pasir/tepi bar
+    # 5. Fallback 3: Dark crimson fish pill over bright track / sand / bar edge
     # -------------------------------------------------------------------------
     if tf_best < 0:
         tpC = []
@@ -441,7 +441,7 @@ def tryhard_scan(frame_rgb, last_fish_x=-1, bar_offset_y=18, bar_height=28, wind
                     continue
                 if e >= tbA - 1 and s <= tbB + 1:
                     continue
-                # Pastikan diapit border kapsul gelap/track netral di kiri dan kanan (atau 1 sisi jika terpotong slash miring)
+                # Ensure flanked by dark capsule border/neutral track on both sides (or one side if clipped by diagonal slash)
                 l_lo, l_hi = max(0, s - 4), max(1, s)
                 r_lo, r_hi = min(w - 1, e + 1), min(w, e + 5)
                 l_dark_border = (s > 1) and (int(np.min(r_arr[l_lo:l_hi])) <= 46) and (int(np.min(chrom[l_lo:l_hi])) <= 18)

@@ -27,32 +27,32 @@ def _make_halibut_frame(
     w=763,
     h=60,
 ):
-    """Membentuk frame sintetis minigame Halibut Harpoon (90px/60px MONITOR_BAR_STANDARD)."""
+    """Build a synthetic Halibut Harpoon minigame frame (90px/60px MONITOR_BAR_STANDARD)."""
     frame = np.zeros((h, w, 3), dtype=np.uint8)
-    # Latar pasir siang hari yang terang di luar track
+    # Bright daylight sand background outside the track
     frame[:, :] = (218, 208, 184)
 
-    # Track biru-navy gelap dengan garis gelombang indigo terang di tengah (y=18..46)
+    # Dark navy-blue track with bright indigo wave stripe in center (y=18..46)
     frame[18:46, :] = (40, 38, 117)
     frame[28:35, :] = (78, 72, 178)
 
-    # Bar pemain ungu-indigo (R=81..84, G=65..72, B=149..160; tengah 86,78,163)
+    # Indigo-purple player bar (R=81..84, G=65..72, B=149..160; center 86,78,163)
     if bar_l >= 0 and bar_r >= bar_l:
         frame[20:44, bar_l:bar_r + 1] = (82, 67, 154)
         frame[28:35, bar_l:bar_r + 1] = (86, 78, 163)
-        # Panah transparan <- / -> di tepi dalam bar (bukan hitam pekat)
+        # Translucent <- / -> arrows at inner bar edges (not pitch black)
         if bar_r - bar_l > 40:
             frame[29:34, bar_l + 10:bar_l + 18] = (58, 52, 118)
             frame[29:34, bar_r - 17:bar_r - 9] = (58, 52, 118)
 
-    # Ikon ikan bertopi di atas track (putih atau peach-oranye saat stack progress)
+    # Top-hat fish icon above track (white or peach-orange as progress stacks)
     if fish_x >= 0:
         fx0 = max(0, fish_x - 8)
         fx1 = min(w, fish_x + 9)
         frame[3:15, fx0:fx1] = (225, 145, 92) if orange_hat_icon else (235, 235, 235)
         frame[1:7, max(0, fish_x - 5):min(w, fish_x + 6)] = (14, 14, 18)
 
-        # Garis harpoon vertikal hitam pekat menembus track/bar
+        # Solid black vertical harpoon line crossing track/bar
         if not hide_needle:
             nx0 = max(0, fish_x - 3)
             nx1 = min(w, fish_x + 4)

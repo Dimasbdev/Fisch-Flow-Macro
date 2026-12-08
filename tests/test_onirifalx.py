@@ -24,14 +24,14 @@ def _make_onirifalx_frame(
     w=762,
     h=90,
 ):
-    """Membentuk frame sintetis minigame Onirifalx (bar gradasi biru langit & garis ikan hitam pekat)."""
+    """Build a synthetic Onirifalx minigame frame (sky-blue gradient bar & solid black fish line)."""
     frame = np.zeros((h, w, 3), dtype=np.uint8)
     frame[:, :] = (182, 168, 158)
 
-    # Track gelap Onirifalx (semi-transparan di atas pasir/batu -> RGB < 80)
+    # Dark Onirifalx track (semi-transparent over sand/rock -> RGB < 80)
     frame[18:48, :] = (72, 69, 67)
 
-    # Gradasi pastel biru langit -> periwinkle di bar pemain
+    # Pastel sky-blue -> periwinkle gradient on the player bar
     bw = max(1, bar_r - bar_l + 1)
     for col in range(bar_l, bar_r + 1):
         t = (col - bar_l) / max(1, bw - 1)
@@ -40,17 +40,17 @@ def _make_onirifalx_frame(
         b_v = int(round(246 * (1.0 - t) + 200 * t))
         frame[20:46, col] = (r_v, g_v, b_v)
 
-    # Simbol sabit hitam kecil di tengah bar saat ikan di luar bar (jauh lebih pendek dari garis ikan)
+    # Small black crescent glyph in bar center when fish leaves bar (much shorter than fish line)
     if scythe_glyph:
         mid_x = (bar_l + bar_r) // 2
         frame[30:36, mid_x - 3:mid_x + 4] = (8, 8, 8)
 
-    # Ikon burung merpati hitam di atas track
+    # Black dove bird icon above the track
     dx_l = max(0, fish_x - 7)
     dx_r = min(w, fish_x + 8)
     frame[4:16, dx_l:dx_r] = (6, 6, 6)
 
-    # Garis indikator vertikal hitam pekat penuh di track/bar
+    # Full-height solid black vertical fish line across track/bar
     lx_l = max(0, fish_x - 3)
     lx_r = min(w, fish_x + 4)
     if slash_cover_line:
@@ -81,11 +81,11 @@ class TestOnirifalxProfile(unittest.TestCase):
         res = self.gv.detect_bar_and_fish(frame, special_rod="Onirifalx")
         self.assertTrue(res["bar_found"])
         self.assertTrue(res["fish_found"])
-        # Harus mengunci garis vertikal ikan hitam di x=640, bukan simbol sabit di tengah bar (x=210)
+        # Must lock onto the black vertical fish line at x=640, not the center crescent glyph at x=210
         self.assertAlmostEqual(res["fish_x"], 640, delta=5)
 
     def test_shrunk_control_bar_and_dove_fallback_during_slash(self):
-        # Uji bar menyusut (Control rendah / Perfect Catch stack) + tebasan menutup garis vertikal
+        # Test shrunk bar (low Control / Perfect Catch stacks) + slash covering vertical line
         frame = _make_onirifalx_frame(
             bar_l=280, bar_r=410, fish_x=560, scythe_glyph=True, slash_cover_line=True
         )
@@ -120,17 +120,17 @@ class TestOnirifalxProfile(unittest.TestCase):
         finally:
             config.SPECIAL_ROD = orig_rod
 
-        # Pastikan fitur Auto Zoom Camera sudah dihapus dari main_window.py
+        # Ensure Auto Zoom Camera option has been removed from main_window.py
         with open(os.path.join(PROJECT_DIR, "fischflow", "ui", "main_window.py"), "r", encoding="utf-8") as fp:
             gui_src = fp.read()
         self.assertNotIn("chk_zoom", gui_src)
         self.assertNotIn("auto_zoom_camera", gui_src)
 
     def test_wide_herculean_bar_and_daylight_right_edge_detection(self):
-        # Bar lebar ~80% track (615px / 762px, mis. Herculean + Control bait) dengan latar siang terang
+        # Wide bar ~80% of track (615px / 762px, e.g. Herculean + Control bait) on bright daylight backdrop
         frame = np.zeros((90, 762, 3), dtype=np.uint8)
         frame[:, :] = (210, 218, 226)
-        frame[18:48, :] = (104, 108, 116)  # track siang lebih terang
+        frame[18:48, :] = (104, 108, 116)  # brighter daylight track
         bw = 615
         bar_l, bar_r = 74, 74 + bw - 1
         for col in range(bar_l, bar_r + 1):

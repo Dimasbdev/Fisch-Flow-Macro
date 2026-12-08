@@ -1,14 +1,14 @@
 """
-Unit test suite untuk Black Fairy Special Rod (FischFlow).
-Menguji:
-1. Konfigurasi Black Fairy (FAIRY_KEY_MS, fairy_track_top, fairy_top_y, FAIRY_NOTE_* geometry).
-2. Geometri lubang tengah/bintang (FairyHole & FairyWide).
-3. Deteksi needle pisau hijau & core bilah gelap (FairyRows, FairyCap, FairyCapAt).
-4. Pelacakan trajektori needle & regresi linier kecepatan (FairyObserve, FairyFit).
-5. Kalkulasi lead time & aktuasi penekanan tombol Space (RodKeyLead & FairyFire).
-6. FairyController (aktuasi Space non-blocking dengan holding duration 50ms & evaluasi should_fire).
-7. Integrasi GameVision & detect_black_fairy (routing profile, grab_fairy_frame, fairy_lines).
-8. Integrasi CLI & GUI (resolve_cli_rod, combo dropdown, spin_fairy_key_ms, LiveBarWidget).
+Unit test suite for the Black Fairy Special Rod (FischFlow).
+Tests:
+1. Black Fairy configuration (FAIRY_KEY_MS, fairy_track_top, fairy_top_y, FAIRY_NOTE_* geometry).
+2. Center hole/star geometry (FairyHole & FairyWide).
+3. Green knife-cap & dark blade core detection (FairyRows, FairyCap, FairyCapAt).
+4. Needle trajectory tracking & linear velocity regression (FairyObserve, FairyFit).
+5. Actuation lead-time & key press scheduling (RodKeyLead & FairyFire).
+6. FairyController (non-blocking 50ms hold & should_fire evaluation).
+7. GameVision & detect_black_fairy integration (profile routing, grab_fairy_frame, fairy_lines).
+8. CLI & GUI integration (resolve_cli_rod, combo dropdown, spin_fairy_key_ms, LiveBarWidget).
 """
 
 import os
@@ -38,7 +38,7 @@ from main import resolve_cli_rod
 
 
 class MockKeyboard:
-    """Mock keyboard controller untuk mencatat panggilan press dan release."""
+    """Mock keyboard controller recording press and release calls."""
     def __init__(self):
         self.pressed = set()
         self.history = []
@@ -54,25 +54,25 @@ class MockKeyboard:
 
 def make_fairy_note_frame(w=762, h=419, hole_y=129, hole_h=None, needle_x=None, needle_y=81, bg_color=(80, 80, 90), with_maroon=True):
     """
-    Membuat frame sintetis untuk area note Black Fairy di atas bar.
-    - hole_y: pusat Y lubang tengah (star)
-    - hole_h: tinggi lubang tengah gelap (R,G,B < 20). Default disesuaikan dengan scale (~28 px pada 1080p).
-    - needle_x: koordinat X needle pisau (jika None, tidak ada needle)
-    - needle_y: koordinat Y baris r2 needle cap (green)
-    - with_maroon: apakah menyertakan border maroon (R > G, R > B) di sekeliling bintang
+    Create a synthetic frame for the Black Fairy note region above the bar.
+    - hole_y: Y center of center hole (star)
+    - hole_h: height of dark center hole (R,G,B < 20). Scaled automatically (~28 px at 1080p).
+    - needle_x: X coordinate of knife needle (None omits needle)
+    - needle_y: Y coordinate of green needle cap row r2
+    - with_maroon: whether to include maroon border (R > G, R > B) around the star
     """
     frame = np.full((h, w, 3), bg_color, dtype=np.uint8)
-    scale = (w / 762.0) * 0.75  # ~0.75 pada 1920p
+    scale = (w / 762.0) * 0.75  # ~0.75 at 1920p
     if hole_h is None:
-        hole_h = int(round(37.0 * scale))  # ~28 px pada scale 0.75
+        hole_h = int(round(37.0 * scale))  # ~28 px at scale 0.75
     fairy_hx = int(np.floor(1920 / 2.0 - 0.5 + 4.0 * scale + 0.5)) - int(round(getattr(config, 'BAR_LEFT', 579)))
 
-    # Gambar lubang tengah (hole) pada x = fairy_hx
+    # Draw center hole at x = fairy_hx
     y0 = max(0, int(round(hole_y - hole_h / 2.0)))
     y1 = min(h, int(round(hole_y + hole_h / 2.0)))
 
     if with_maroon:
-        # Border kemerahan/maroon (R > G + 4 && R > B + 4) di sekeliling lubang bintang
+        # Reddish/maroon border (R > G + 4 && R > B + 4) around the star hole
         for dx in [-14, -12, 12, 14]:
             col = int(round(fairy_hx + dx * scale))
             if 0 <= col < w:
@@ -87,17 +87,17 @@ def make_fairy_note_frame(w=762, h=419, hole_y=129, hole_h=None, needle_x=None, 
             if 0 <= r_bot < h:
                 frame[r_bot, c_lo:c_hi] = (115, 75, 75)
 
-    # FairyWide inner offsets [-8, -4, 0, 4, 8]*scale harus gelap (< 20, < 16 untuk hole)
-    # FairyWide outer offsets [-18, 18]*scale harus terang (>= 50, default bg 80)
+    # FairyWide inner offsets [-8, -4, 0, 4, 8]*scale must be dark (< 20, < 16 for hole)
+    # FairyWide outer offsets [-18, 18]*scale must be bright (>= 50, default bg 80)
     for dx in [-8, -4, 0, 4, 8]:
         col = int(round(fairy_hx + dx * scale))
         if 0 <= col < w:
-            frame[y0:y1, col] = (10, 10, 10)  # Sangat gelap (< 16 untuk hole, < 20 untuk wide)
+            frame[y0:y1, col] = (10, 10, 10)  # Very dark (< 16 for hole, < 20 for wide)
 
-    # Gambar needle jika diminta
+    # Draw needle if requested
     if needle_x is not None:
         nx = int(round(needle_x))
-        # Needle cap hijau solid (G - B >= 28 && G - R >= 8): R=30, G=140, B=30
+        # Solid green needle cap (G - B >= 28 && G - R >= 8): R=30, G=140, B=30
         cap_h = int(round(12.0 * scale))
         cap_top = max(0, needle_y - cap_h // 2)
         cap_bot = min(h, needle_y + cap_h // 2 + 1)
@@ -105,7 +105,7 @@ def make_fairy_note_frame(w=762, h=419, hole_y=129, hole_h=None, needle_x=None, 
         x_end = min(w, nx + int(round(5 * scale)))
         frame[cap_top:cap_bot, x_start:x_end] = (30, 140, 30)
 
-        # Bilah knife core gelap (max(R,G,B) < 75) solid di bawah needle cap
+        # Dark solid knife core blade (max(R,G,B) < 75) beneath needle cap
         core_top = max(0, int(round(hole_y - 36 * scale)))
         core_bot = min(h, int(round(hole_y + 20 * scale)))
         bx_start = max(0, nx - int(round(3 * scale)))
@@ -140,7 +140,7 @@ class TestBlackFairyConfig(unittest.TestCase):
         self.assertAlmostEqual(config.fairy_top_y(), expected, places=4)
 
     def test_fairy_geometry_constants(self):
-        # Pada 1920x1080: NoteH = Ceil(FishBarTop - FairyTopY()) + 4
+        # At 1920x1080: NoteH = Ceil(FishBarTop - FairyTopY()) + 4
         # FishBarTop = 910, FairyTopY = ~495.1912 -> NoteH = 419
         self.assertEqual(config.FAIRY_NOTE_H, 419)
         self.assertEqual(config.FAIRY_NOTE_TOP, 910 - 419)
@@ -194,7 +194,7 @@ class TestFairyGeometryAndHole(unittest.TestCase):
         self.assertFalse(self.scanner.fire_space)
 
     def test_fairy_hole_detection_synthetic(self):
-        # Buat frame dengan lubang tengah gelap (R,G,B < 16)
+        # Create frame with dark center hole (R,G,B < 16)
         frame = make_fairy_note_frame(hole_y=129)
         found, hc, hl = self.scanner.fairy_hole(frame)
         self.assertTrue(found)
@@ -202,13 +202,13 @@ class TestFairyGeometryAndHole(unittest.TestCase):
         self.assertGreaterEqual(hl, 20)
 
     def test_fairy_hole_not_found_on_blank_frame(self):
-        # Frame tanpa lubang gelap sama sekali
+        # Frame with no dark hole at all
         frame = np.full((419, 762, 3), 120, dtype=np.uint8)
         found, hc, hl = self.scanner.fairy_hole(frame)
         self.assertFalse(found)
 
     def test_fairy_hole_rejects_too_short(self):
-        # Lubang yang terlalu pendek (< 2 * fairy_hst)
+        # Hole too short (< 2 * fairy_hst)
         frame = np.full((419, 762, 3), 120, dtype=np.uint8)
         frame[128:129, self.scanner.fairy_hx] = (5, 5, 5)
         found, hc, hl = self.scanner.fairy_hole(frame)
@@ -216,12 +216,12 @@ class TestFairyGeometryAndHole(unittest.TestCase):
 
     def test_fairy_wide_validation(self):
         frame = make_fairy_note_frame(hole_y=129)
-        # Sesuai make_fairy_note_frame, inner offsets gelap dan outer offsets terang
+        # Per make_fairy_note_frame, inner offsets are dark and outer offsets bright
         self.assertTrue(self.scanner.fairy_wide(frame, 129.0))
 
     def test_fairy_wide_rejects_when_outer_is_dark(self):
         frame = make_fairy_note_frame(hole_y=129)
-        # Buat outer offset [-18] menjadi gelap juga
+        # Make outer offset [-18] dark as well
         scale = self.scanner.scale
         col_outer = int(round(self.scanner.fairy_hx - 18 * scale))
         frame[129, col_outer] = (10, 10, 10)
@@ -245,7 +245,7 @@ class TestFairyGeometryAndHole(unittest.TestCase):
         self.assertTrue(self.scanner.fairy_wide(frame_without, 129.0, check_maroon=False))
 
     def test_dark_hollow_center_detection_rgb_under_20(self):
-        # Interior gelap dengan nilai RGB di bawah 20 (misal 18, 18, 18)
+        # Dark hollow interior with RGB below 20 (e.g. 18, 18, 18)
         frame = np.full((419, 762, 3), 80, dtype=np.uint8)
         hx = self.scanner.fairy_hx
         frame[115:145, hx] = (18, 18, 18)
@@ -269,7 +269,7 @@ class TestFairyCapAndNeedle(unittest.TestCase):
         self.assertEqual(len(self.scanner.core), 6)
 
     def test_fairy_rows_out_of_bounds(self):
-        # sy di luar frame height
+        # sy outside frame height
         self.assertFalse(self.scanner.fairy_rows(50.0, 100))  # r1 < 0
         self.assertFalse(self.scanner.fairy_rows(150.0, 100))  # r3 >= h
 
@@ -290,7 +290,7 @@ class TestFairyCapAndNeedle(unittest.TestCase):
         r2 = self.scanner.r2
         needle_x = 200
         frame = make_fairy_note_frame(hole_y=sy, needle_x=needle_x, needle_y=r2)
-        # Jadikan bilah pisau core terang (bukan blade gelap)
+        # Make knife core bright (not a dark blade)
         for cy in self.scanner.core:
             frame[cy, needle_x - 2:needle_x + 3] = (180, 180, 180)
         ok, cx, mass = self.scanner.fairy_cap_at(frame, needle_x - 10, needle_x + 10)
@@ -327,7 +327,7 @@ class TestFairyTrackingAndLinearFit(unittest.TestCase):
     def test_stationary_needle_detection(self):
         t0 = 100.0
         speed = self.nom_speed
-        # Pustaka 4 frame needle bergerak agar model trajectory dan velocity terbangun
+        # Feed 4 moving needle frames to build trajectory model and velocity
         for i in range(4):
             t = t0 + i * 0.025
             x = 200.0 + speed * (i * 0.025)
@@ -336,32 +336,32 @@ class TestFairyTrackingAndLinearFit(unittest.TestCase):
         self.assertIsNotNone(self.scanner.v)
         last_x = self.scanner.last_x
         last_t = self.scanner.last_xt
-        # Observasi kedua pada posisi yang persis sama setelah durasi diam cukup lama (>= 0.15s)
+        # Second observation at exact same position after stationary duration (>= 0.15s)
         self.scanner.observe(last_t + 0.25, last_x)
         self.assertEqual(self.scanner.done, 2)
 
     def test_linear_fit_computes_arrival_and_snaps_velocity(self):
-        # Simulasi 5 frame needle bergerak dari kiri ke arah pusat fairy_bx (380.5)
-        # Kecepatan nominal fast = 443.0 * 0.75 = 332.25 px/s
+        # Simulate 5 needle frames moving right toward center fairy_bx (380.5)
+        # Nominal fast speed = 443.0 * 0.75 = 332.25 px/s
         t0 = 100.0
         speed = self.nom_speed
         for i in range(6):
-            t = t0 + i * 0.020  # interval 20ms
+            t = t0 + i * 0.020  # 20ms interval
             x = 200.0 + speed * (i * 0.020)
             self.scanner.observe(t, x)
 
         self.assertIsNotNone(self.scanner.v)
         self.assertAlmostEqual(self.scanner.v, self.nom_speed, places=2)
         self.assertIsNotNone(self.scanner.t_arr)
-        # Kedatangan di fairy_bx = 380.5:
+        # Arrival at fairy_bx = 380.5:
         # s = 380.5 - 200 = 180.5 px -> t_arr = 100.0 + 180.5 / 332.25 = ~100.543s
         expected_t_arr = t0 + (self.scanner.fairy_bx - 200.0) / self.nom_speed
         self.assertAlmostEqual(self.scanner.t_arr, expected_t_arr, places=2)
 
     def test_fit_rejects_needle_moving_away_from_center(self):
-        # Needle bergerak menjauhi center (k * (bx - x) <= 0)
+        # Needle moving away from center (k * (bx - x) <= 0)
         t0 = 100.0
-        # Di sebelah kiri center (x=200 < 380.5), tapi bergerak ke kiri (kecepatan negatif)
+        # Left of center (x=200 < 380.5), but moving further left (negative velocity)
         for i in range(5):
             t = t0 + i * 0.020
             x = 200.0 - self.nom_speed * (i * 0.020)
@@ -370,7 +370,7 @@ class TestFairyTrackingAndLinearFit(unittest.TestCase):
         self.assertIsNone(self.scanner.t_arr)
 
     def test_outlier_rejection_in_observe(self):
-        # 4 data titik baik agar spanning >= 0.06s dan model v terbangun
+        # 4 good points spanning >= 0.06s so velocity v is fit
         t0 = 100.0
         speed = self.nom_speed
         for i in range(4):
@@ -380,11 +380,11 @@ class TestFairyTrackingAndLinearFit(unittest.TestCase):
 
         self.assertIsNotNone(self.scanner.v)
         initial_len = len(self.scanner.ts)
-        # Satu titik liar yang melompat jauh (outlier)
+        # Single wild outlier jumping far away
         t_bad = t0 + 4 * 0.025
         x_bad = 999.0
         self.scanner.observe(t_bad, x_bad)
-        # Outlier harus ditolak dan tidak dimasukkan ke ts
+        # Outlier must be rejected and not appended to ts
         self.assertEqual(len(self.scanner.ts), initial_len)
         self.assertEqual(self.scanner.rej, 1)
 
@@ -415,16 +415,16 @@ class TestFairyFireAndActuationTiming(unittest.TestCase):
         self.assertAlmostEqual(rod_key_lead(-700, gap, gap), base_lead - 0.500, places=5)
 
     def test_fire_missed_window(self):
-        # Target kedatangan t_arr di masa lalu -> missed (done = 3)
+        # Arrival target t_arr in the past -> missed (done = 3)
         self.scanner.ts = [100.0, 100.02, 100.04, 100.06]
         self.scanner.t_arr = 100.05
-        now = 100.20  # Jauh melebihi T + 0.03
+        now = 100.20  # Well past T + 0.03
         self.scanner.fire(now, key_ms=0)
         self.assertEqual(self.scanner.done, 3)
         self.assertFalse(self.scanner.fire_space)
 
     def test_fire_waiting_window(self):
-        # Target kedatangan masih jauh di masa depan -> tunggu (done = 0)
+        # Arrival target still far in the future -> waiting (done = 0)
         self.scanner.ts = [100.0, 100.02, 100.04, 100.06]
         self.scanner.t_arr = 101.50
         self.scanner.obs_t = 100.10
@@ -434,7 +434,7 @@ class TestFairyFireAndActuationTiming(unittest.TestCase):
         self.assertFalse(self.scanner.fire_space)
 
     def test_fire_actuation_triggered(self):
-        # Target kedatangan tepat di jendela aktuasi (T - now <= gap)
+        # Arrival target right inside actuation window (T - now <= gap)
         self.scanner.ts = [100.0, 100.02, 100.04, 100.06]
         lead = rod_key_lead(0, self.scanner.gap, self.scanner.fd)
         now = 100.50
@@ -478,7 +478,7 @@ class TestFairyController(unittest.TestCase):
         self.assertTrue(self.ctrl.space_held)
         self.assertIn(('press', Key.shift), self.kb_mock.history)
 
-        # Ubah key ke space saat shift sedang held -> harus release shift dulu
+        # Switch key to space while shift is held -> must release shift first
         self.ctrl.set_key("space")
         self.assertFalse(self.ctrl.space_held)
         self.assertIn(('release', Key.shift), self.kb_mock.history)
@@ -495,21 +495,21 @@ class TestFairyController(unittest.TestCase):
             "fire_key": False,
             "fire_space": False
         }
-        # Frame 1: timing pas, key ditekan
+        # Frame 1: exact timing match, key pressed
         self.ctrl.update(info, now=100.0)
         self.assertEqual(self.ctrl.press_count, 1)
         self.assertTrue(self.ctrl.space_held)
 
-        # Frame 2: 16ms kemudian, key masih ditahan, tidak boleh double press
+        # Frame 2: 16ms later, key stays held, must not double press
         self.ctrl.update(info, now=100.016)
         self.assertEqual(self.ctrl.press_count, 1)
         self.assertTrue(self.ctrl.space_held)
 
-        # Frame 3: 32ms kemudian
+        # Frame 3: 32ms later
         self.ctrl.update(info, now=100.032)
         self.assertEqual(self.ctrl.press_count, 1)
 
-        # Frame 4: 55ms kemudian, holding duration 50ms habis -> tick melepas
+        # Frame 4: 55ms later, 50ms hold expires -> tick releases key
         self.ctrl.update(info, now=100.055)
         self.assertEqual(self.ctrl.press_count, 1)
         self.assertFalse(self.ctrl.space_held)
@@ -534,12 +534,12 @@ class TestFairyController(unittest.TestCase):
     def test_tick_releases_after_duration(self):
         now = 10.0
         self.ctrl.press_space(hold_duration=0.05, now=now)
-        # Tick sebelum durasi berakhir (masih ditahan)
+        # Tick before duration ends (still held)
         self.ctrl.tick(now=10.02)
         self.assertTrue(self.ctrl.space_held)
         self.assertNotIn(('release', Key.space), self.kb_mock.history)
 
-        # Tick setelah durasi berakhir (dilepas secara non-blocking)
+        # Tick after duration expires (released non-blockingly)
         self.ctrl.tick(now=10.06)
         self.assertFalse(self.ctrl.space_held)
         self.assertIn(('release', Key.space), self.kb_mock.history)
@@ -550,19 +550,19 @@ class TestFairyController(unittest.TestCase):
         fd = 1.0 / 60.0
         lead = rod_key_lead(0, gap, fd)
 
-        # 1. Masih menunggu (t_arr jauh)
+        # 1. Still waiting (t_arr far ahead)
         t_arr_future = now + lead + 0.50
         should, code = self.ctrl.should_fire(t_arr_future, now=now, gap=gap, fd=fd, obs_t=now)
         self.assertFalse(should)
         self.assertEqual(code, 0)
 
-        # 2. Tepat saatnya tembak (T - now <= gap)
+        # 2. Time to fire (T - now <= gap)
         t_arr_hit = now + lead + 0.005
         should, code = self.ctrl.should_fire(t_arr_hit, now=now, gap=gap, fd=fd, obs_t=now)
         self.assertTrue(should)
         self.assertEqual(code, 1)
 
-        # 3. Terlewat (missed window)
+        # 3. Missed (window passed)
         t_arr_past = now + lead - 0.05
         should, code = self.ctrl.should_fire(t_arr_past, now=now, gap=gap, fd=fd, obs_t=now)
         self.assertFalse(should)
@@ -576,7 +576,7 @@ class TestFairyController(unittest.TestCase):
         self.assertTrue(self.ctrl.space_held)
         self.assertIn(('press', Key.shift), self.kb_mock.history)
 
-        # Frame berikutnya setelah 60ms
+        # Next frame after 60ms
         self.ctrl.update({}, now=20.06)
         self.assertFalse(self.ctrl.space_held)
         self.assertIn(('release', Key.shift), self.kb_mock.history)
@@ -589,7 +589,7 @@ class TestFairyController(unittest.TestCase):
         self.assertTrue(self.ctrl.space_held)
         self.assertIn(('press', Key.space), self.kb_mock.history)
 
-        # Frame berikutnya setelah 60ms
+        # Next frame after 60ms
         self.ctrl.update({}, now=30.06)
         self.assertFalse(self.ctrl.space_held)
         self.assertIn(('release', Key.space), self.kb_mock.history)
@@ -614,11 +614,11 @@ class TestBlackFairyVision(unittest.TestCase):
         self.vision = GameVision()
 
     def test_fairy_lines_edge_profiling(self):
-        # Buat strip bar sintetis (h=28, w=762)
+        # Create synthetic bar strip (h=28, w=762)
         bar_frame = np.full((28, 762, 3), 30, dtype=np.uint8)
-        # Bar putih 0xF1F1F1 pada x=200..360 (lebar 160 px, ~0.2098*1920 = 402)
+        # White bar 0xF1F1F1 at x=200..500
         bar_frame[:, 200:500] = (241, 241, 241)
-        # Ikan gelap pada x=350
+        # Dark fish at x=350
         bar_frame[:, 345:355] = (67, 75, 91)
         res = fairy_lines(bar_frame, screen_width=1920)
         self.assertIn("bar_found", res)
@@ -626,41 +626,41 @@ class TestBlackFairyVision(unittest.TestCase):
 
     def test_fairy_lines_candidate_tracking_proximity_selection(self):
         """
-        Memverifikasi bahwa jika terdapat beberapa kandidat pair tepi (misal kandidat 0 di x=100
-        dan kandidat 1 di x=300), algoritma tracking proximity secara tepat memilih kandidat
-        yang dekat dengan prev_bar_l (misal prev_bar_l=300 memilih x=300), bukan hanya kandidat 0.
+        Verify that when multiple candidate edge pairs exist (e.g., candidate 0 at x=100
+        and candidate 1 at x=300), proximity tracking picks the candidate closest to
+        prev_bar_l (e.g., prev_bar_l=300 picks x=300) rather than unconditionally picking candidate 0.
         """
         bar_frame = np.full((28, 762, 3), 30, dtype=np.uint8)
         bar_frame[:, 100:300] = 200
         bar_frame[:, 300:503] = 30
         bar_frame[:, 503:702] = 200
 
-        # Saat prev_bar_l=300: harus memilih kandidat di x=300..702
+        # When prev_bar_l=300: must pick candidate x=300..702
         res_300 = fairy_lines(bar_frame, prev_bar_l=300, prev_bar_age=0, screen_width=1920)
         self.assertTrue(res_300["bar_found"])
         self.assertEqual(res_300["bar_left"], 300)
         self.assertEqual(res_300["bar_right"], 702)
         self.assertFalse(res_300["has_cross"])
 
-        # Saat prev_bar_l=100: harus memilih kandidat di x=100..503
+        # When prev_bar_l=100: must pick candidate x=100..503
         res_100 = fairy_lines(bar_frame, prev_bar_l=100, prev_bar_age=0, screen_width=1920)
         self.assertTrue(res_100["bar_found"])
         self.assertEqual(res_100["bar_left"], 100)
         self.assertEqual(res_100["bar_right"], 503)
         self.assertFalse(res_100["has_cross"])
 
-        # Saat prev_bar_l=500: tidak ada kandidat dalam radius 25px, harus return bar_found=False
+        # When prev_bar_l=500: no candidate within 25px radius -> return bar_found=False
         res_500 = fairy_lines(bar_frame, prev_bar_l=500, prev_bar_age=0, screen_width=1920)
         self.assertFalse(res_500["bar_found"])
         self.assertEqual(res_500["bar_left"], -1)
 
     def test_detect_black_fairy_full_pipeline(self):
-        # Frame bar minigame (strip bar)
+        # Minigame bar strip frame
         bar_frame = np.full((46, 762, 3), 30, dtype=np.uint8)
-        bar_frame[18:46, 250:450] = (241, 241, 241)  # Bar putih
-        bar_frame[18:46, 320:330] = (67, 75, 91)     # Ikan gelap
+        bar_frame[18:46, 250:450] = (241, 241, 241)  # White bar
+        bar_frame[18:46, 320:330] = (67, 75, 91)     # Dark fish
 
-        # Frame note area di atas bar dengan needle
+        # Upper note-area frame containing needle
         note_frame = make_fairy_note_frame(hole_y=129, needle_x=220, needle_y=81)
 
         scanner = FairyScanner(1920, 1080)
@@ -679,7 +679,7 @@ class TestBlackFairyVision(unittest.TestCase):
         self.assertIn("fire_key", info)
 
     def test_detect_black_fairy_fallback_no_note_frame(self):
-        # Hanya frame bar tanpa note_frame
+        # Bar frame only without note_frame
         bar_frame = np.full((46, 762, 3), 30, dtype=np.uint8)
         bar_frame[18:46, 250:450] = (241, 241, 241)
         bar_frame[18:46, 320:330] = (67, 75, 91)
@@ -702,7 +702,7 @@ class TestBlackFairyVision(unittest.TestCase):
         self.assertIsNone(gv.last_fairy_bar_w)
         self.assertEqual(gv.last_fairy_bar_age, 0)
 
-        # Simulasikan minigame aktif (bar ditemukan)
+        # Simulate active minigame (bar found)
         bar_frame = np.full((46, 762, 3), 30, dtype=np.uint8)
         bar_frame[18:46, 250:450] = (241, 241, 241)
         bar_frame[18:46, 320:330] = (67, 75, 91)
@@ -717,34 +717,34 @@ class TestBlackFairyVision(unittest.TestCase):
         self.assertIsNone(gv.last_fairy_bar_w)
         self.assertEqual(gv.last_fairy_bar_age, 0)
 
-        # Set manual state dan uji increment age jika bar hilang tapi needle aktif
+        # Manually set state and test age increment when bar drops
         gv.last_fairy_bar_l = 250
         gv.last_fairy_bar_w = 200
         gv.last_fairy_bar_age = 0
 
         empty_bar = np.full((46, 762, 3), 10, dtype=np.uint8)
 
-        # Frame 1: bar hilang, age naik jadi 1, coasting aktif (bar_found=True)
+        # Frame 1: bar missing, age becomes 1, coasting active (bar_found=True)
         info_miss1 = gv.detect_black_fairy(empty_bar)
         self.assertTrue(info_miss1["bar_found"])
         self.assertEqual(gv.last_fairy_bar_l, 250)
         self.assertEqual(gv.last_fairy_bar_age, 1)
 
-        # Frame 2-5: age naik hingga 5 dan coasting tetap aktif (bar_found=True)
+        # Frames 2-5: age increments to 5 and coasting remains active (bar_found=True)
         for expected_age in range(2, 6):
             info = gv.detect_black_fairy(empty_bar)
             self.assertTrue(info["bar_found"])
             self.assertEqual(gv.last_fairy_bar_l, 250)
             self.assertEqual(gv.last_fairy_bar_age, expected_age)
 
-        # Frame 6-12: age naik hingga 12, coasting bar_found berakhir (False) tapi last_fairy_bar_l tetap dipertahankan
+        # Frames 6-12: age increments to 12, coasting bar_found ends (False) while last_fairy_bar_l stays cached
         for expected_age in range(6, 13):
             info = gv.detect_black_fairy(empty_bar)
             self.assertFalse(info["bar_found"])
             self.assertEqual(gv.last_fairy_bar_l, 250)
             self.assertEqual(gv.last_fairy_bar_age, expected_age)
 
-        # Frame 13: age > 12, last_fairy_bar_l dibersihkan jadi None (melebihi grace period 12 frame)
+        # Frame 13: age > 12, last_fairy_bar_l cleared to None (exceeded 12-frame grace period)
         gv.detect_black_fairy(empty_bar)
         self.assertGreater(gv.last_fairy_bar_age, 12)
         self.assertIsNone(gv.last_fairy_bar_l)
@@ -775,7 +775,7 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
             sys.argv = old_argv
 
     def test_gui_combo_dropdown_and_group_visibility(self):
-        # Uji import dan instantiasi komponen GUI PyQt5 (headless/offscreen)
+        # Test PyQt5 GUI component import and instantiation (headless/offscreen)
         from PyQt5.QtWidgets import QApplication
         orig_w, orig_h, orig_wx, orig_wy = config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y
         app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
@@ -785,12 +785,12 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
         try:
             win.show()
 
-            # Pastikan opsi Black Fairy tersedia di dropdown
+            # Ensure Black Fairy option is available in dropdown
             combo_items = [win.combo_rod.itemText(i) for i in range(win.combo_rod.count())]
             fairy_items = [item for item in combo_items if "Black Fairy" in item]
             self.assertTrue(len(fairy_items) > 0)
 
-            # Ubah dropdown ke Black Fairy
+            # Switch dropdown to Black Fairy
             idx = combo_items.index(fairy_items[0])
             win.combo_rod.setCurrentIndex(idx)
             self.assertEqual(win.worker.special_rod, "Black Fairy")
@@ -798,12 +798,12 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
             self.assertFalse(win.bellona_group.isVisible())
             self.assertFalse(win.tryhard_group.isVisible())
 
-            # Ubah spinbox key_ms dan cek update config
+            # Change key_ms spinbox and check config update
             win.spin_fairy_key_ms.setValue(45)
             self.assertEqual(config.FAIRY_KEY_MS, 45)
             self.assertEqual(win.worker.fairy_ctrl.key_ms, 45)
 
-            # Ubah ability key dropdown ke Space dan Shift
+            # Switch ability key dropdown to Space and Shift
             self.assertTrue(hasattr(win, 'combo_fairy_key'))
             win.combo_fairy_key.setCurrentText("Space")
             self.assertEqual(config.FAIRY_KEY, "space")
@@ -815,7 +815,7 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
             self.assertEqual(win.worker.fairy_ctrl.key_name, "shift")
             self.assertEqual(win.worker.fairy_ctrl.ability_key, Key.shift)
 
-            # Ubah kembali ke Bellona
+            # Switch back to Bellona
             win.combo_rod.setCurrentIndex(2)
             self.assertFalse(win.fairy_group.isVisible())
         finally:
@@ -859,7 +859,7 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
             sys.argv = old_argv
 
     def test_controller_update_monotonic_clock_without_now(self):
-        # Memastikan tidak ada clock mismatch antara time.perf_counter() dan FairyController.update
+        # Ensure no clock mismatch between time.perf_counter() and FairyController.update
         now_perf = time.perf_counter()
         lead = rod_key_lead(0, 1.0 / 60.0, 1.0 / 60.0)
         info = {
@@ -894,7 +894,7 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
         self.assertIn(('press', Key.shift), kb_mock.history)
 
     def test_step_null_seen_t_safety(self):
-        # Mencegah crash TypeError ketika state scanner diubah secara manual tanpa seen_t
+        # Prevent TypeError crash when scanner state is manually modified without seen_t
         scanner = FairyScanner(1920, 1080)
         scanner.on = True
         scanner.sy = 129.0
@@ -906,20 +906,20 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
 
     def test_rod_gap_add_clamping(self):
         scanner = FairyScanner(1920, 1080)
-        # Nilai sangat kecil harus di-clamp ke minimal 0.004s
+        # Tiny values must clamp to min 0.004s
         scanner.gaps = [0.003]
         gap_min = scanner.rod_gap_add(0.003)
         self.assertGreaterEqual(gap_min, 0.004)
 
-        # Nilai sangat besar harus di-clamp ke maksimal 0.12s
+        # Very large values must clamp to max 0.12s
         scanner.gaps = [0.20]
         gap_max = scanner.rod_gap_add(0.20)
         self.assertLessEqual(gap_max, 0.12)
 
     def test_fairy_lines_single_border_and_prev_tracking(self):
-        # Uji single-edge detection saat bar menyentuh batas layar
+        # Test single-edge detection when bar touches screen bound
         bar_frame = np.full((28, 762, 3), 30, dtype=np.uint8)
-        # Bar menyentuh sisi kiri (0..350)
+        # Bar touches left screen bound (0..350)
         bar_frame[:, 0:350] = (241, 241, 241)
         res = fairy_lines(bar_frame, prev_bar_l=0, prev_bar_w=350, screen_width=1920)
         self.assertIn("bar_found", res)
@@ -931,20 +931,20 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
         lead_plus50 = rod_key_lead(50, gap, fd)
         lead_minus50 = rod_key_lead(-50, gap, fd)
 
-        # +50ms harus memajukan lead sebesar 0.050 detik
+        # +50ms must advance lead by 0.050s
         self.assertAlmostEqual(lead_plus50 - lead_0, 0.050, places=4)
-        # -50ms harus memundurkan lead sebesar 0.050 detik
+        # -50ms must delay lead by 0.050s
         self.assertAlmostEqual(lead_0 - lead_minus50, 0.050, places=4)
 
     def test_scanner_custom_resolution(self):
-        # Uji scanner pada resolusi 1280x720
+        # Test scanner at 1280x720 resolution
         scanner_720 = FairyScanner(1280, 720)
         self.assertTrue(scanner_720.ready)
         self.assertAlmostEqual(scanner_720.scale, 0.5, places=4)
         self.assertEqual(scanner_720.fairy_ox, int(round(1280 / 3.3160)))
 
     def test_step_and_detect_fields_contract(self):
-        # Memastikan seluruh kontrak field (gap, fd, obs_t, target_x) terpenuhi
+        # Ensure all required output contract fields (gap, fd, obs_t, target_x) exist
         bar_frame = np.full((46, 762, 3), 30, dtype=np.uint8)
         note_frame = make_fairy_note_frame(hole_y=129)
         scanner = FairyScanner(1920, 1080)
@@ -958,8 +958,8 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
 
 class TestBlackFairyRealScreenshots(unittest.TestCase):
     """
-    Unit test validasi algoritma Black Fairy langsung terhadap screenshot asli minigame
-    Roblox Fisch (uploaded_media_0 dan uploaded_media_1).
+    Unit tests validating the Black Fairy algorithm against real Roblox Fisch
+    minigame screenshots (uploaded_media_0 and uploaded_media_1).
     """
     def setUp(self):
         self.img0_path = "/home/df/.gemini/antigravity-cli/brain/007f3528-5751-4ca5-8d19-743e8843c151/.user_uploaded/uploaded_media_0_1795396894342.jpg"
@@ -968,9 +968,9 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
         self.img_caught_path = "/home/df/.gemini/antigravity-cli/brain/007f3528-5751-4ca5-8d19-743e8843c151/.user_uploaded/uploaded_media_1795480809858.jpg"
 
     def test_real_screenshot_active_minigame_detect_black_fairy(self):
-        """Memverifikasi deteksi minigame aktif pada screenshot nyata (uploaded_media_0)."""
+        """Verify active minigame detection on a real screenshot (uploaded_media_0)."""
         if not os.path.exists(self.img0_path):
-            self.skipTest("Screenshot asli uploaded_media_0 tidak ditemukan di path")
+            self.skipTest("Original screenshot uploaded_media_0 not found at path")
 
         img0 = cv2.imread(self.img0_path)
         img0_rgb = cv2.cvtColor(img0, cv2.COLOR_BGR2RGB)
@@ -981,22 +981,22 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
 
         scanner = FairyScanner(1920, 1080, 0)
         info = detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop, fairy_scanner=scanner)
-        self.assertTrue(info["active"], "Minigame harus terdeteksi aktif pada screenshot minigame nyata")
-        self.assertTrue(info["bar_found"], "Bar pemain harus terdeteksi pada screenshot minigame nyata")
-        self.assertEqual(info["bar_left"], 9, "Posisi kiri bar harus 9")
-        self.assertEqual(info["bar_right"], 381, "Posisi kanan bar harus 381")
-        self.assertTrue(info["fish_found"], "Ikan harus terdeteksi pada screenshot minigame nyata")
+        self.assertTrue(info["active"], "Minigame must be detected active on real minigame screenshot")
+        self.assertTrue(info["bar_found"], "Player bar must be detected on real minigame screenshot")
+        self.assertEqual(info["bar_left"], 9, "bar_left must be 9")
+        self.assertEqual(info["bar_right"], 381, "bar_right must be 381")
+        self.assertTrue(info["fish_found"], "Fish must be detected on real minigame screenshot")
         self.assertGreaterEqual(info["fish_x"], 0)
 
     def test_real_screenshot_caught_notification_inactive_detect_black_fairy(self):
         """
-        Memverifikasi bahwa pada screenshot notifikasi tangkapan ikan (uploaded_media_1795480809858.jpg),
-        minigame Black Fairy TIDAK terdeteksi aktif:
+        Verify that on a catch notification screenshot (uploaded_media_1795480809858.jpg),
+        Black Fairy minigame is NOT detected as active:
         active=False, bar_found=False, fish_found=False, bar_left=-1, bar_right=-1
-        baik saat prev_bar_l=None maupun saat prev_bar_l=9.
+        for both prev_bar_l=None and prev_bar_l=9.
         """
         if not os.path.exists(self.img_caught_path):
-            self.skipTest("Screenshot tangkapan uploaded_media_1795480809858.jpg tidak ditemukan di path")
+            self.skipTest("Catch screenshot uploaded_media_1795480809858.jpg not found at path")
 
         img_caught = cv2.imread(self.img_caught_path)
         img_caught_rgb = cv2.cvtColor(img_caught, cv2.COLOR_BGR2RGB)
@@ -1007,23 +1007,23 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
 
         scanner = FairyScanner(1920, 1080, 0)
 
-        # Uji 1: Dengan prev_bar_l=None
+        # Test 1: With prev_bar_l=None
         info1 = detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop, fairy_scanner=scanner, prev_bar_l=None)
-        self.assertFalse(info1["active"], "active harus False pada screenshot notifikasi tangkapan (prev_bar_l=None)")
-        self.assertFalse(info1["bar_found"], "bar_found harus False pada screenshot notifikasi tangkapan (prev_bar_l=None)")
-        self.assertFalse(info1["fish_found"], "fish_found harus False pada screenshot notifikasi tangkapan (prev_bar_l=None)")
-        self.assertEqual(info1["bar_left"], -1, "bar_left harus -1 (prev_bar_l=None)")
-        self.assertEqual(info1["bar_right"], -1, "bar_right harus -1 (prev_bar_l=None)")
+        self.assertFalse(info1["active"], "active must be False on catch notification screenshot (prev_bar_l=None)")
+        self.assertFalse(info1["bar_found"], "bar_found must be False on catch notification screenshot (prev_bar_l=None)")
+        self.assertFalse(info1["fish_found"], "fish_found must be False on catch notification screenshot (prev_bar_l=None)")
+        self.assertEqual(info1["bar_left"], -1, "bar_left must be -1 (prev_bar_l=None)")
+        self.assertEqual(info1["bar_right"], -1, "bar_right must be -1 (prev_bar_l=None)")
 
-        # Uji 2: Dengan prev_bar_l=9 (posisi bar dari minigame aktif sebelumnya)
+        # Test 2: With prev_bar_l=9 (bar position from previous active minigame)
         info2 = detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop, fairy_scanner=scanner, prev_bar_l=9)
-        self.assertFalse(info2["active"], "active harus False pada screenshot notifikasi tangkapan saat prev_bar_l=9")
-        self.assertFalse(info2["bar_found"], "bar_found harus False pada screenshot notifikasi tangkapan saat prev_bar_l=9")
-        self.assertFalse(info2["fish_found"], "fish_found harus False pada screenshot notifikasi tangkapan saat prev_bar_l=9")
-        self.assertEqual(info2["bar_left"], -1, "bar_left harus -1 saat prev_bar_l=9")
-        self.assertEqual(info2["bar_right"], -1, "bar_right harus -1 saat prev_bar_l=9")
+        self.assertFalse(info2["active"], "active must be False on catch notification screenshot when prev_bar_l=9")
+        self.assertFalse(info2["bar_found"], "bar_found must be False on catch notification screenshot when prev_bar_l=9")
+        self.assertFalse(info2["fish_found"], "fish_found must be False on catch notification screenshot when prev_bar_l=9")
+        self.assertEqual(info2["bar_left"], -1, "bar_left must be -1 when prev_bar_l=9")
+        self.assertEqual(info2["bar_right"], -1, "bar_right must be -1 when prev_bar_l=9")
 
-        # Uji 2b: Dengan prev_bar_l=9 dan prev_bar_age=0 secara eksplisit
+        # Test 2b: With prev_bar_l=9 and explicit prev_bar_age=0
         info2_age0 = detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop, fairy_scanner=scanner, prev_bar_l=9, prev_bar_age=0)
         self.assertFalse(info2_age0["active"])
         self.assertFalse(info2_age0["bar_found"])
@@ -1031,7 +1031,7 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
         self.assertEqual(info2_age0["bar_left"], -1)
         self.assertEqual(info2_age0["bar_right"], -1)
 
-        # Uji 3: Melalui fairy_lines langsung dengan prev_bar_l=None dan prev_bar_l=9
+        # Test 3: Via fairy_lines directly with prev_bar_l=None and prev_bar_l=9
         bar_strip = bar_crop[18:46]
         res_fl_none = fairy_lines(bar_strip, prev_bar_l=None)
         self.assertFalse(res_fl_none["bar_found"])
@@ -1051,8 +1051,8 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
         self.assertEqual(res_fl_9_age0["bar_left"], -1)
         self.assertEqual(res_fl_9_age0["bar_right"], -1)
 
-        # Uji 3b: Edge case saat minigame berakhir di dekat false edge (prev_bar_l=270).
-        # Karena tidak ada cross marker, tracking tanpa cross akan menaikkan age dan kadaluarsa setelah 12 frame.
+        # Test 3b: Edge case when minigame ends near a false edge (prev_bar_l=270).
+        # Without a cross marker, cross-less tracking increments age and expires after 12 frames.
         gv_edge = GameVision()
         gv_edge.last_fairy_bar_l = 270
         gv_edge.last_fairy_bar_w = 402
@@ -1061,13 +1061,13 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
             gv_edge.detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop)
         self.assertGreater(gv_edge.last_fairy_bar_age, 12)
         self.assertIsNone(gv_edge.last_fairy_bar_l)
-        # Frame berikutnya tidak lagi melacak dan harus False
+        # Subsequent frame stops tracking and returns False
         info_expired = gv_edge.detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop)
         self.assertFalse(info_expired["active"])
         self.assertFalse(info_expired["bar_found"])
         self.assertEqual(info_expired["bar_left"], -1)
 
-        # Uji 4: Melalui GameVision stateful tracking transition (aktif -> notifikasi)
+        # Test 4: Stateful GameVision tracking transition (active -> catch notification)
         gv = GameVision()
         if os.path.exists(self.img0_path):
             img0 = cv2.imread(self.img0_path)
@@ -1082,20 +1082,20 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
             self.assertEqual(gv.last_fairy_bar_l, 9)
             self.assertEqual(gv.last_fairy_bar_age, 0)
 
-            # Transisi langsung ke notifikasi tangkapan: frame 1 masih ter-cover coasting <= 5 frame
+            # Immediate transition to catch notification: frame 1 remains covered by <=5 frame coasting
             info_caught_gv = gv.detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop)
             self.assertTrue(info_caught_gv["active"])
             self.assertTrue(info_caught_gv["bar_found"])
             self.assertEqual(gv.last_fairy_bar_age, 1)
 
-            # Setelah 5 frame tambahan (total age > 5), coasting bar berakhir
+            # After 5 additional frames (total age > 5), bar coasting ends
             for _ in range(5):
                 gv.detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop)
             info_post_coast = gv.detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop)
             self.assertFalse(info_post_coast["active"])
             self.assertFalse(info_post_coast["bar_found"])
 
-            # Setelah frame berikutnya (age > 12), last_fairy_bar_l dibersihkan jadi None
+            # After further frames (age > 12), last_fairy_bar_l clears to None
             for _ in range(7):
                 gv.detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop)
             self.assertGreater(gv.last_fairy_bar_age, 12)
@@ -1103,13 +1103,13 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
 
     def test_real_screenshot_post_game_inactive_detect_black_fairy(self):
         """
-        Memverifikasi bahwa pada screenshot post-game (uploaded_media_1795407933303),
-        minigame TIDAK terdeteksi aktif (active=False, bar_found=False, fish_found=False)
-        baik saat prev_fish_x=None maupun saat ada korelasi prev_fish_x=384 dari frame sebelumnya,
-        sehingga FischFlow tidak terjebak dalam minigame_loop.
+        Verify that on a post-game screenshot (uploaded_media_1795407933303),
+        minigame is NOT detected as active (active=False, bar_found=False, fish_found=False)
+        for both prev_fish_x=None and lingering prev_fish_x=384 from the previous frame,
+        preventing FischFlow from getting stuck inside minigame_loop.
         """
         if not os.path.exists(self.img_post_path):
-            self.skipTest("Screenshot post-game uploaded_media_1795407933303 tidak ditemukan di path")
+            self.skipTest("Post-game screenshot uploaded_media_1795407933303 not found at path")
 
         img_post = cv2.imread(self.img_post_path)
         img_post_rgb = cv2.cvtColor(img_post, cv2.COLOR_BGR2RGB)
@@ -1119,26 +1119,26 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
         fairy_crop = img_post_rgb[fairy_mon['top']:fairy_mon['top'] + fairy_mon['height'], fairy_mon['left']:fairy_mon['left'] + fairy_mon['width']]
 
         scanner = FairyScanner(1920, 1080, 0)
-        # Uji 1: Tanpa prev_fish_x
+        # Test 1: Without prev_fish_x
         info1 = detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop, fairy_scanner=scanner)
-        self.assertFalse(info1["active"], "Minigame TIDAK boleh aktif pada screenshot post-game (prev_fish_x=None)")
-        self.assertFalse(info1["bar_found"], "Bar pemain TIDAK boleh ditemukan pada screenshot post-game")
-        self.assertFalse(info1["fish_found"], "Ikan TIDAK boleh terdeteksi pada tekstur background dermaga")
+        self.assertFalse(info1["active"], "Minigame must NOT be active on post-game screenshot (prev_fish_x=None)")
+        self.assertFalse(info1["bar_found"], "Player bar must NOT be found on post-game screenshot")
+        self.assertFalse(info1["fish_found"], "Fish must NOT be detected on dock background texture")
         self.assertEqual(info1["fish_x"], -1)
         self.assertEqual(info1["bar_center"], -1)
 
-        # Uji 2: Dengan prev_fish_x=384 (posisi ikan dari frame terakhir saat minigame selesai)
+        # Test 2: With prev_fish_x=384 (fish position from final active minigame frame)
         info2 = detect_black_fairy(bar_crop, note_frame_rgb=fairy_crop, fairy_scanner=scanner, prev_fish_x=384)
-        self.assertFalse(info2["active"], "Minigame TIDAK boleh aktif saat prev_fish_x=384")
-        self.assertFalse(info2["bar_found"], "Bar pemain TIDAK boleh ditemukan saat prev_fish_x=384")
-        self.assertFalse(info2["fish_found"], "Ikan TIDAK boleh mengunci garis kayu dermaga x=384")
+        self.assertFalse(info2["active"], "Minigame must NOT be active with prev_fish_x=384")
+        self.assertFalse(info2["bar_found"], "Player bar must NOT be found with prev_fish_x=384")
+        self.assertFalse(info2["fish_found"], "Fish must NOT lock onto dock wood plank at x=384")
         self.assertEqual(info2["fish_x"], -1)
         self.assertEqual(info2["bar_center"], -1)
 
     def test_real_screenshot_post_game_fairy_lines_no_false_fish(self):
-        """Memverifikasi fairy_lines tidak mengklaim fish_found saat bar_found False bahkan jika prev_fish_x=384."""
+        """Verify fairy_lines does not claim fish_found when bar_found is False even with prev_fish_x=384."""
         if not os.path.exists(self.img_post_path):
-            self.skipTest("Screenshot post-game uploaded_media_1795407933303 tidak ditemukan di path")
+            self.skipTest("Post-game screenshot uploaded_media_1795407933303 not found at path")
 
         img_post = cv2.imread(self.img_post_path)
         img_post_rgb = cv2.cvtColor(img_post, cv2.COLOR_BGR2RGB)
@@ -1148,17 +1148,17 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
 
         for pfx in [None, 384, 400, 413]:
             res = fairy_lines(bar_strip, prev_bar_l=None, prev_bar_w=None, prev_fish_x=pfx, screen_width=1920)
-            self.assertFalse(res["bar_found"], f"bar_found harus False untuk pfx={pfx}")
-            self.assertFalse(res["fish_found"], f"fish_found harus False untuk pfx={pfx}")
-            self.assertEqual(res["fish_x"], -1, f"fish_x harus -1 untuk pfx={pfx}")
+            self.assertFalse(res["bar_found"], f"bar_found must be False for pfx={pfx}")
+            self.assertFalse(res["fish_found"], f"fish_found must be False for pfx={pfx}")
+            self.assertEqual(res["fish_x"], -1, f"fish_x must be -1 for pfx={pfx}")
 
     def test_real_screenshot_knife_and_star_detection(self):
         if not os.path.exists(self.img0_path):
-            self.skipTest("Screenshot asli uploaded_media_0 tidak ditemukan di path")
+            self.skipTest("Original screenshot uploaded_media_0 not found at path")
 
         img0 = cv2.imread(self.img0_path)
         img0_rgb = cv2.cvtColor(img0, cv2.COLOR_BGR2RGB)
-        # Crop region sesuai koordinat MONITOR_FAIRY_REGION (top: 491, left: 579, w: 762, h: 419)
+        # Crop region matching MONITOR_FAIRY_REGION (top: 491, left: 579, w: 762, h: 419)
         top = config.MONITOR_FAIRY_REGION["top"]
         left = config.MONITOR_FAIRY_REGION["left"]
         w = config.MONITOR_FAIRY_REGION["width"]
@@ -1167,36 +1167,36 @@ class TestBlackFairyRealScreenshots(unittest.TestCase):
 
         scanner = FairyScanner(1920, 1080)
         found, hc, hl = scanner.fairy_hole(fairy_crop)
-        self.assertTrue(found, "fairy_hole harus mendeteksi star cutout pada screenshot asli")
+        self.assertTrue(found, "fairy_hole must detect star cutout on real screenshot")
         self.assertAlmostEqual(hc, 127.0, delta=3.0)
-        self.assertTrue(22.5 <= hl <= 33.0, f"Tinggi lubang hl={hl} harus dalam rentang valid 1080p")
+        self.assertTrue(22.5 <= hl <= 33.0, f"Hole height hl={hl} must be in valid 1080p range")
 
-        # Uji border maroon dan ketebalan
-        self.assertTrue(scanner.has_maroon_border(fairy_crop, hc), "Star cutout harus memiliki border maroon")
-        self.assertTrue(scanner.fairy_wide(fairy_crop, hc), "fairy_wide harus valid pada crop asli")
+        # Test maroon border and width
+        self.assertTrue(scanner.has_maroon_border(fairy_crop, hc), "Star cutout must have a maroon border")
+        self.assertTrue(scanner.fairy_wide(fairy_crop, hc), "fairy_wide must pass on real crop")
 
-        # Uji deteksi needle cap
+        # Test needle cap detection
         scanner.fairy_rows(hc, fairy_crop.shape[0])
         got, cx = scanner.fairy_cap(fairy_crop, scanner.fairy_xa, scanner.fairy_xb)
-        self.assertTrue(got, "fairy_cap harus menemukan green cap needle pada crop asli")
+        self.assertTrue(got, "fairy_cap must locate green needle cap on real crop")
         self.assertAlmostEqual(cx, 415.17, delta=3.0)
 
     def test_real_screenshot_star_closeup_maroon_border(self):
         if not os.path.exists(self.img1_path):
-            self.skipTest("Screenshot asli uploaded_media_1 tidak ditemukan di path")
+            self.skipTest("Original screenshot uploaded_media_1 not found at path")
 
         img1 = cv2.imread(self.img1_path)
         img1_rgb = cv2.cvtColor(img1, cv2.COLOR_BGR2RGB)
         scanner = FairyScanner(1920, 1080)
-        # Pada close-up 69x48, pusat bintang berada di sekitar x=28, y=32
+        # In the 69x48 close-up, star center is near x=28, y=32
         has_maroon = scanner.has_maroon_border(img1_rgb, 32.0, hx=28)
-        self.assertTrue(has_maroon, "has_maroon_border harus True pada crop close-up bintang")
+        self.assertTrue(has_maroon, "has_maroon_border must be True on star close-up crop")
 
 
 class TestEndToEndNeedleTraversalAndActuation(unittest.TestCase):
     """
-    Simulasi multi-frame trajektori penuh jarum pisau Black Fairy bergerak melintasi layar
-    menuju bintang tengah, memicu aktuasi Shift / Space tepat waktu.
+    Multi-frame simulation of the Black Fairy knife needle traversing toward
+    the center star and triggering Shift / Space actuation on time.
     """
     def test_end_to_end_needle_movement_and_shift_actuation(self):
         scanner = FairyScanner(1920, 1080)
@@ -1209,15 +1209,15 @@ class TestEndToEndNeedleTraversalAndActuation(unittest.TestCase):
         dt = 1.0 / fps
         t = 100.0
 
-        # 1. Warm-up scanner selama 20 frame agar status scanner.on terkunci
+        # 1. Warm up scanner for 20 frames so scanner.on locks active
         for _ in range(20):
             t += dt
             f = make_fairy_note_frame(needle_x=None)
             scanner.step(f, t=t)
 
-        self.assertTrue(scanner.on, "Scanner harus aktif setelah warm-up")
+        self.assertTrue(scanner.on, "Scanner must be active after warm-up")
 
-        # 2. Needle bergerak dari start_x ke arah star_x (380.5)
+        # 2. Needle moves from start_x toward star_x (380.5)
         curr_x = start_x
         fired_step = None
         for step in range(30):
@@ -1229,16 +1229,16 @@ class TestEndToEndNeedleTraversalAndActuation(unittest.TestCase):
             if ctrl.press_count > 0 and fired_step is None:
                 fired_step = step
 
-        self.assertIsNotNone(fired_step, "Kemampuan harus ditembak saat jarum mendekati bintang")
-        self.assertEqual(ctrl.press_count, 1, "Tidak boleh terjadi double actuation")
+        self.assertIsNotNone(fired_step, "Ability key must fire when needle nears the star")
+        self.assertEqual(ctrl.press_count, 1, "Must not double-actuate")
         self.assertEqual(ctrl.ability_key, Key.shift)
 
-        # 3. Lanjutkan frame untuk non-blocking release via tick
+        # 3. Step remaining frames for non-blocking release via tick
         for _ in range(10):
             t += dt
             ctrl.tick(now=t)
 
-        self.assertFalse(ctrl.key_held, "Tombol kemampuan harus dilepas setelah durasi hold selesai")
+        self.assertFalse(ctrl.key_held, "Ability key must release once hold duration expires")
         actions = [h[0] for h in kb.history]
         self.assertEqual(actions, ["press", "release"])
         keys = [h[1] for h in kb.history]
@@ -1281,7 +1281,7 @@ class TestEndToEndNeedleTraversalAndActuation(unittest.TestCase):
 
 class TestMinigameFailsafeTimeouts(unittest.TestCase):
     """
-    Unit test untuk failsafe timeout pada minigame_loop (mencegah macro hang/macet).
+    Unit tests for failsafe timeouts in minigame_loop (prevents macro hangs).
     """
     def test_timeout_config_constants(self):
         self.assertEqual(config.MINIGAME_TIMEOUT, 50.0)
@@ -1289,14 +1289,14 @@ class TestMinigameFailsafeTimeouts(unittest.TestCase):
         self.assertEqual(config.BAR_LOST_TIMEOUT, 0.75)
 
     def test_minigame_loop_timeout_failsafe_terminates_cleanly(self):
-        """Memverifikasi bahwa minigame_loop berhenti dan return False jika melebihi MINIGAME_TIMEOUT."""
+        """Verify minigame_loop exits and returns False when exceeding MINIGAME_TIMEOUT."""
         from main import FischFlowCLI
         orig_w, orig_h, orig_wx, orig_wy = config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y
         macro = FischFlowCLI(special_rod="Black Fairy")
         macro.running = True
         macro.stop_requested = False
 
-        # Mock vision agar selalu mengembalikan active=True tetapi waktu disimulasikan melampaui timeout
+        # Mock vision to keep returning active=True while simulated time exceeds timeout
         mock_info = {
             "active": True,
             "bar_found": True,
@@ -1312,13 +1312,13 @@ class TestMinigameFailsafeTimeouts(unittest.TestCase):
 
         original_timeout = config.MINIGAME_TIMEOUT
         try:
-            # Gunakan timeout sangat singkat untuk unit test (0.05 detik)
+            # Use a very short timeout for unit testing (0.05 seconds)
             config.MINIGAME_TIMEOUT = 0.05
             t0 = time.time()
             res = macro.minigame_loop()
             elapsed = time.time() - t0
-            self.assertFalse(res, "minigame_loop harus return False saat terkena failsafe timeout")
-            self.assertLess(elapsed, 0.5, "minigame_loop harus berhenti segera setelah timeout tercapai")
+            self.assertFalse(res, "minigame_loop must return False on failsafe timeout")
+            self.assertLess(elapsed, 0.5, "minigame_loop must terminate promptly after timeout")
         finally:
             config.MINIGAME_TIMEOUT = original_timeout
             macro.stop()
@@ -1326,14 +1326,14 @@ class TestMinigameFailsafeTimeouts(unittest.TestCase):
             config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
 
     def test_minigame_loop_no_bar_timeout_terminates_cleanly(self):
-        """Memverifikasi bahwa minigame_loop berhenti jika bar tidak terdeteksi melebihi NO_BAR_TIMEOUT."""
+        """Verify minigame_loop exits when bar is undetected beyond NO_BAR_TIMEOUT."""
         from main import FischFlowCLI
         orig_w, orig_h, orig_wx, orig_wy = config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y
         macro = FischFlowCLI(special_rod="Black Fairy")
         macro.running = True
         macro.stop_requested = False
 
-        # Mock info: active=True (misal bug sebelumnya), tetapi bar_found=False
+        # Mock info: active=True (e.g. previous bug condition), but bar_found=False
         mock_info = {
             "active": True,
             "bar_found": False,
@@ -1353,7 +1353,7 @@ class TestMinigameFailsafeTimeouts(unittest.TestCase):
             t0 = time.time()
             res = macro.minigame_loop()
             elapsed = time.time() - t0
-            self.assertLess(elapsed, 0.5, "minigame_loop harus berhenti saat no-bar timeout tercapai")
+            self.assertLess(elapsed, 0.5, "minigame_loop must stop when no-bar timeout is reached")
         finally:
             config.NO_BAR_TIMEOUT = original_no_bar
             macro.stop()
@@ -1361,7 +1361,7 @@ class TestMinigameFailsafeTimeouts(unittest.TestCase):
             config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
 
     def test_gui_bot_worker_minigame_loop_timeout_failsafe(self):
-        """Memverifikasi bahwa BotWorker di gui.py mematuhi MINIGAME_TIMEOUT."""
+        """Verify BotWorker in main_window honors MINIGAME_TIMEOUT."""
         from fischflow.ui.main_window import BotWorker
         orig_w, orig_h, orig_wx, orig_wy = config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y
         worker = BotWorker()
@@ -1396,7 +1396,7 @@ class TestMinigameFailsafeTimeouts(unittest.TestCase):
             config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
 
     def test_gui_bot_worker_no_bar_timeout_failsafe(self):
-        """Memverifikasi bahwa BotWorker di gui.py mematuhi NO_BAR_TIMEOUT saat bar hilang."""
+        """Verify BotWorker honors NO_BAR_TIMEOUT when bar is missing."""
         from fischflow.ui.main_window import BotWorker
         orig_w, orig_h, orig_wx, orig_wy = config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y
         worker = BotWorker()
@@ -1423,22 +1423,22 @@ class TestMinigameFailsafeTimeouts(unittest.TestCase):
             t0 = time.time()
             worker.minigame_loop()
             elapsed = time.time() - t0
-            self.assertLess(elapsed, 0.5, "BotWorker harus berhenti saat no-bar timeout tercapai")
+            self.assertLess(elapsed, 0.5, "BotWorker must stop when no-bar timeout is reached")
         finally:
             config.NO_BAR_TIMEOUT = original_no_bar
             worker.vision.close()
             config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
 
     def test_game_vision_resets_last_fish_x_on_inactive(self):
-        """Memverifikasi GameVision membersihkan last_fish_x saat minigame tidak aktif."""
+        """Verify GameVision clears last_fish_x when minigame becomes inactive."""
         gv = GameVision()
         gv.last_fish_x = 384
 
-        # Frame kosong (inactive)
+        # Empty frame (inactive)
         empty_frame = np.zeros((46, 762, 3), dtype=np.uint8)
         res = gv.detect_black_fairy(empty_frame)
         self.assertFalse(res["active"])
-        self.assertEqual(gv.last_fish_x, -1, "last_fish_x harus direset ke -1 saat minigame tidak aktif")
+        self.assertEqual(gv.last_fish_x, -1, "last_fish_x must reset to -1 when minigame is inactive")
 
 
 class TestBlackFairyEnhancements(unittest.TestCase):
@@ -1453,7 +1453,7 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         fairy_lw_clear()
 
     def test_fairy_lw_push_and_get(self):
-        """Memverifikasi buffer history adaptif FairyLw menyimpan dan menghitung median lebar bar."""
+        """Verify adaptive FairyLw history buffer stores and computes median bar width."""
         from fischflow.vision import fairy_lw_push, fairy_lw_get, fairy_lw_clear
         fairy_lw_clear()
         self.assertIsNone(fairy_lw_get())
@@ -1464,18 +1464,18 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         fairy_lw_push(370)
         self.assertEqual(fairy_lw_get(), 372.0)
 
-        # Buffer rolling maksimum 10 elemen
+        # Rolling buffer caps at 10 items
         for w in range(380, 395):
             fairy_lw_push(w)
         self.assertGreaterEqual(fairy_lw_get(), 380.0)
 
     def test_fairy_lines_372px_bar_width_no_penalty(self):
-        """Memverifikasi bar asli Roblox Fisch (~372 px) dideteksi tanpa penalti +1000."""
+        """Verify native Roblox Fisch bar (~372 px) is detected without +1000 penalty."""
         from fischflow.vision import fairy_lines
-        # Buat strip bar sintetis dengan bar di x=50..422 (lebar 372 px)
+        # Create synthetic bar strip with bar at x=50..422 (372 px wide)
         bar_frame = np.full((28, 762, 3), 30, dtype=np.uint8)
         bar_frame[:, 50:422] = (241, 241, 241)
-        # Gambarkan cross marker di tengah bar
+        # Draw cross marker in bar center
         sc = 762 / 1016.0
         c = int(round((50 + 422) / 2.0 + 13 * sc))
         for y in [min(27, int(round(f * 28))) for f in [0.35, 0.5, 0.65, 0.8]]:
@@ -1489,19 +1489,19 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         self.assertTrue(res["has_cross"])
 
     def test_mode2_candidate_acceptance_during_tracking(self):
-        """Memverifikasi saat tracking aktif dan cross marker tertutup, kandidat Mode 2 diterima."""
+        """Verify Mode 2 candidate is accepted during active tracking when cross marker is occluded."""
         from fischflow.vision import fairy_lines
         bar_frame = np.full((28, 762, 3), 30, dtype=np.uint8)
-        # Bar 372 px tanpa cross marker di x=100..472
+        # 372 px bar without cross marker at x=100..472
         bar_frame[:, 100:472] = (241, 241, 241)
-        # Ikan gelap di x=300
+        # Dark fish at x=300
         bar_frame[:, 295:305] = (67, 75, 91)
 
-        # Tanpa tracking: tidak boleh terima tanpa cross
+        # Without tracking: must not accept without cross
         res_no_trk = fairy_lines(bar_frame, prev_bar_l=None, screen_width=1920)
         self.assertFalse(res_no_trk["bar_found"])
 
-        # Dengan tracking (prev_bar_l=102): harus terima kandidat Mode 2
+        # With tracking (prev_bar_l=102): must accept Mode 2 candidate
         res_trk = fairy_lines(bar_frame, prev_bar_l=102, prev_bar_age=1, screen_width=1920)
         self.assertTrue(res_trk["bar_found"])
         self.assertEqual(res_trk["bar_left"], 100)
@@ -1509,23 +1509,23 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         self.assertFalse(res_trk["has_cross"])
 
     def test_fish_tracking_coasts_across_brief_drops(self):
-        """Memverifikasi GameVision mempertahankan posisi ikan saat frame drop sementara (LineFishSeen)."""
+        """Verify GameVision preserves fish position across brief frame drops (LineFishSeen)."""
         gv = GameVision()
         bar_frame = np.full((46, 762, 3), 30, dtype=np.uint8)
         bar_frame[18:46, 100:472] = (241, 241, 241)
         bar_frame[18:46, 300:310] = (67, 75, 91)
 
-        # Frame 1: deteksi normal
+        # Frame 1: normal detection
         info1 = gv.detect_black_fairy(bar_frame)
         self.assertTrue(info1["active"])
         self.assertTrue(info1["fish_found"])
         self.assertGreater(info1["fish_x"], 0)
         saved_fish_x = info1["fish_x"]
 
-        # Frame 2-4: bar tetap ada tapi ikan hilang
+        # Frames 2-4: bar persists while fish disappears
         bar_no_fish = np.full((46, 762, 3), 30, dtype=np.uint8)
         bar_no_fish[18:46, 100:472] = (241, 241, 241)
-        # Tambahkan cross marker agar bar tetap terdeteksi
+        # Add cross marker so bar keeps being detected
         sc = 762 / 1016.0
         c = int(round((100 + 472) / 2.0 + 13 * sc))
         for y in [18 + int(round(f * 28)) for f in [0.35, 0.5, 0.65, 0.8]]:
@@ -1534,21 +1534,21 @@ class TestBlackFairyEnhancements(unittest.TestCase):
 
         info2 = gv.detect_black_fairy(bar_no_fish)
         self.assertTrue(info2["active"])
-        self.assertTrue(info2["fish_found"], "fish_found harus True via coasting memory pada drop ke-1")
+        self.assertTrue(info2["fish_found"], "fish_found must stay True via coasting memory on drop #1")
         self.assertEqual(info2["fish_x"], saved_fish_x)
 
         info3 = gv.detect_black_fairy(bar_no_fish)
-        self.assertTrue(info3["fish_found"], "fish_found harus True via coasting memory pada drop ke-2")
+        self.assertTrue(info3["fish_found"], "fish_found must stay True via coasting memory on drop #2")
         self.assertEqual(info3["fish_x"], saved_fish_x)
 
     def test_knife_ability_firing_with_2_frames_low_fps(self):
-        """Memverifikasi FairyScanner dapat menembak ability key bahkan hanya dengan 2-3 frame observasi."""
+        """Verify FairyScanner can fire ability key with as few as 2-3 observation frames."""
         scanner = FairyScanner(1920, 1080)
         scanner.on = True
         scanner.sy = 129.0
         scanner.t0 = 100.0
 
-        # Hanya 2 titik observasi (simulasi 30 FPS drop)
+        # Only 2 observations (30 FPS drop simulation)
         speed = 443.0 * scanner.scale
         t1 = 100.05
         x1 = 200.0
@@ -1557,10 +1557,10 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         scanner.observe(t1, x1)
         scanner.observe(t2, x2)
 
-        self.assertIsNotNone(scanner.v, "Velocity v harus diestimasi dari 2 frame")
-        self.assertIsNotNone(scanner.t_arr, "t_arr harus dihitung dari 2 frame")
+        self.assertIsNotNone(scanner.v, "Velocity v must be estimated from 2 frames")
+        self.assertIsNotNone(scanner.t_arr, "t_arr must be computed from 2 frames")
 
-        # Uji firing pada jendela aktuasi
+        # Test firing inside actuation window
         lead = scanner.rod_key_lead(0, scanner.gap, scanner.fd)
         fire_time = scanner.t_arr - lead + 0.005
         scanner.obs_t = fire_time
@@ -1569,7 +1569,7 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         self.assertTrue(scanner.fire_key)
 
     def test_dynamic_window_resolution_adaptation_1600x702(self):
-        """Memverifikasi penyesuaian resolusi dinamis untuk jendela Roblox 1600x702 (windowed mode)."""
+        """Verify dynamic resolution adaptation for a 1600x702 Roblox window (windowed mode)."""
         res = config.update_screen_resolution(1600, 702)
         self.assertEqual(config.SCREEN_WIDTH, 1600)
         self.assertEqual(config.SCREEN_HEIGHT, 702)
@@ -1584,7 +1584,7 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         self.assertEqual(config.MONITOR_FAIRY_REGION["width"], 635)
         self.assertEqual(config.MONITOR_FAIRY_REGION["height"], 360)
 
-        # Uji update GameVision
+        # Verify GameVision update
         gv = GameVision()
         gv.update_resolution(1600, 702)
         self.assertEqual(gv.monitor["left"], 483)
@@ -1593,7 +1593,7 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         self.assertEqual(gv.fairy_scanner.screen_height, 702)
 
     def test_relaxed_has_maroon_border_dim_night_lighting(self):
-        """Memverifikasi border maroon terdeteksi pada grafis rendah atau pencahayaan malam yang redup."""
+        """Verify maroon border is detected under low graphics or dim night lighting."""
         scanner = FairyScanner(1920, 1080)
         frame = np.full((419, 762, 3), 40, dtype=np.uint8)
         hx = scanner.fairy_hx
@@ -1607,38 +1607,38 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         self.assertTrue(scanner.has_maroon_border(frame, 129.0))
 
     def test_window_offset_does_not_corrupt_fairy_scanner_geometry(self):
-        """Memverifikasi WINDOW_X dan WINDOW_Y (mode windowed di koordinat tertentu) tidak menggeser scanner internal."""
+        """Verify WINDOW_X and WINDOW_Y offsets (windowed mode) do not shift internal scanner coordinates."""
         config.update_screen_resolution(1600, 702, window_x=120, window_y=60)
         scanner = FairyScanner(1600, 702)
 
-        # Koordinat lokal di dalam cropped note_frame harus independen dari window_x/y
+        # Local coordinates inside cropped note_frame must remain independent of window_x/y
         self.assertEqual(scanner.fairy_ox, 483)
         self.assertEqual(scanner.fairy_hx, 319)
         self.assertAlmostEqual(scanner.fairy_bx, 316.5, places=1)
         self.assertTrue(scanner.ready)
 
     def test_knife_fire_not_dropped_when_needle_obscured_near_star(self):
-        """Memverifikasi knife fire tidak dibatalkan saat needle cap tertutup bintang selama ~100-150ms."""
+        """Verify knife fire is not cancelled when needle cap is occluded by the star for ~100-150ms."""
         scanner = FairyScanner(1920, 1080)
         scanner.t_arr = 10.0
         scanner.v = 443.0 * scanner.scale
         scanner.ts = [9.7, 9.75, 9.8, 9.85]
         scanner.xs = [100, 150, 200, 250]
         scanner.t0 = 9.0
-        scanner.obs_t = 9.88  # 100ms sebelum waktu tembak
+        scanner.obs_t = 9.88  # 100ms before fire time
         scanner.gap = 1.0 / 30.0
         scanner.fd = 1.0 / 30.0
 
         lead = scanner.rod_key_lead(0, scanner.gap, scanner.fd)
         fire_t = scanner.t_arr - lead
 
-        # Fire pada jendela waktu target: tidak boleh diblokir oleh stale observation check
+        # Fire within target window: must not be blocked by stale observation guard
         scanner.fire(fire_t, key_ms=0)
-        self.assertTrue(scanner.fire_key, "Fire key harus aktif saat needle mencapai target")
+        self.assertTrue(scanner.fire_key, "Fire key must activate when needle reaches target")
         self.assertEqual(scanner.done, 1)
 
     def test_cli_resolution_argument_parsing(self):
-        """Memverifikasi resolve_cli_rod mengenali opsi --res 1600x702."""
+        """Verify resolve_cli_rod parses --res 1600x702 option."""
         orig_argv = sys.argv[:]
         try:
             sys.argv = ["main.py", "--fairy", "--res=1600x702"]
@@ -1652,26 +1652,26 @@ class TestBlackFairyEnhancements(unittest.TestCase):
             config.update_screen_resolution(1920, 1080)
 
     def test_white_cloud_and_ui_text_rejected_as_idle(self):
-        """Awan putih/UI teks tanpa track gelap di sekitarnya tidak boleh memicu false positive minigame."""
+        """White clouds / UI text without dark track surround must not false-trigger minigame."""
         fairy_lw_clear()
         frame = np.full((46, 762, 3), 245, dtype=np.uint8)
-        # Simulasi huruf/UI gelap kecil di tengah awan putih (memecah run putih menjadi strip >= 80px)
+        # Simulate small dark UI glyph splitting white cloud into >= 80px strips
         frame[20:42, 375:395] = (40, 40, 45)
         info = detect_black_fairy(frame, fairy_scanner=None)
         self.assertFalse(info["active"])
         self.assertFalse(info["bar_found"])
 
     def test_narrow_negative_control_bar_locked_immediately(self):
-        """Bar Black Fairy sempit (~225px, -0.1 Control) harus langsung terkunci di onset saat cross muncul di bawah."""
+        """Narrow Black Fairy bar (~225px, -0.1 Control) must lock immediately at onset when cross enters bottom."""
         fairy_lw_clear()
         try:
             frame = np.full((46, 762, 3), 25, dtype=np.uint8)
             bar_y0 = config.BAR_TOP_EXTRA
-            # Bar Black Fairy gelap selebar 225px (267..492) dengan garis tepi terang seperti di game nyata
+            # Dark 225px Black Fairy bar (267..492) with bright edge lines as in live game
             frame[bar_y0:bar_y0 + 28, 267:492] = (42, 39, 39)
             frame[bar_y0:bar_y0 + 28, 267:269] = (115, 115, 115)
             frame[bar_y0:bar_y0 + 28, 490:492] = (115, 115, 115)
-            # Cross zaitun/emas hanya sudah masuk di baris terbawah (y=22..27 lokal -> onset animasi)
+            # Olive/gold cross just entering bottom rows (y=22..27 local -> animation onset)
             sc = 762.0 / 1016.0
             cx = int(round((267 + 492) / 2.0 + 13 * sc))
             frame[bar_y0 + 22:bar_y0 + 28, cx - 8:cx + 8] = (62, 62, 32)
@@ -1685,18 +1685,18 @@ class TestBlackFairyEnhancements(unittest.TestCase):
             fairy_lw_clear()
 
     def test_right_clipped_bar_without_learned_width(self):
-        """Bar terpotong batas kanan (tanpa learned_w) tetap terkunci dan memilih ikan asli, bukan cross tengah."""
+        """Right-clipped bar (without learned_w) stays locked and selects true fish rather than center cross."""
         fairy_lw_clear()
         try:
             frame = np.full((46, 762, 3), 25, dtype=np.uint8)
             y0 = config.BAR_TOP_EXTRA
-            # Bar di kanan layar [541..761] (tepi kanan terpotong > w-3)
+            # Bar at right screen edge [541..761] (right edge clipped past w-3)
             frame[y0:y0 + 28, 541:762] = (44, 41, 40)
             frame[y0:y0 + 28, 541:544] = (85, 92, 88)
             sc = 762.0 / 1016.0
             cx = int(round((541 + 757) / 2.0 + 13 * sc))
             frame[y0 + 6:y0 + 24, cx - 10:cx + 10] = (52, 52, 24)
-            # Ikan netral berada di kiri luar bar (~327)
+            # Neutral fish outside bar on the left (~327)
             frame[y0:y0 + 28, 323:331] = (145, 145, 145)
             info = detect_black_fairy(frame, fairy_scanner=None)
             self.assertTrue(info["bar_found"])
@@ -1708,7 +1708,7 @@ class TestBlackFairyEnhancements(unittest.TestCase):
             fairy_lw_clear()
 
     def test_green_slash_wings_ignored_when_selecting_fish(self):
-        """Efek slash hijau di sekitar cross bar tidak boleh membajak target fish_x."""
+        """Green slash effects around center cross must not hijack target fish_x."""
         fairy_lw_clear()
         try:
             frame = np.full((46, 762, 3), 25, dtype=np.uint8)
@@ -1719,11 +1719,11 @@ class TestBlackFairyEnhancements(unittest.TestCase):
             sc = 762.0 / 1016.0
             cx = int(round((413 + 641) / 2.0 + 13 * sc))
             frame[y0 + 6:y0 + 24, cx - 10:cx + 10] = (52, 52, 24)
-            # Efek sayap slash hijau terang di dalam bar (455..473 dan 567..573)
+            # Bright green slash wing artifacts inside bar (455..473 and 567..573)
             frame[y0:y0 + 28, 453:457] = (120, 195, 70)
             frame[y0:y0 + 28, 471:475] = (120, 195, 70)
             frame[y0:y0 + 28, 566:574] = (140, 215, 90)
-            # Ikan asli netral di luar bar (~301)
+            # True neutral fish outside bar (~301)
             frame[y0:y0 + 28, 297:305] = (140, 140, 140)
             info = detect_black_fairy(frame, fairy_scanner=None)
             self.assertTrue(info["bar_found"])
@@ -1733,13 +1733,13 @@ class TestBlackFairyEnhancements(unittest.TestCase):
             fairy_lw_clear()
 
     def test_fairy_cap_wide_green_bg_and_fit_noisy_prefix_recovery(self):
-        """Needle tetap terdeteksi di latar kabut hijau lebar dan fit() pulih dari titik awal berisik."""
+        """Needle remains detected over wide green fog and fit() recovers from noisy initial points."""
         scanner = FairyScanner(1920, 1080)
         scanner.on = True
         scanner.sy = 127.0
         scanner.fairy_rows(127.0, 419)
 
-        # Latar hijau lebar memenuhi baris r1..r3 di seluruh lintasan pisau
+        # Wide green backdrop spanning rows r1..r3 across knife path
         frame = np.full((419, 762, 3), 100, dtype=np.uint8)
         frame[scanner.r1 - 4:scanner.r3 + 5, :] = (110, 165, 85)
         needle_x = 460
@@ -1749,7 +1749,7 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         self.assertTrue(found)
         self.assertAlmostEqual(cx, needle_x, delta=3.0)
 
-        # Uji pemulihan fit() jika titik pertama berisik namun ekor lintasan bersih
+        # Test fit() recovery when first sample is noisy while trajectory tail is clean
         speed = 443.0 * scanner.scale
         scanner.ts = [10.00, 10.06, 10.09, 10.12]
         scanner.xs = [189.5, 250.0, 250.0 + speed * 0.03, 250.0 + speed * 0.06]
@@ -1759,19 +1759,19 @@ class TestBlackFairyEnhancements(unittest.TestCase):
         self.assertIsNotNone(scanner.t_arr)
 
     def test_high_fps_60hz_repeated_frame_jitter_keeps_velocity(self):
-        """Frame game 60Hz berulang dengan jitter <1px pada loop >140 FPS tidak boleh menurunkan estimasi kecepatan."""
+        """Repeated 60Hz game frames with <1px jitter at >140 FPS must not decay velocity estimate."""
         scanner = FairyScanner(1920, 1080)
         scanner.on = True
         scanner.sy = 127.0
         speed = 443.0 * scanner.scale  # ~332.25 px/s
         t = 100.0
-        # 5 observasi bergerak normal dari kanan ke kiri menuju bx=380.5
+        # 5 observations moving normally right-to-left toward bx=380.5
         for i in range(5):
             scanner.observe(t + i * 0.020, 500.0 - speed * (i * 0.020))
         self.assertAlmostEqual(scanner.v, -speed, places=2)
         last_x = scanner.xs[-1]
         last_t = scanner.ts[-1]
-        # Simulasikan 3 loop capture (~7ms/frame) pada frame game yang sama dengan jitter 0.7px
+        # Simulate 3 capture loops (~7ms/frame) on the same game frame with 0.7px jitter
         scanner.observe(last_t + 0.007, last_x + 0.7)
         scanner.observe(last_t + 0.014, last_x - 0.5)
         scanner.observe(last_t + 0.021, last_x + 0.6)

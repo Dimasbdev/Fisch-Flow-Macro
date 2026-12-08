@@ -6,9 +6,9 @@ import numpy as np
 
 def parse_color_list(color_str):
     """
-    Mengonversi string daftar warna heksadesimal ke list tuple (R, G, B).
-    Mendukung format AHK seperti '0x9E0406, 0x37080C' atau '#9E0406; #37080C',
-    serta format tuple (R, G, B), integer 0x..., atau list of tuples.
+    Convert a hex color list string into a list of (R, G, B) tuples.
+    Supports AHK formats such as '0x9E0406, 0x37080C' or '#9E0406; #37080C',
+    as well as (R, G, B) tuples, 0x... integers, or lists of tuples.
     """
     if not color_str:
         return []
@@ -58,8 +58,8 @@ def parse_color_list(color_str):
 
 def rod_cap(bar_rgb, track_rgbs, tol):
     """
-    Adaptasi RodCap() dari FischFlow:
-    Membatasi toleransi warna bar agar tidak tumpang tindih dengan warna track.
+    Adaptation of RodCap() from FischFlow:
+    Cap bar color tolerance so it does not overlap track background colors.
     """
     t = tol
     if not track_rgbs:
@@ -74,9 +74,9 @@ def rod_cap(bar_rgb, track_rgbs, tol):
 
 def find_row_runs(mask, gap=0):
     """
-    Mencari segmen horizontal berurutan (runs) dari nilai True dalam array 1D boolean,
-    menggabungkan segmen jika jarak False di antaranya <= gap.
-    Sesuai dengan fungsi TryRowRuns() / PcFind() pada FischFlow.
+    Find contiguous horizontal True segments (runs) in a 1D boolean array,
+    merging segments separated by False gaps <= gap.
+    Matches TryRowRuns() / PcFind() in FischFlow.
     """
     runs = []
     n = len(mask)
@@ -107,9 +107,8 @@ def find_row_runs(mask, gap=0):
 
 def merge_runs(runs, gap=0):
     """
-    Menggabungkan segmen (runs) yang saling tumpang tindih atau berdekatan
-    dengan selisih jarak non-matching <= gap.
-    Sesuai fungsi TryRunsMerge() di FischFlow.
+    Merge overlapping or adjacent segments (runs) with non-matching gap <= gap.
+    Matches TryRunsMerge() in FischFlow.
     """
     if not runs:
         return []
@@ -127,9 +126,9 @@ def merge_runs(runs, gap=0):
 
 def _select_best_fish_run(col_mask, frame_width, last_fish_x=-1, min_col_h=2, gap=2, max_run_w=None):
     """
-    Memilih run kolom ikan terbaik berdasarkan massa piksel vertikal dan kontinuitas
-    terhadap last_fish_x, menghindari bug np.median() yang tertarik ke noise/phantom jauh.
-    Mengembalikan koordinat X (int) atau -1 jika tidak ditemukan.
+    Select the best fish column run by vertical pixel mass and continuity with last_fish_x,
+    avoiding np.median() drift toward distant noise/phantoms.
+    Returns X coordinate (int) or -1 if not found.
     """
     if col_mask is None or len(col_mask) == 0:
         return -1
@@ -158,7 +157,7 @@ def _select_best_fish_run(col_mask, frame_width, last_fish_x=-1, min_col_h=2, ga
         if nearby:
             best = min(nearby, key=lambda r: abs(((r[0] + r[1]) / 2.0) - last_fish_x))
         else:
-            # Hanya izinkan lompatan jauh jika kandidat memiliki dukungan vertikal kuat
+            # Only allow large jumps when the candidate has strong vertical support
             strong = [
                 r for r in candidates
                 if int(np.max(col_mask[r[0]:r[1] + 1])) >= max(min_col_h, 6)
@@ -181,7 +180,7 @@ def _select_best_fish_run(col_mask, frame_width, last_fish_x=-1, min_col_h=2, ga
 
 
 def _neutral_white_mask(frame_rgb, mask_bar, max_chroma=22):
-    """Filter akromatik cepat berbasis OpenCV SIMD (~0.38ms vs ~7.5ms np.ptp)."""
+    """Fast OpenCV SIMD achromatic filter (~0.38ms vs ~7.5ms np.ptp)."""
     c0, c1, c2 = frame_rgb[:, :, 0], frame_rgb[:, :, 1], frame_rgb[:, :, 2]
     chroma = cv2.subtract(cv2.max(cv2.max(c0, c1), c2), cv2.min(cv2.min(c0, c1), c2))
     return cv2.bitwise_and(mask_bar, cv2.compare(chroma, max_chroma, cv2.CMP_LE))
@@ -190,8 +189,8 @@ def _neutral_white_mask(frame_rgb, mask_bar, max_chroma=22):
 
 def create_multi_color_mask(img_rgb, colors, tolerance):
     """
-    Membuat binary mask untuk daftar warna RGB dengan toleransi per channel (Chebyshev distance).
-    Sesuai ColorHitPx() di FischFlow: Abs(R1-R2) <= tol and Abs(G1-G2) <= tol and Abs(B1-B2) <= tol.
+    Create a binary mask for a list of RGB colors using per-channel Chebyshev distance tolerance.
+    Matches ColorHitPx() in FischFlow: Abs(R1-R2) <= tol and Abs(G1-G2) <= tol and Abs(B1-B2) <= tol.
     """
     if img_rgb is None or not hasattr(img_rgb, 'shape') or img_rgb.size == 0 or len(img_rgb.shape) < 2:
         h = img_rgb.shape[0] if (img_rgb is not None and hasattr(img_rgb, 'shape') and len(img_rgb.shape) >= 2) else 0
