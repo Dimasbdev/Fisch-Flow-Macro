@@ -66,7 +66,7 @@ class TestPinionConfig(unittest.TestCase):
 
 class TestNoteHoldZone(unittest.TestCase):
     def test_hold_zone_calculation(self):
-        # Matches AHK formula: z = w * 0.20, minimum 10
+        # Formula: z = w * 0.20, minimum 10
         self.assertEqual(note_hold_zone(100), 20.0)
         self.assertEqual(note_hold_zone(200), 40.0)
         self.assertEqual(note_hold_zone(20), 10.0)   # clamped to 10
@@ -750,7 +750,7 @@ class TestGameVisionDetectPinions(unittest.TestCase):
         self.assertAlmostEqual(cx, 305.0, delta=2.0)
 
     def test_color_format_rgb_interpretation(self):
-        # 0xB2CFFF in AHK: R=0xB2 (178), G=0xCF (207), B=0xFF (255)
+        # 0xB2CFFF: R=0xB2 (178), G=0xCF (207), B=0xFF (255)
         cols = parse_color_list("0xB2CFFF")
         self.assertEqual(len(cols), 1)
         self.assertEqual(cols[0], (178, 207, 255))
@@ -796,7 +796,7 @@ class TestGameVisionDetectPinions(unittest.TestCase):
 
     def test_scan_all_multipart_sub8px_segments_merged(self):
         # Note with 2 separate sub-8px segments (4px + 10px gap + 5px)
-        # Per AHK, must merge when gap <= 45 px and total width fits note range
+        # Must merge when gap <= 45 px and total width fits note range
         scanner = NoteScanner()
         frame = np.zeros((self.note_h, self.note_w, 3), dtype=np.uint8)
         frame[570:590, 500:504] = [178, 207, 255]

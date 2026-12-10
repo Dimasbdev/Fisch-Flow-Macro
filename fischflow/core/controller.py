@@ -405,7 +405,7 @@ class BellonaController:
 
     def set_button(self, sd, want):
         """
-        Set mouse button state for the given side (BellonaSet in AHK).
+        Set mouse button state for the given side.
         sd = 1 -> Button.left (LButton)
         sd = 2 -> Button.right (RButton)
         """
@@ -418,7 +418,7 @@ class BellonaController:
             self.down[sd] = False
 
     def release(self):
-        """Release both LButton and RButton (BellonaRelease in AHK)."""
+        """Release both LButton and RButton."""
         if self.down[1]:
             self.mouse.release(Button.left)
             self.down[1] = False
@@ -428,7 +428,7 @@ class BellonaController:
 
     def drive_side(self, sd, ok, bar_a, bar_b, fish, window_width=None, now=None):
         """
-        Compute per-side actuation control (BellonaDrive in AHK).
+        Compute per-side actuation control.
         sd = 1 (Side 1 / Left Click), sd = 2 (Side 2 / Right Click).
         """
         if not ok:
@@ -614,11 +614,7 @@ class FairyController:
 
     def press_key(self, key=None, hold_duration=0.05, now=None):
         """
-        Press the ability key down and schedule its release (up).
-        Matches RodKeyPress in AHK:
-            SendInput, {Key down}
-            RodKeyHeld := Key
-            RodKeyUpT := RodNow() + 0.05
+        Press the ability key down and schedule its release (up) after hold_duration.
         """
         curr = time.perf_counter() if now is None else now
         if self.key_held:
@@ -643,7 +639,7 @@ class FairyController:
         return self.press_key(key=Key.shift, hold_duration=hold_duration, now=now)
 
     def release(self):
-        """Release the ability key if currently held (RodKeyEnd in AHK)."""
+        """Release the ability key if currently held."""
         if self.key_held:
             k = self.held_key or self.ability_key
             try:
@@ -663,7 +659,7 @@ class FairyController:
 
     def should_fire(self, t_arr, now=None, key_ms=None, gap=1.0/60.0, fd=1.0/60.0, obs_t=None):
         """
-        Evaluate whether it is time to press the ability key (FairyFire in AHK).
+        Evaluate whether it is time to press the ability key.
         Returns (should_fire: bool, status_code: int).
         status_code: 0=waiting, 1=fire, 3=missed.
         """

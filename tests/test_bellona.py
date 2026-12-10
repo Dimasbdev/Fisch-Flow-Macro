@@ -601,7 +601,7 @@ class TestCLIGUIIntegration(unittest.TestCase):
     def test_live_bar_widget_update_with_flat_bel_and_ok_flag(self):
         from fischflow.ui.main_window import LiveBarWidget
         widget = LiveBarWidget()
-        # Using AHK flat format
+        # Using hex comma-separated format
         widget.update_vision({
             'special_rod': "Bellona's Waraxe",
             'bel_ok': [True, False],

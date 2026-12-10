@@ -7,7 +7,7 @@ import numpy as np
 def parse_color_list(color_str):
     """
     Convert a hex color list string into a list of (R, G, B) tuples.
-    Supports AHK formats such as '0x9E0406, 0x37080C' or '#9E0406; #37080C',
+    Supports hex formats such as '0x9E0406, 0x37080C' or '#9E0406; #37080C',
     as well as (R, G, B) tuples, 0x... integers, or lists of tuples.
     """
     if not color_str:

@@ -35,7 +35,7 @@ class TestTryhardHelpers(unittest.TestCase):
         self.assertEqual(parse_color_list("   "), [])
 
     def test_parse_color_list_various_formats(self):
-        # AHK standard format
+        # Standard hex comma-separated format
         res = parse_color_list("0x9E0406, 0x37080C")
         self.assertEqual(len(res), 2)
         self.assertEqual(res[0], (0x9E, 0x04, 0x06))
@@ -89,7 +89,7 @@ class TestTryhardHelpers(unittest.TestCase):
         self.assertEqual(find_row_runs(mask3, gap=2), [(1, 6)])
 
     def test_try_track_px(self):
-        # Pixel conforming to AHK TryTrackPx:
+        # Pixel conforming to tracker thresholds:
         # R + 16 >= B and R < 70 and B < 70 and G >= 18 and (G < 40 or (G < 48 and R >= G))
         valid_px = np.array([40, 25, 30], dtype=np.uint8)
         self.assertTrue(try_track_px(valid_px))

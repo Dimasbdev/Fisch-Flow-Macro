@@ -279,7 +279,7 @@ class NoteScanner:
                 continue
             y = start_y - (idx * 16)
             runs = find_row_runs(mask > 0, gap=0)
-            # Merge adjacent segments with gap <= 45 px (per AHK)
+            # Merge adjacent segments with gap <= 45 px
             # Keep sub-8px fragments before merging so multi-part or narrow notes are not dropped
             merged_runs = merge_runs(runs, gap=45)
 
@@ -477,7 +477,7 @@ class PinionPlanner:
              note_lock_y=-1.0, note_all=None, note_origin_x=0.0, note_h=640.0,
              note_bias=100, note_miss_at=False, now=None):
         """
-        Compute (target_x, is_note) according to the AHK PinionPlan algorithm.
+        Compute (target_x, is_note) using the PinionPlan algorithm.
         """
         if now is None:
             now = time.perf_counter()

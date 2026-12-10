@@ -80,7 +80,7 @@ class FairyScanner:
         self.clear_obs()
 
     def clear_obs(self):
-        """Reset needle trajectory & observation state (FairyObsClear in AHK)."""
+        """Reset needle trajectory & observation state."""
         self.fd = self.gap
         self.ts = []
         self.xs = []
@@ -101,7 +101,7 @@ class FairyScanner:
         self._static_cand_t = None
 
     def rod_gap_add(self, d):
-        """Compute rolling median inter-frame interval (RodGapAdd in AHK)."""
+        """Compute rolling median inter-frame interval."""
         if 0.002 < d < 0.25:
             self.gaps.append(d)
             if len(self.gaps) > 9:
@@ -113,7 +113,7 @@ class FairyScanner:
         return max(0.004, min(0.12, g))
 
     def rod_frame(self, ts, gap):
-        """Compute local median frame duration (RodFrame in AHK)."""
+        """Compute local median frame duration."""
         n = len(ts)
         if n < 3:
             return gap
@@ -126,7 +126,7 @@ class FairyScanner:
         return max(gap, min(0.12, f))
 
     def rod_key_lead(self, ms, gap, fd):
-        """Space/ability key press lead time in seconds (RodKeyLead in AHK)."""
+        """Space/ability key press lead time in seconds."""
         try:
             m = float(ms)
         except (ValueError, TypeError):
@@ -136,7 +136,7 @@ class FairyScanner:
 
     def fairy_hole(self, frame):
         """
-        Scan column FairyHx for the dark center hole/star segment (FairyHole in AHK).
+        Scan the center column for the dark center hole/star segment.
         Returns (found: bool, hc: float, hl: int).
         """
         h, w = frame.shape[:2]
@@ -245,7 +245,7 @@ class FairyScanner:
 
     def fairy_wide(self, frame, hc, check_maroon=None):
         """
-        Validate horizontal thickness of the center hole/star (FairyWide in AHK).
+        Validate horizontal thickness of the center hole/star.
         dx in [-8, -4, 4, 8]*scale must be dark (< 20).
         dx in [-18, 18]*scale must not be dark (>= 50).
         Also validates maroon border presence by default (check_maroon=True).
@@ -285,7 +285,7 @@ class FairyScanner:
 
     def fairy_rows(self, sy, h):
         """
-        Compute scan row offsets for the green cap and knife core (FairyRows in AHK).
+        Compute scan row offsets for the green cap and knife core.
         """
         y = int(round(sy))
         if self.rows_y == y:
@@ -313,7 +313,7 @@ class FairyScanner:
     def fairy_cap_at(self, frame, lo, hi, allow_wide_bg=False):
         """
         Measure green-cap centroid and mass on rows r1, r2, r3 and verify
-        the dark knife core beneath the cap (FairyCapAt in AHK).
+        the dark knife core beneath the cap.
         """
         h, w = frame.shape[:2]
         lo = max(0, lo)
@@ -356,7 +356,7 @@ class FairyScanner:
 
     def fairy_cap(self, frame, xa, xb, pred=None, exclude_xs=None):
         """
-        Scan columns [xa, xb] along row r2 for the needle green cap (FairyCap in AHK).
+        Scan columns [xa, xb] along row r2 for the needle green cap.
         Supports dark-core blade sub-scanning when green fog/water merges with the cap.
         """
         if self.r2 is None or self.r2 >= frame.shape[0]:
@@ -432,7 +432,7 @@ class FairyScanner:
 
     def observe(self, t, x):
         """
-        Record needle observation at time t and position x (FairyObserve in AHK).
+        Record needle observation at time t and position x.
         """
         self.obs_t = t
         scale = self.scale
@@ -506,7 +506,7 @@ class FairyScanner:
     def fit(self):
         """
         Compute needle velocity k and arrival time t_arr via linear regression
-        & nominal-velocity snapping (FairyFit in AHK).
+        & nominal-velocity snapping.
         Supports 2-frame estimation at lower framerates (30-40 FPS).
         """
         n = len(self.ts)
@@ -594,7 +594,7 @@ class FairyScanner:
 
     def fire(self, t, key_ms=None, now=None):
         """
-        Check whether it is time to press the ability key (FairyFire in AHK).
+        Check whether it is time to press the ability key.
         Permits actuation when len(self.ts) >= 2 or 3 for lower-FPS capture loops.
         """
         if self.done or self.v is None or len(self.ts) < 2 or (t - self.t0) < 0.04:
@@ -623,7 +623,7 @@ class FairyScanner:
 
     def step(self, frame, t=None, key_ms=None):
         """
-        Run one Black Fairy needle & star scan cycle (FairyStep in AHK).
+        Run one Black Fairy needle & star scan cycle.
         """
         fairy_k = getattr(self, 'key', None) or getattr(config, 'FAIRY_KEY', 'shift')
         if not self.ready or frame is None or not hasattr(frame, "shape") or frame.size == 0 or len(frame.shape) < 2:
@@ -806,7 +806,7 @@ class FairyScanner:
 
 def fairy_cross_at(c, sc, bar_frame):
     """
-    Verify presence of the cross marker at the Black Fairy bar center (FairyCrossAt in AHK).
+    Verify presence of the cross marker at the Black Fairy bar center.
     Handles Roblox day/night lighting and water shader variations.
     """
     h, w = bar_frame.shape[:2]
@@ -836,11 +836,11 @@ def fairy_cross_at(c, sc, bar_frame):
     return abs(mean_x - c) <= 16 * sc
 
 
-# Adaptive Black Fairy bar-width history buffer (FairyLw in AHK)
+# Adaptive Black Fairy bar-width history buffer
 _fairy_lw_history = []
 
 def fairy_lw_push(w):
-    """Store a confirmed Black Fairy bar width in the adaptive history buffer (FairyLwPush in AHK)."""
+    """Store a confirmed Black Fairy bar width in the adaptive history buffer."""
     global _fairy_lw_history
     # Accept only plausible bar widths (>= 80 px) so ~25-35px daggers never poison it
     if w is not None and 80 <= w <= 550:
@@ -863,8 +863,8 @@ def fairy_lw_clear():
 
 def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, screen_width=None, prev_bar_age=None):
     """
-    Detect Black Fairy bar and fish marker via edge profiling (FairyLines in AHK).
-    Supports adaptive bar width learning (FairyLwPush), Mode 2 candidate acceptance,
+    Detect Black Fairy bar and fish marker via edge profiling.
+    Supports adaptive bar width learning, Mode 2 candidate acceptance,
     and proximity tracking with previous-center penalty.
     """
     if bar_frame is None or not hasattr(bar_frame, "shape") or bar_frame.size == 0 or len(bar_frame.shape) < 2:
@@ -966,7 +966,7 @@ def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, s
                 fairy_lw_push(hi - lo)
                 break
 
-        # Upstream AHK Mode 2: accept tracking candidate without cross-marker confirmation
+        # Mode 2: accept tracking candidate without cross-marker confirmation
         # when the cross is temporarily occluded by the fish or water animations
         if not bar_found and track_cand is not None:
             lo = track_cand[1]
@@ -974,7 +974,7 @@ def fairy_lines(bar_frame, prev_bar_l=None, prev_bar_w=None, prev_fish_x=None, s
             bar_found = True
             has_cross = False
 
-    # Single-edge check when bar touches left/right screen bounds (FairyPick in AHK)
+    # Single-edge check when bar touches left/right screen bounds
     if not bar_found and edges:
         for x in edges:
             if x + sw > w - 3 and fairy_cross_at(x + sw / 2.0 + 13 * sc, sc, bar_frame):
