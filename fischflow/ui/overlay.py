@@ -46,6 +46,7 @@ class MiniHudOverlay(QWidget):
         self.is_running = False
         self.elapsed_seconds = 0
         self.last_tick_time = None
+        self.update_version = None
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._on_tick)
@@ -134,6 +135,10 @@ class MiniHudOverlay(QWidget):
         secs = total_sec % 60
         return f"{hours}:{mins:02d}:{secs:02d}"
 
+    def set_update_available(self, version_str):
+        self.update_version = str(version_str).lstrip("vV") if version_str else None
+        self.update()
+
     def _short_state(self):
         s = self.state_text.lower()
         if "minigame" in s:
@@ -189,8 +194,12 @@ class MiniHudOverlay(QWidget):
         painter.drawText(QRectF(86, 7, 86, 20), Qt.AlignLeft | Qt.AlignVCenter, f"· {p_name}")
 
         painter.setFont(QFont("Monospace", 7, QFont.Bold))
-        painter.setPen(QColor(self.state_color))
-        painter.drawText(QRectF(w - 88, 7, 78, 20), Qt.AlignRight | Qt.AlignVCenter, self._short_state())
+        if self.update_version and not self.is_running:
+            painter.setPen(QColor("#e0a030"))
+            painter.drawText(QRectF(w - 88, 7, 78, 20), Qt.AlignRight | Qt.AlignVCenter, f"UPD v{self.update_version}")
+        else:
+            painter.setPen(QColor(self.state_color))
+            painter.drawText(QRectF(w - 88, 7, 78, 20), Qt.AlignRight | Qt.AlignVCenter, self._short_state())
 
         # Subtle hairline divider
         painter.setPen(QPen(QColor(255, 255, 255, 22), 1.0))
@@ -589,6 +598,9 @@ class ScreenOverlayManager(QObject):
         self.hud.update_profile(rod_name)
         self.bar.set_special_rod(rod_name)
         self.bar.clear()
+
+    def set_update_available(self, version_str):
+        self.hud.set_update_available(version_str)
 
     def update_vision(self, info):
         if self.is_enabled and self._accept_vision:

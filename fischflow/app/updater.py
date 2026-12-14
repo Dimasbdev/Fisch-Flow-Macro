@@ -6,6 +6,7 @@ detached `.bat` self-replace + relaunch while preserving `fischflow_settings.jso
 """
 
 import json
+import ntpath
 import os
 import re
 import subprocess
@@ -175,19 +176,63 @@ def download_update_binary(
         raise
 
 
+def build_clean_subprocess_env(base_env: Optional[dict] = None) -> dict:
+    """
+    Return a copy of `base_env` (default `os.environ`) stripped of PyInstaller
+    bootloader variables (`_MEIPASS*`, `_PYI_*`) so a relaunched `.exe` starts fresh.
+    """
+    src = os.environ if base_env is None else base_env
+    return {
+        k: v
+        for k, v in src.items()
+        if not k.startswith(("_MEIPASS", "_PYI_"))
+    }
+
+
+def cleanup_stale_update_files(target_exe_path: Optional[str] = None) -> None:
+    """Best-effort cleanup of leftover `.old` / `.part` updater files after restart."""
+    base = os.path.abspath(target_exe_path or sys.executable)
+    for suffix in (".old", ".new.part", ".new"):
+        candidate = f"{base}{suffix}"
+        if os.path.exists(candidate):
+            try:
+                os.remove(candidate)
+            except OSError:
+                pass
+
+
+def _resolve_windows_path(path_str: str) -> str:
+    """Resolve `path_str` cleanly across Linux tests and native Windows runtime."""
+    raw = str(path_str)
+    if (len(raw) >= 2 and raw[1] == ":") or raw.startswith("\\\\"):
+        return ntpath.normpath(raw)
+    return os.path.abspath(raw)
+
+
 def build_windows_replace_script(
     new_exe_path: str,
     target_exe_path: str,
     pid: int,
 ) -> str:
-    """Build the Windows batch script text that waits for `pid`, swaps `.exe`, and relaunches."""
-    target = os.path.abspath(target_exe_path)
-    new_bin = os.path.abspath(new_exe_path)
+    """
+    Build the Windows batch script that waits for `pid`, renames the running `.exe`
+    aside (`*.old`) so the target path unlocks cleanly, moves `.new` into place,
+    and relaunches inside the application folder.
+    """
+    target = _resolve_windows_path(target_exe_path)
+    use_nt = (len(target) >= 2 and target[1] == ":") or target.startswith("\\\\")
+    p_mod = ntpath if use_nt else os.path
+    target_dir = p_mod.dirname(target)
+    target_old_name = f"{p_mod.basename(target)}.old"
+    old_full = p_mod.join(target_dir, target_old_name)
+    new_bin = _resolve_windows_path(new_exe_path)
     return (
         "@echo off\r\n"
         "setlocal\r\n"
         f'set "TARGET={target}"\r\n'
+        f'set "TARGETDIR={target_dir}"\r\n'
         f'set "NEWFILE={new_bin}"\r\n'
+        f'set "OLDFILE={old_full}"\r\n'
         'set "_MEIPASS2="\r\n'
         "for /L %%i in (1,1,20) do (\r\n"
         f'    tasklist /FI "PID eq {int(pid)}" 2>NUL | find "{int(pid)}" >NUL\r\n'
@@ -195,13 +240,18 @@ def build_windows_replace_script(
         "    ping -n 2 127.0.0.1 >NUL\r\n"
         ")\r\n"
         ":replace\r\n"
-        "for /L %%r in (1,1,10) do (\r\n"
-        '    move /Y "%NEWFILE%" "%TARGET%" >NUL 2>&1\r\n'
-        "    if not errorlevel 1 goto launch\r\n"
+        'if exist "%OLDFILE%" del /F /Q "%OLDFILE%" >NUL 2>&1\r\n'
+        "for /L %%r in (1,1,15) do (\r\n"
+        f'    if exist "%TARGET%" ren "%TARGET%" "{target_old_name}" >NUL 2>&1\r\n'
+        '    if not exist "%TARGET%" (\r\n'
+        '        move /Y "%NEWFILE%" "%TARGET%" >NUL 2>&1\r\n'
+        "        if not errorlevel 1 goto launch\r\n"
+        "    )\r\n"
         "    ping -n 2 127.0.0.1 >NUL\r\n"
         ")\r\n"
         ":launch\r\n"
-        'start "" "%TARGET%"\r\n'
+        'if exist "%OLDFILE%" del /F /Q "%OLDFILE%" >NUL 2>&1\r\n'
+        'start "" /D "%TARGETDIR%" "%TARGET%"\r\n'
         'del "%~f0"\r\n'
     )
 
@@ -226,6 +276,8 @@ def launch_windows_self_replace(
     )
     subprocess.Popen(
         ["cmd.exe", "/c", bat_path],
+        cwd=tempfile.gettempdir(),
+        env=build_clean_subprocess_env(),
         creationflags=creation_flags,
         close_fds=True,
     )

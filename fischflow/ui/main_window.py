@@ -22,6 +22,8 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QStyle,
+    QSystemTrayIcon,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -34,6 +36,7 @@ from fischflow.app.updater import (
     GITHUB_RELEASES_URL,
     can_self_update_exe,
     check_for_updates,
+    cleanup_stale_update_files,
     download_update_binary,
     launch_windows_self_replace,
 )
@@ -206,6 +209,11 @@ class MainWindow(QMainWindow):
         self._manual_update_check = False
         self._update_check_thread = None
         self._update_download_thread = None
+        self._notified_update_version = None
+        self._tray_icon = None
+
+        if self._persist_settings and can_self_update_exe():
+            cleanup_stale_update_files()
 
         self.setWindowTitle(f"FischFlow v{__version__}")
         self.resize(900, 665)
@@ -1052,16 +1060,49 @@ class MainWindow(QMainWindow):
                 self.btn_update_action.setText("Open Release")
             self.btn_update_action.setEnabled(True)
             self.update_banner.setVisible(True)
+            self.overlay_manager.set_update_available(latest)
+            self._notify_system_tray_update(latest)
             self.append_log(f"[*] Update available: v{latest} -> {info.get('release_url')}")
         else:
             self._update_info = None
             self.update_banner.setVisible(False)
+            self.overlay_manager.set_update_available(None)
             if self._manual_update_check:
                 self.lbl_settings_status.setText("Up to date")
                 self.append_log(f"[✓] FischFlow v{__version__} is up to date.")
 
+    def _notify_system_tray_update(self, latest_version):
+        if not self._persist_settings or self._notified_update_version == latest_version:
+            return
+        self._notified_update_version = latest_version
+        try:
+            if not QSystemTrayIcon.isSystemTrayAvailable():
+                return
+            if self._tray_icon is None:
+                tray = QSystemTrayIcon(self.style().standardIcon(QStyle.SP_ArrowUp), self)
+                tray.setToolTip(f"FischFlow v{__version__}")
+                tray.messageClicked.connect(self._bring_to_front_for_update)
+                tray.show()
+                self._tray_icon = tray
+            if QSystemTrayIcon.supportsMessages():
+                action_hint = "klik Update Now" if can_self_update_exe() else "buka Releases"
+                self._tray_icon.showMessage(
+                    "FischFlow Update Available",
+                    f"Versi v{latest_version} tersedia — buka FischFlow dan {action_hint}.",
+                    QSystemTrayIcon.Information,
+                    6000,
+                )
+        except Exception:
+            pass
+
+    def _bring_to_front_for_update(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     def dismiss_update_banner(self):
         self.update_banner.setVisible(False)
+        self.overlay_manager.set_update_available(None)
 
     def on_update_action_clicked(self):
         info = self._update_info or {}
@@ -1098,6 +1139,9 @@ class MainWindow(QMainWindow):
         try:
             launch_windows_self_replace(staged_exe_path)
             self.close()
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
         except Exception as exc:
             self.on_update_download_error(f"Restart failed: {exc}")
 
@@ -1114,6 +1158,11 @@ class MainWindow(QMainWindow):
             self.update_config_settings()
             settings_manager.save_settings()
         self.overlay_manager.close()
+        if getattr(self, "_tray_icon", None) is not None:
+            try:
+                self._tray_icon.hide()
+            except Exception:
+                pass
         for t_attr in ("_update_check_thread", "_update_download_thread"):
             t = getattr(self, t_attr, None)
             if t is not None and t.isRunning():

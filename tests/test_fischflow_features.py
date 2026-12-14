@@ -878,9 +878,33 @@ class TestAutoUpdater(unittest.TestCase):
         self.assertIn("PID eq 4321", script)
         self.assertIn('set "_MEIPASS2="', script)
         self.assertIn("ping -n 2 127.0.0.1", script)
+        self.assertIn('ren "%TARGET%" "FischFlow.exe.old"', script)
         self.assertIn('move /Y "%NEWFILE%" "%TARGET%"', script)
-        self.assertIn('start "" "%TARGET%"', script)
+        self.assertIn('start "" /D "%TARGETDIR%" "%TARGET%"', script)
         self.assertIn('del "%~f0"', script)
+
+    def test_clean_subprocess_env_and_stale_update_cleanup(self):
+        clean = updater.build_clean_subprocess_env({
+            "PATH": r"C:\Windows\System32",
+            "_MEIPASS": r"C:\Temp\_MEI123",
+            "_MEIPASS2": r"C:\Temp\_MEI123",
+            "_PYI_ARCHIVE_FILE": r"C:\FischFlow\FischFlow.exe",
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+        })
+        self.assertEqual(clean, {"PATH": r"C:\Windows\System32"})
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            exe = os.path.join(tmpdir, "FischFlow.exe")
+            cfg = os.path.join(tmpdir, "fischflow_settings.json")
+            for p in (exe, cfg, exe + ".old", exe + ".new", exe + ".new.part"):
+                with open(p, "wb") as f:
+                    f.write(b"x")
+            updater.cleanup_stale_update_files(exe)
+            self.assertTrue(os.path.exists(exe))
+            self.assertTrue(os.path.exists(cfg))
+            self.assertFalse(os.path.exists(exe + ".old"))
+            self.assertFalse(os.path.exists(exe + ".new"))
+            self.assertFalse(os.path.exists(exe + ".new.part"))
 
     def test_main_window_update_banner_and_settings_persistence(self):
         orig = settings_manager.snapshot_config()
@@ -889,6 +913,7 @@ class TestAutoUpdater(unittest.TestCase):
         app.processEvents()
         try:
             self.assertFalse(win.update_banner.isVisible())
+            self.assertIsNone(win.overlay_manager.hud.update_version)
 
             win.on_update_check_finished({
                 "ok": True,
@@ -900,9 +925,11 @@ class TestAutoUpdater(unittest.TestCase):
             })
             self.assertTrue(win.update_banner.isVisible())
             self.assertIn("v9.9.9", win.lbl_update_msg.text())
+            self.assertEqual(win.overlay_manager.hud.update_version, "9.9.9")
 
             win.dismiss_update_banner()
             self.assertFalse(win.update_banner.isVisible())
+            self.assertIsNone(win.overlay_manager.hud.update_version)
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 path = os.path.join(tmpdir, "settings.json")
