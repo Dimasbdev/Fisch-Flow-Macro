@@ -35,7 +35,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -m py_compile main.py $(find fischflow tools tests -name '*.py' | sort)
-          xvfb-run -a python -m unittest discover -s tests -p "test_*.py"
+          xvfb-run -a -s "-screen 0 1920x1080x24" python -m unittest discover -s tests -p "test_*.py"
 
   build-windows:
     name: Windows Tests & Build FischFlow.exe

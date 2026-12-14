@@ -388,14 +388,30 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
             bar.close()
 
     def test_grab_fairy_combined_dimensions(self):
-        gv = GameVision()
-        bf, nf = gv.grab_fairy_combined()
-        self.assertIsNotNone(bf)
-        self.assertIsNotNone(nf)
-        self.assertEqual(bf.shape[1], config.MONITOR_BAR["width"])
-        self.assertEqual(bf.shape[0], config.MONITOR_BAR["height"])
-        self.assertEqual(nf.shape[1], config.MONITOR_FAIRY_REGION["width"])
-        self.assertEqual(nf.shape[0], config.MONITOR_FAIRY_REGION["height"])
+        orig_w, orig_h, orig_wx, orig_wy = (
+            config.SCREEN_WIDTH,
+            config.SCREEN_HEIGHT,
+            config.WINDOW_X,
+            config.WINDOW_Y,
+        )
+        gv = GameVision(screen_width=1920, screen_height=1080)
+        try:
+            class _FakeSct:
+                def grab(self, mon):
+                    # Synthetic BGRA buffer so combined capture slicing runs headlessly without X11/Xvfb size limits
+                    return np.zeros((mon["height"], mon["width"], 4), dtype=np.uint8)
+
+            gv.sct = _FakeSct()
+            bf, nf = gv.grab_fairy_combined()
+            self.assertIsNotNone(bf)
+            self.assertIsNotNone(nf)
+            self.assertEqual(bf.shape[1], config.MONITOR_BAR["width"])
+            self.assertEqual(bf.shape[0], config.MONITOR_BAR["height"])
+            self.assertEqual(nf.shape[1], config.MONITOR_FAIRY_REGION["width"])
+            self.assertEqual(nf.shape[0], config.MONITOR_FAIRY_REGION["height"])
+        finally:
+            gv.close()
+            config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
 
 
 if __name__ == "__main__":
