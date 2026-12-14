@@ -964,6 +964,15 @@ class TestAutoUpdater(unittest.TestCase):
             app.processEvents()
             settings_manager.apply_settings_dict(orig)
 
+    def test_cli_test_self_update_flag_invokes_launcher(self):
+        from fischflow.app import cli as cli_mod
+
+        with patch.object(sys, "argv", ["main.py", "--test-self-update", "/tmp/FischFlow.exe.new"]), patch(
+            "fischflow.app.updater.launch_windows_self_replace"
+        ) as mock_launch:
+            cli_mod.entry_point()
+        mock_launch.assert_called_once_with("/tmp/FischFlow.exe.new")
+
 
 if __name__ == "__main__":
     unittest.main()

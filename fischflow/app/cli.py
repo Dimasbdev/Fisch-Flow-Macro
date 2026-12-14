@@ -240,6 +240,12 @@ def entry_point():
         enable_windows_dpi_awareness()
         if "--check" in sys.argv or "--diag" in sys.argv:
             run_display_check()
+        elif "--test-self-update" in sys.argv:
+            idx = sys.argv.index("--test-self-update")
+            staged = sys.argv[idx + 1] if (idx + 1) < len(sys.argv) else f"{os.path.abspath(sys.executable)}.new"
+            from fischflow.app.updater import launch_windows_self_replace
+
+            launch_windows_self_replace(staged)
         elif "--cli" in sys.argv:
             run_cli()
         else:

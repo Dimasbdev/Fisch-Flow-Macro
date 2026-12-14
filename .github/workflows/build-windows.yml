@@ -63,7 +63,7 @@ jobs:
         run: |
           pyinstaller FischFlow.spec --noconfirm
 
-      - name: Smoke-test FischFlow.exe
+      - name: Smoke-test FischFlow.exe & real Windows self-update
         shell: pwsh
         run: |
           $proc = Start-Process -FilePath .\dist\FischFlow.exe -ArgumentList '--check' -Wait -PassThru
@@ -72,6 +72,63 @@ jobs:
             Get-Content .\dist\fischflow_crash.log
             throw "Unexpected fischflow_crash.log generated"
           }
+
+          # Real end-to-end test of PyInstaller --onefile self-replace + relaunch on Windows
+          $updDir = Join-Path $env:RUNNER_TEMP "ff_self_update_test"
+          New-Item -ItemType Directory -Force -Path $updDir | Out-Null
+          $targetExe = Join-Path $updDir "FischFlow.exe"
+          $newExe = Join-Path $updDir "FischFlow.exe.new"
+          $updLog = Join-Path $env:TEMP "fischflow_update.log"
+          Remove-Item $updLog -Force -ErrorAction SilentlyContinue
+
+          Copy-Item .\dist\FischFlow.exe $targetExe -Force
+          Copy-Item .\dist\FischFlow.exe $newExe -Force
+          # Mark old exe with an ancient timestamp so we prove the file itself was replaced
+          (Get-Item $targetExe).LastWriteTime = [datetime]"2020-01-01T00:00:00"
+
+          $updProc = Start-Process -FilePath $targetExe -ArgumentList "--test-self-update `"$newExe`"" -PassThru
+          $updProc.WaitForExit()
+          if ($updProc.ExitCode -ne 0) { throw "Self-update trigger exited with $($updProc.ExitCode)" }
+
+          $swapped = $false
+          $relaunched = $null
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            $hasNew = Test-Path $newExe
+            $hasTarget = Test-Path $targetExe
+            $isFreshTs = $hasTarget -and ((Get-Item $targetExe).LastWriteTime.Year -ge 2024)
+            $procList = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $targetExe }
+            if (-not $hasNew -and $isFreshTs) {
+              $swapped = $true
+              if ($procList) {
+                $relaunched = $procList
+                break
+              }
+            }
+          }
+
+          if (Test-Path $updLog) {
+            Write-Host "=== Windows Updater Log ==="
+            Get-Content $updLog
+          } else {
+            Write-Host "WARNING: fischflow_update.log was not created!"
+          }
+
+          if ($relaunched) {
+            $relaunched | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+
+          if (-not $swapped) {
+            throw "FischFlow.exe was NOT replaced by FischFlow.exe.new! Leftover files: $((Get-ChildItem $updDir).Name -join ', ')"
+          }
+          if (-not $relaunched) {
+            throw "FischFlow.exe swapped successfully, but relaunched process was not observed!"
+          }
+          if (Test-Path (Join-Path $updDir "fischflow_crash.log")) {
+            Get-Content (Join-Path $updDir "fischflow_crash.log")
+            throw "Relaunched FischFlow.exe wrote fischflow_crash.log"
+          }
+          Write-Host "Real Windows self-update swap & relaunch verified!"
 
       - name: Upload FischFlow.exe Artifact
         uses: actions/upload-artifact@v4
