@@ -37,6 +37,7 @@ _SETTING_SCHEMA = {
     "no_shake": ("NO_SHAKE", bool, None, None),
     "enable_screen_overlay": ("ENABLE_SCREEN_OVERLAY", bool, None, None),
     "always_on_top": ("ALWAYS_ON_TOP", bool, None, None),
+    "auto_check_updates": ("AUTO_CHECK_UPDATES", bool, None, None),
     "focus_guard_enabled": ("FOCUS_GUARD_ENABLED", bool, None, None),
     "require_equipped_rod": ("REQUIRE_EQUIPPED_ROD", bool, None, None),
     "max_consecutive_fails": ("MAX_CONSECUTIVE_FAILS", int, 2, 50),

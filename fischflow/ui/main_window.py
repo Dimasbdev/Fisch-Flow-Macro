@@ -4,6 +4,7 @@ FischFlow Desktop GUI MainWindow & BotWorker (PyQt5).
 
 import sys
 import time
+import webbrowser
 from pynput import keyboard
 from pynput.keyboard import Key
 
@@ -26,8 +27,16 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from fischflow import __version__
 from fischflow.app import settings as settings_manager
 from fischflow.app.engine import FishingEngine
+from fischflow.app.updater import (
+    GITHUB_RELEASES_URL,
+    can_self_update_exe,
+    check_for_updates,
+    download_update_binary,
+    launch_windows_self_replace,
+)
 from fischflow.core import config
 from fischflow.core.controller import (
     BellonaController,
@@ -44,6 +53,33 @@ from fischflow.ui.overlay import ScreenOverlayManager
 from fischflow.ui.styles import build_main_stylesheet
 from fischflow.ui.widgets import LiveBarWidget, attach_rod_tuning_panels, build_stat_item
 from fischflow.vision import GameVision, parse_color_list
+
+
+class _UpdateCheckThread(QThread):
+    sig_done = pyqtSignal(dict)
+
+    def run(self):
+        self.sig_done.emit(check_for_updates(current_version=__version__))
+
+
+class _UpdateDownloadThread(QThread):
+    sig_progress = pyqtSignal(int, int)
+    sig_done = pyqtSignal(str)
+    sig_error = pyqtSignal(str)
+
+    def __init__(self, download_url):
+        super().__init__()
+        self.download_url = download_url
+
+    def run(self):
+        try:
+            staged = download_update_binary(
+                self.download_url,
+                progress_cb=lambda done, total: self.sig_progress.emit(done, total),
+            )
+            self.sig_done.emit(staged)
+        except Exception as exc:
+            self.sig_error.emit(str(exc))
 
 
 class BotWorker(QThread):
@@ -166,8 +202,12 @@ class MainWindow(QMainWindow):
         self._persist_settings = bool(persist_settings)
         self._last_f5_t = 0.0
         self._binding_fairy_key = False
+        self._update_info = None
+        self._manual_update_check = False
+        self._update_check_thread = None
+        self._update_download_thread = None
 
-        self.setWindowTitle("FischFlow")
+        self.setWindowTitle(f"FischFlow v{__version__}")
         self.resize(900, 665)
         self.setMinimumSize(850, 640)
 
@@ -198,6 +238,8 @@ class MainWindow(QMainWindow):
         self.init_global_hotkeys()
         self.refresh_display_check(log_result=False)
         self.worker.start()
+        if self._persist_settings and getattr(config, "AUTO_CHECK_UPDATES", True):
+            self.start_update_check(manual=False)
 
     def _make_card(self, object_name="card"):
         frame = QFrame()
@@ -235,6 +277,38 @@ class MainWindow(QMainWindow):
         self.chk_ontop.stateChanged.connect(self.toggle_always_on_top)
         header.addWidget(self.chk_ontop)
         root.addLayout(header)
+
+        # ── 1b. Non-intrusive Update Banner (hidden unless update available) ──
+        self.update_banner = QFrame()
+        self.update_banner.setObjectName("update_banner")
+        self.update_banner.setStyleSheet(
+            "QFrame#update_banner { background-color:#231f16; border:1px solid #5c4318; border-radius:8px; }"
+        )
+        banner_lay = QHBoxLayout(self.update_banner)
+        banner_lay.setContentsMargins(12, 6, 12, 6)
+        banner_lay.setSpacing(8)
+
+        self.lbl_update_msg = QLabel("Update available")
+        self.lbl_update_msg.setStyleSheet("color:#e6e6e6; font-size:12px; font-weight:600; background:transparent;")
+        banner_lay.addWidget(self.lbl_update_msg, 1)
+
+        self.btn_update_action = QPushButton("Update Now")
+        self.btn_update_action.setStyleSheet(
+            "QPushButton { background-color:#e0a030; color:#141414; border:none; border-radius:6px;"
+            " padding:4px 12px; font-weight:700; font-size:11px; }"
+            "QPushButton:hover { background-color:#eab048; }"
+            "QPushButton:disabled { background-color:#6b5224; color:#bdbdbd; }"
+        )
+        self.btn_update_action.clicked.connect(self.on_update_action_clicked)
+        banner_lay.addWidget(self.btn_update_action)
+
+        self.btn_update_dismiss = QPushButton("Dismiss")
+        self.btn_update_dismiss.setObjectName("btn_ghost")
+        self.btn_update_dismiss.clicked.connect(self.dismiss_update_banner)
+        banner_lay.addWidget(self.btn_update_dismiss)
+
+        self.update_banner.setVisible(False)
+        root.addWidget(self.update_banner)
 
         # ── 2. Live Monitor & KPI Row ────────────────────────────────────────
         monitor_card = self._make_card()
@@ -395,6 +469,11 @@ class MainWindow(QMainWindow):
         self.btn_reset_settings.clicked.connect(self.reset_user_settings)
         save_row.addWidget(self.btn_reset_settings)
 
+        self.btn_check_update = QPushButton("Check Update")
+        self.btn_check_update.setObjectName("btn_ghost")
+        self.btn_check_update.clicked.connect(lambda: self.start_update_check(manual=True))
+        save_row.addWidget(self.btn_check_update)
+
         self.lbl_settings_status = QLabel("")
         self.lbl_settings_status.setObjectName("muted")
         save_row.addWidget(self.lbl_settings_status, 1)
@@ -472,7 +551,9 @@ class MainWindow(QMainWindow):
         columns.addLayout(right_col, 10)
         root.addLayout(columns, 1)
 
-        self.append_log(f"[✓] FischFlow initialized ({get_os_label()}). Hold your rod first, then press F5 to start.")
+        self.append_log(
+            f"[✓] FischFlow v{__version__} initialized ({get_os_label()}). Hold your rod first, then press F5 to start."
+        )
 
         initial_rod = resolve_rod_name(getattr(config, "SPECIAL_ROD", "None"))
         profiles = list_rod_profiles()
@@ -930,12 +1011,113 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.append_log(f"[!] Global hotkey listener unavailable: {exc}")
 
+    def start_update_check(self, manual=False):
+        if self._update_check_thread is not None and self._update_check_thread.isRunning():
+            return
+        if self._update_download_thread is not None and self._update_download_thread.isRunning():
+            return
+        self._manual_update_check = bool(manual)
+        if manual and hasattr(self, "btn_check_update"):
+            self.btn_check_update.setEnabled(False)
+            self.btn_check_update.setText("Checking...")
+        thread = _UpdateCheckThread(self)
+        thread.sig_done.connect(self.on_update_check_finished)
+        thread.finished.connect(lambda: self._clear_update_thread("_update_check_thread", thread))
+        self._update_check_thread = thread
+        thread.start()
+
+    def _clear_update_thread(self, attr_name, thread):
+        if getattr(self, attr_name, None) is thread:
+            setattr(self, attr_name, None)
+
+    def on_update_check_finished(self, info):
+        if hasattr(self, "btn_check_update"):
+            self.btn_check_update.setEnabled(True)
+            self.btn_check_update.setText("Check Update")
+
+        if not info.get("ok"):
+            if self._manual_update_check:
+                self.lbl_settings_status.setText("Check failed")
+                self.append_log(f"[!] Update check failed: {info.get('error') or 'network error'}")
+            return
+
+        if info.get("update_available"):
+            self._update_info = info
+            latest = info.get("latest_version") or info.get("tag_name") or "?"
+            if can_self_update_exe() and info.get("download_url"):
+                self.lbl_update_msg.setText(f"Update available: v{latest} (current: v{__version__})")
+                self.btn_update_action.setText("Update Now")
+            else:
+                self.lbl_update_msg.setText(f"New GitHub release: v{latest} (current: v{__version__})")
+                self.btn_update_action.setText("Open Release")
+            self.btn_update_action.setEnabled(True)
+            self.update_banner.setVisible(True)
+            self.append_log(f"[*] Update available: v{latest} -> {info.get('release_url')}")
+        else:
+            self._update_info = None
+            self.update_banner.setVisible(False)
+            if self._manual_update_check:
+                self.lbl_settings_status.setText("Up to date")
+                self.append_log(f"[✓] FischFlow v{__version__} is up to date.")
+
+    def dismiss_update_banner(self):
+        self.update_banner.setVisible(False)
+
+    def on_update_action_clicked(self):
+        info = self._update_info or {}
+        if can_self_update_exe() and info.get("download_url"):
+            if self._update_download_thread is not None and self._update_download_thread.isRunning():
+                return
+            if getattr(self.worker, "running", False):
+                self.worker.pause_macro()
+            self.btn_update_action.setEnabled(False)
+            self.btn_update_dismiss.setEnabled(False)
+            self.btn_update_action.setText("Downloading...")
+            self.lbl_update_msg.setText(f"Downloading FischFlow v{info.get('latest_version', '?')}...")
+            dl_thread = _UpdateDownloadThread(info["download_url"])
+            dl_thread.sig_progress.connect(self.on_update_download_progress)
+            dl_thread.sig_done.connect(self.on_update_download_finished)
+            dl_thread.sig_error.connect(self.on_update_download_error)
+            dl_thread.finished.connect(lambda: self._clear_update_thread("_update_download_thread", dl_thread))
+            self._update_download_thread = dl_thread
+            dl_thread.start()
+        else:
+            webbrowser.open(info.get("release_url") or GITHUB_RELEASES_URL)
+
+    def on_update_download_progress(self, downloaded, total):
+        if total > 0:
+            pct = min(100, int((downloaded * 100) / total))
+            self.btn_update_action.setText(f"{pct}%")
+        else:
+            mb = downloaded / (1024 * 1024)
+            self.btn_update_action.setText(f"{mb:.1f} MB")
+
+    def on_update_download_finished(self, staged_exe_path):
+        self.lbl_update_msg.setText("Applying update and restarting...")
+        self.append_log(f"[✓] Update downloaded. Restarting FischFlow from {staged_exe_path}...")
+        try:
+            launch_windows_self_replace(staged_exe_path)
+            self.close()
+        except Exception as exc:
+            self.on_update_download_error(f"Restart failed: {exc}")
+
+    def on_update_download_error(self, error_msg):
+        self.btn_update_action.setEnabled(True)
+        self.btn_update_dismiss.setEnabled(True)
+        self.btn_update_action.setText("Retry Update")
+        self.lbl_update_msg.setText(f"Update download failed: {error_msg}")
+        self.append_log(f"[!] Auto-update failed: {error_msg}")
+
     def closeEvent(self, event):
         self._stop_fairy_key_capture()
         if self._persist_settings:
             self.update_config_settings()
             settings_manager.save_settings()
         self.overlay_manager.close()
+        for t_attr in ("_update_check_thread", "_update_download_thread"):
+            t = getattr(self, t_attr, None)
+            if t is not None and t.isRunning():
+                t.wait(1000)
         self.worker.stop_macro()
         self.worker.wait(1000)
         if hasattr(self.worker, "vision") and self.worker.vision:

@@ -1,0 +1,230 @@
+"""
+Lightweight cross-platform auto-updater for FischFlow using GitHub Releases.
+Checks `releases/latest` without third-party dependencies, and on frozen Windows
+builds (`FischFlow.exe`) streams the replacement binary and performs a safe
+detached `.bat` self-replace + relaunch while preserving `fischflow_settings.json`.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from typing import Callable, Optional
+
+from fischflow import __app_name__, __version__
+
+GITHUB_OWNER = "Dimasbdev"
+GITHUB_REPO = "FischFlow"
+GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
+GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
+
+
+def parse_semver(version_str: str) -> tuple:
+    """Parse version/tag string (e.g. 'v1.2.3') into a comparable tuple of ints."""
+    if not version_str:
+        return (0,)
+    cleaned = str(version_str).strip()
+    if cleaned.lower().startswith("v"):
+        cleaned = cleaned[1:]
+    core = cleaned.split("-", 1)[0].split("+", 1)[0]
+    nums = [int(tok) for tok in re.findall(r"\d+", core)]
+    return tuple(nums) if nums else (0,)
+
+
+def is_newer_version(remote_version: str, current_version: str = __version__) -> bool:
+    """Return True if `remote_version` is strictly newer than `current_version`."""
+    r = parse_semver(remote_version)
+    c = parse_semver(current_version)
+    length = max(len(r), len(c))
+    r_pad = r + (0,) * (length - len(r))
+    c_pad = c + (0,) * (length - len(c))
+    return r_pad > c_pad
+
+
+def can_self_update_exe() -> bool:
+    """Return True when running as a packaged Windows `.exe` eligible for in-place swap."""
+    return bool(
+        getattr(sys, "frozen", False)
+        and sys.platform == "win32"
+        and str(getattr(sys, "executable", "")).lower().endswith(".exe")
+    )
+
+
+def _select_windows_exe_asset(release_payload: dict) -> tuple:
+    """Return `(download_url, asset_size)` for the Windows `.exe` asset if attached."""
+    assets = release_payload.get("assets") or []
+    for asset in assets:
+        name = str(asset.get("name", "")).strip().lower()
+        if name == "fischflow.exe" or name.endswith(".exe"):
+            url = asset.get("browser_download_url")
+            if url:
+                return str(url), int(asset.get("size") or 0)
+    return None, 0
+
+
+def check_for_updates(
+    current_version: str = __version__,
+    api_url: str = GITHUB_LATEST_RELEASE_API,
+    timeout: float = 6.0,
+) -> dict:
+    """
+    Query GitHub latest release metadata and compare against `current_version`.
+    Always returns a structured dict and never raises on network failures.
+    """
+    headers = {
+        "User-Agent": f"{__app_name__}/{current_version}",
+        "Accept": "application/vnd.github+json",
+    }
+    req = urllib.request.Request(api_url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, OSError) as exc:
+        return {
+            "ok": False,
+            "update_available": False,
+            "current_version": current_version,
+            "latest_version": current_version,
+            "tag_name": "",
+            "release_url": GITHUB_RELEASES_URL,
+            "download_url": None,
+            "asset_size": 0,
+            "notes": "",
+            "error": str(exc),
+        }
+
+    tag_name = str(payload.get("tag_name") or "").strip()
+    latest_ver = tag_name.lstrip("vV") if tag_name else current_version
+    dl_url, asset_size = _select_windows_exe_asset(payload)
+    release_url = str(payload.get("html_url") or GITHUB_RELEASES_URL)
+    notes = str(payload.get("body") or "").strip()
+
+    return {
+        "ok": True,
+        "update_available": is_newer_version(tag_name or latest_ver, current_version),
+        "current_version": current_version,
+        "latest_version": latest_ver,
+        "tag_name": tag_name,
+        "release_url": release_url,
+        "download_url": dl_url,
+        "asset_size": asset_size,
+        "notes": notes,
+        "error": None,
+    }
+
+
+def download_update_binary(
+    download_url: str,
+    dest_path: Optional[str] = None,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+    timeout: float = 60.0,
+) -> str:
+    """
+    Stream a release binary to `dest_path` (default `<exe>.new`) and verify PE header
+    + minimum file size before returning the staged file path.
+    """
+    if not download_url:
+        raise ValueError("Missing download URL for update.")
+
+    if dest_path is None:
+        base_exe = os.path.abspath(sys.executable)
+        dest_path = f"{base_exe}.new"
+
+    parent = os.path.dirname(os.path.abspath(dest_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+    tmp_part = f"{dest_path}.part"
+    req = urllib.request.Request(
+        download_url,
+        headers={"User-Agent": f"{__app_name__}/{__version__}"},
+    )
+    downloaded = 0
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_part, "wb") as out_f:
+            total = int(resp.headers.get("Content-Length") or 0)
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+                downloaded += len(chunk)
+                if progress_cb is not None:
+                    progress_cb(downloaded, total)
+
+        if downloaded < 1024:
+            raise ValueError(f"Downloaded file too small ({downloaded} bytes)")
+        if str(dest_path).lower().endswith((".exe", ".exe.new")):
+            with open(tmp_part, "rb") as check_f:
+                magic = check_f.read(2)
+            if magic != b"MZ":
+                raise ValueError("Downloaded binary is not a valid Windows executable")
+
+        os.replace(tmp_part, dest_path)
+        return dest_path
+    except Exception:
+        try:
+            if os.path.exists(tmp_part):
+                os.remove(tmp_part)
+        except OSError:
+            pass
+        raise
+
+
+def build_windows_replace_script(
+    new_exe_path: str,
+    target_exe_path: str,
+    pid: int,
+) -> str:
+    """Build the Windows batch script text that waits for `pid`, swaps `.exe`, and relaunches."""
+    target = os.path.abspath(target_exe_path)
+    new_bin = os.path.abspath(new_exe_path)
+    return (
+        "@echo off\r\n"
+        "setlocal\r\n"
+        f'set "TARGET={target}"\r\n'
+        f'set "NEWFILE={new_bin}"\r\n'
+        "for /L %%i in (1,1,20) do (\r\n"
+        f'    tasklist /FI "PID eq {int(pid)}" 2>NUL | find "{int(pid)}" >NUL\r\n'
+        "    if errorlevel 1 goto replace\r\n"
+        "    timeout /t 1 /nobreak >NUL\r\n"
+        ")\r\n"
+        ":replace\r\n"
+        'move /Y "%NEWFILE%" "%TARGET%" >NUL 2>&1\r\n'
+        "if errorlevel 1 (\r\n"
+        "    timeout /t 1 /nobreak >NUL\r\n"
+        '    move /Y "%NEWFILE%" "%TARGET%" >NUL 2>&1\r\n'
+        ")\r\n"
+        'start "" "%TARGET%"\r\n'
+        'del "%~f0"\r\n'
+    )
+
+
+def launch_windows_self_replace(
+    new_exe_path: str,
+    target_exe_path: Optional[str] = None,
+    pid: Optional[int] = None,
+) -> str:
+    """Write and spawn a detached helper batch script to replace the running `.exe` and restart it."""
+    target = os.path.abspath(target_exe_path or sys.executable)
+    cur_pid = int(os.getpid() if pid is None else pid)
+    script_text = build_windows_replace_script(new_exe_path, target, cur_pid)
+
+    bat_path = os.path.join(tempfile.gettempdir(), f"fischflow_update_{cur_pid}.bat")
+    with open(bat_path, "w", encoding="utf-8", newline="") as f:
+        f.write(script_text)
+
+    creation_flags = (
+        getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    )
+    subprocess.Popen(
+        ["cmd.exe", "/c", bat_path],
+        creationflags=creation_flags,
+        close_fds=True,
+    )
+    return bat_path

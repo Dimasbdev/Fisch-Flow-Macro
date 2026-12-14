@@ -23,6 +23,7 @@ from fischflow.core import config
 from fischflow.core import rods
 from fischflow import platform as platform_support
 from fischflow.app import settings as settings_manager
+from fischflow.app import updater
 from fischflow.vision import GameVision
 from main import FischFlowCLI, run_display_check
 from fischflow.ui.overlay import MiniHudOverlay
@@ -779,6 +780,139 @@ class TestMinimalistHudAndGui(unittest.TestCase):
         finally:
             cli.stop()
             cli.vision.close()
+            settings_manager.apply_settings_dict(orig)
+
+
+class _MockHTTPResponse:
+    def __init__(self, body_bytes, headers=None):
+        self._data = body_bytes
+        self._pos = 0
+        self.headers = headers or {"Content-Length": str(len(body_bytes))}
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            chunk = self._data[self._pos:]
+            self._pos = len(self._data)
+            return chunk
+        chunk = self._data[self._pos:self._pos + n]
+        self._pos += len(chunk)
+        return chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class TestAutoUpdater(unittest.TestCase):
+    def test_semver_comparison(self):
+        self.assertEqual(updater.parse_semver("v1.2.3"), (1, 2, 3))
+        self.assertEqual(updater.parse_semver("2.0"), (2, 0))
+        self.assertTrue(updater.is_newer_version("v1.0.1", "1.0.0"))
+        self.assertTrue(updater.is_newer_version("v1.1.0", "1.0.9"))
+        self.assertFalse(updater.is_newer_version("v1.0.0", "1.0.0"))
+        self.assertFalse(updater.is_newer_version("v0.9.9", "1.0.0"))
+
+    def test_check_for_updates_mocked_and_offline_error(self):
+        import json
+
+        payload = json.dumps({
+            "tag_name": "v1.2.0",
+            "html_url": "https://github.com/Dimasbdev/FischFlow/releases/tag/v1.2.0",
+            "body": "Bugfixes & updater",
+            "assets": [
+                {
+                    "name": "FischFlow.exe",
+                    "browser_download_url": "https://example.com/FischFlow.exe",
+                    "size": 12345678,
+                }
+            ],
+        }).encode("utf-8")
+
+        with patch("urllib.request.urlopen", return_value=_MockHTTPResponse(payload)):
+            info = updater.check_for_updates(current_version="1.0.0")
+        self.assertTrue(info["ok"])
+        self.assertTrue(info["update_available"])
+        self.assertEqual(info["latest_version"], "1.2.0")
+        self.assertEqual(info["download_url"], "https://example.com/FischFlow.exe")
+        self.assertEqual(info["asset_size"], 12345678)
+
+        with patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            err = updater.check_for_updates(current_version="1.0.0")
+        self.assertFalse(err["ok"])
+        self.assertFalse(err["update_available"])
+        self.assertIn("offline", err["error"])
+
+    def test_download_update_binary_validates_pe_header_and_size(self):
+        valid_pe = b"MZ" + (b"\x90" * 2048)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dest = os.path.join(tmpdir, "FischFlow.exe.new")
+            seen = []
+            with patch("urllib.request.urlopen", return_value=_MockHTTPResponse(valid_pe)):
+                out = updater.download_update_binary(
+                    "https://example.com/FischFlow.exe",
+                    dest_path=dest,
+                    progress_cb=lambda d, t: seen.append((d, t)),
+                )
+            self.assertEqual(out, dest)
+            self.assertTrue(os.path.exists(dest))
+            self.assertFalse(os.path.exists(dest + ".part"))
+            self.assertEqual(seen[-1], (len(valid_pe), len(valid_pe)))
+
+            # Reject HTML/invalid bytes pretending to be a Windows .exe
+            bad_html = b"<html>404 Not Found</html>" + (b" " * 2048)
+            bad_dest = os.path.join(tmpdir, "Bad.exe.new")
+            with patch("urllib.request.urlopen", return_value=_MockHTTPResponse(bad_html)):
+                with self.assertRaises(ValueError):
+                    updater.download_update_binary("https://example.com/Bad.exe", dest_path=bad_dest)
+            self.assertFalse(os.path.exists(bad_dest))
+            self.assertFalse(os.path.exists(bad_dest + ".part"))
+
+    def test_windows_replace_script_contains_swap_and_relaunch(self):
+        script = updater.build_windows_replace_script(
+            r"C:\FischFlow\FischFlow.exe.new",
+            r"C:\FischFlow\FischFlow.exe",
+            pid=4321,
+        )
+        self.assertIn("PID eq 4321", script)
+        self.assertIn('move /Y "%NEWFILE%" "%TARGET%"', script)
+        self.assertIn('start "" "%TARGET%"', script)
+        self.assertIn('del "%~f0"', script)
+
+    def test_main_window_update_banner_and_settings_persistence(self):
+        orig = settings_manager.snapshot_config()
+        win = MainWindow(persist_settings=False)
+        win.show()
+        app.processEvents()
+        try:
+            self.assertFalse(win.update_banner.isVisible())
+
+            win.on_update_check_finished({
+                "ok": True,
+                "update_available": True,
+                "latest_version": "9.9.9",
+                "tag_name": "v9.9.9",
+                "release_url": "https://github.com/Dimasbdev/FischFlow/releases/tag/v9.9.9",
+                "download_url": "https://example.com/FischFlow.exe",
+            })
+            self.assertTrue(win.update_banner.isVisible())
+            self.assertIn("v9.9.9", win.lbl_update_msg.text())
+
+            win.dismiss_update_banner()
+            self.assertFalse(win.update_banner.isVisible())
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                path = os.path.join(tmpdir, "settings.json")
+                config.AUTO_CHECK_UPDATES = False
+                self.assertTrue(settings_manager.save_settings(path=path))
+                settings_manager.reset_to_defaults(persist=False)
+                self.assertTrue(config.AUTO_CHECK_UPDATES)
+                settings_manager.load_settings(path=path)
+                self.assertFalse(config.AUTO_CHECK_UPDATES)
+        finally:
+            win.close()
+            app.processEvents()
             settings_manager.apply_settings_dict(orig)
 
 

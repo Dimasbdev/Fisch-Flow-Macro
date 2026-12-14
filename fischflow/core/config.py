@@ -403,6 +403,7 @@ SAFETY_AUTO_RETRY = True         # Cool down and auto-retry before permanent Saf
 SAFETY_RETRY_COOLDOWN = 25.0     # Cooldown wait (seconds) before auto-retrying
 SAFETY_MAX_RETRIES = 3           # Consecutive cooldown-retry cycles without a catch before Safety Pause
 ALWAYS_ON_TOP = True
+AUTO_CHECK_UPDATES = True        # Non-blocking GitHub Releases check on startup
 
 # Hotbar Slots (used only during unstick recovery when configured)
 ROD_SLOT_KEY = "1"
