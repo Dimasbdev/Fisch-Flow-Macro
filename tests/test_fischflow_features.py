@@ -876,6 +876,8 @@ class TestAutoUpdater(unittest.TestCase):
             pid=4321,
         )
         self.assertIn("PID eq 4321", script)
+        self.assertIn('set "_MEIPASS2="', script)
+        self.assertIn("ping -n 2 127.0.0.1", script)
         self.assertIn('move /Y "%NEWFILE%" "%TARGET%"', script)
         self.assertIn('start "" "%TARGET%"', script)
         self.assertIn('del "%~f0"', script)

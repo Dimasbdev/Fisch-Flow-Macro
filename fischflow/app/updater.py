@@ -188,17 +188,19 @@ def build_windows_replace_script(
         "setlocal\r\n"
         f'set "TARGET={target}"\r\n'
         f'set "NEWFILE={new_bin}"\r\n'
+        'set "_MEIPASS2="\r\n'
         "for /L %%i in (1,1,20) do (\r\n"
         f'    tasklist /FI "PID eq {int(pid)}" 2>NUL | find "{int(pid)}" >NUL\r\n'
         "    if errorlevel 1 goto replace\r\n"
-        "    timeout /t 1 /nobreak >NUL\r\n"
+        "    ping -n 2 127.0.0.1 >NUL\r\n"
         ")\r\n"
         ":replace\r\n"
-        'move /Y "%NEWFILE%" "%TARGET%" >NUL 2>&1\r\n'
-        "if errorlevel 1 (\r\n"
-        "    timeout /t 1 /nobreak >NUL\r\n"
+        "for /L %%r in (1,1,10) do (\r\n"
         '    move /Y "%NEWFILE%" "%TARGET%" >NUL 2>&1\r\n'
+        "    if not errorlevel 1 goto launch\r\n"
+        "    ping -n 2 127.0.0.1 >NUL\r\n"
         ")\r\n"
+        ":launch\r\n"
         'start "" "%TARGET%"\r\n'
         'del "%~f0"\r\n'
     )
