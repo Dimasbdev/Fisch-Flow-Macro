@@ -46,15 +46,6 @@ from .tryhard import (
     try_fish_line_at,
     tryhard_scan,
 )
-from .pinion import (
-    note_hold_zone,
-    read_pinion_progress,
-    pin_marker_x,
-    pinion_scan,
-    NoteScanner,
-    PinionPlanner,
-    detect_pinions,
-)
 from .astraeus import detect_astraeus
 from .bellona import detect_bellona, BellonaScanner
 from .dreambreaker import read_dreambreaker_progress, DreambreakerTracker
@@ -110,13 +101,6 @@ __all__ = [
     "try_gap_bright",
     "try_fish_line_at",
     "tryhard_scan",
-    "note_hold_zone",
-    "read_pinion_progress",
-    "pin_marker_x",
-    "pinion_scan",
-    "NoteScanner",
-    "PinionPlanner",
-    "detect_pinions",
     "detect_astraeus",
     "detect_bellona",
     "BellonaScanner",

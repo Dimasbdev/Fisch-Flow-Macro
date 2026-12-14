@@ -11,7 +11,7 @@ import re
 import subprocess
 
 from pynput.mouse import Button, Controller as MouseController
-from pynput.keyboard import Key, Controller as KeyboardController
+from pynput.keyboard import Key, KeyCode, Controller as KeyboardController
 
 try:
     from Xlib import display as _xlib_display, X as _X, XK as _XK
@@ -210,6 +210,37 @@ def detect_display_scaling_linux() -> int:
     return 100
 
 
+_X11_SPECIAL_KEYSYMS = {
+    "shift": "Shift_L",
+    "shift_l": "Shift_L",
+    "shift_r": "Shift_R",
+    "ctrl": "Control_L",
+    "ctrl_l": "Control_L",
+    "ctrl_r": "Control_R",
+    "alt": "Alt_L",
+    "alt_l": "Alt_L",
+    "alt_r": "Alt_R",
+    "alt_gr": "ISO_Level3_Shift",
+    "space": "space",
+    "tab": "Tab",
+    "enter": "Return",
+    "esc": "Escape",
+    "caps_lock": "Caps_Lock",
+    "backspace": "BackSpace",
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right",
+    "home": "Home",
+    "end": "End",
+    "page_up": "Prior",
+    "page_down": "Next",
+    "insert": "Insert",
+    "delete": "Delete",
+    **{f"f{n}": f"F{n}" for n in range(1, 13)},
+}
+
+
 class _X11FastInput:
     """
     Sub-millisecond asynchronous input backend via X11 XTest + flush()
@@ -224,7 +255,7 @@ class _X11FastInput:
         if _HAS_XLIB:
             try:
                 self._dpy = _xlib_display.Display()
-                for name in ("Shift_L", "space", "Return", "Escape"):
+                for name in set(_X11_SPECIAL_KEYSYMS.values()):
                     ks = _XK.string_to_keysym(name)
                     if ks:
                         self._keycodes[name] = self._dpy.keysym_to_keycode(ks)
@@ -253,16 +284,16 @@ class _X11FastInput:
     def _resolve_keycode(self, key):
         if self._dpy is None:
             return 0
-        if key in (Key.shift, getattr(Key, "shift_l", Key.shift)):
-            return self._keycodes.get("Shift_L", 0)
-        if key == Key.space:
-            return self._keycodes.get("space", 0)
-        if key == Key.enter:
-            return self._keycodes.get("Return", 0)
-        if key == Key.esc:
-            return self._keycodes.get("Escape", 0)
-        if isinstance(key, str) and len(key) == 1:
-            ks = _XK.string_to_keysym(key)
+        if isinstance(key, Key):
+            xsym = _X11_SPECIAL_KEYSYMS.get(getattr(key, "name", ""))
+            if xsym:
+                return self._keycodes.get(xsym, 0)
+            return 0
+        ch = getattr(key, "char", None) if isinstance(key, KeyCode) else (key if isinstance(key, str) else None)
+        if isinstance(ch, str) and len(ch) == 1:
+            ks = _XK.string_to_keysym(ch)
+            if not ks and 0x20 <= ord(ch) <= 0x7E:
+                ks = ord(ch)
             if ks:
                 return self._dpy.keysym_to_keycode(ks)
         return 0

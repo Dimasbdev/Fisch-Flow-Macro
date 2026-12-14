@@ -2,13 +2,11 @@
 Regression & hardening test suite for FischFlow:
 1. Standard rod: stray white noise rejection (no min/max sweep), phantom fish rejection (no global median),
    and 1-5 frame fish occlusion coasting.
-2. Pinions Aria: multi-frame note_fresh updates (second note still detected after first lock),
-   stray white noise rejection on Pinions bar, and vectorized scan_all speed.
-3. Astraeus Serenade: anti-shrink history protection, arrow-fallback run selection, inactive state reset.
-4. Black Fairy: run-based fallback fish selection immune to distant phantoms.
-5. BarOverlay: strictly paints below CV capture area (non-overlapping) & repaint throttling.
-6. Config: update_screen_resolution synchronizes MONITOR_NOTE_REGION & BELLONA_BAR_* globals.
-7. ReelController: velocity-spike clamping across small dt or long gaps.
+2. Astraeus Serenade: anti-shrink history protection, arrow-fallback run selection, inactive state reset.
+3. Black Fairy: run-based fallback fish selection immune to distant phantoms.
+4. BarOverlay: strictly paints below CV capture area (non-overlapping) & repaint throttling.
+5. Config: update_screen_resolution synchronizes MONITOR_FAIRY_REGION & BELLONA_BAR_* globals.
+6. ReelController: velocity-spike clamping across small dt or long gaps.
 """
 
 import os
@@ -24,9 +22,6 @@ if PROJECT_DIR not in sys.path:
 from fischflow.core import config
 from fischflow.vision import (
     GameVision,
-    NoteScanner,
-    PinionPlanner,
-    detect_pinions,
     detect_astraeus,
     detect_black_fairy,
 )
@@ -227,58 +222,6 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertAlmostEqual(r2["bar_right"], 554, delta=3)
 
 
-class TestPinionMultiFrameHardening(unittest.TestCase):
-    def test_detect_pinions_updates_note_on_subsequent_fresh_frames(self):
-        """detect_pinions must not freeze note_fresh=False after the first frame."""
-        gv = GameVision()
-        bar_frame = np.zeros((111, 762, 3), dtype=np.uint8)
-        bar_frame[18:46, 200:320] = (241, 241, 241)
-        bar_frame[18:46, 258:262] = (67, 75, 91)
-
-        note1 = np.zeros((640, 1114, 3), dtype=np.uint8)
-        note1[300:320, 400:425] = (178, 207, 255)
-        info1 = gv.detect_bar_and_fish(bar_frame, special_rod="Pinions Aria", note_frame_rgb=note1)
-        first_note_x = info1["note_x"]
-        self.assertGreater(first_note_x, 0)
-
-        # First note disappears, new note spawns at x=700 (>55px away)
-        note2 = np.zeros((640, 1114, 3), dtype=np.uint8)
-        note2[200:220, 700:725] = (178, 207, 255)
-
-        # On frame 2 with note_miss, note_scanner holds a brief lock (<=0.26s),
-        # then after >0.26s must lock onto the new note at x=700!
-        gv.note_scanner.note_miss_at = time.perf_counter() - 0.30
-        info2 = detect_pinions(
-            bar_frame,
-            note_frame_rgb=note2,
-            note_scanner=gv.note_scanner,
-            pinion_planner=gv.pinion_planner,
-            note_fresh=True,
-            now=time.perf_counter()
-        )
-        # After miss timeout, next note_fresh=True frame locks onto note2
-        info3 = detect_pinions(
-            bar_frame,
-            note_frame_rgb=note2,
-            note_scanner=gv.note_scanner,
-            pinion_planner=gv.pinion_planner,
-            note_fresh=True,
-            now=time.perf_counter()
-        )
-        self.assertGreater(info3["note_x"], first_note_x + 150)
-
-    def test_detect_pinions_ignores_stray_white_noise(self):
-        frame = np.zeros((111, 762, 3), dtype=np.uint8)
-        frame[18:46, 150:270] = (241, 241, 241)
-        frame[18:46, 700:740] = (241, 241, 241)
-        frame[18:46, 208:212] = (67, 75, 91)
-
-        info = detect_pinions(frame, note_scanner=NoteScanner(), pinion_planner=PinionPlanner())
-        self.assertTrue(info["bar_found"])
-        self.assertEqual(info["bar_left"], 150)
-        self.assertEqual(info["bar_right"], 269)
-
-
 class TestAstraeusAndFairyHardening(unittest.TestCase):
     def test_astraeus_anti_shrink_and_inactive_reset(self):
         gv = GameVision()
@@ -342,14 +285,14 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
         finally:
             bar.close()
 
-    def test_update_screen_resolution_syncs_note_and_bellona_globals(self):
+    def test_update_screen_resolution_syncs_fairy_and_bellona_globals(self):
         orig = (config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y)
         try:
             config.update_screen_resolution(1280, 720, window_x=10, window_y=20)
             self.assertEqual(config.BELLONA_BAR_LEFT, 10 + int(round(1280 * 0.05)))
-            self.assertEqual(config.MONITOR_NOTE_REGION["left"], config.NOTE_LEFT)
-            self.assertEqual(config.MONITOR_NOTE_REGION["width"], config.NOTE_WIDTH)
-            self.assertEqual(config.MONITOR_NOTE_REGION["height"], config.NOTE_HEIGHT)
+            self.assertEqual(config.MONITOR_FAIRY_REGION["left"], config.FAIRY_NOTE_LEFT)
+            self.assertEqual(config.MONITOR_FAIRY_REGION["width"], config.FAIRY_NOTE_WIDTH)
+            self.assertEqual(config.MONITOR_FAIRY_REGION["height"], config.FAIRY_NOTE_HEIGHT)
         finally:
             config.update_screen_resolution(orig[0], orig[1], orig[2], orig[3])
 

@@ -4,6 +4,20 @@
 
 ---
 
+## Download (Windows)
+
+For Windows users who just want to run the app without installing Python:
+
+- **Direct Download:** [**FischFlow.exe (Latest Release)**](https://github.com/Dimasbdev/FischFlow/releases/latest/download/FischFlow.exe)
+- **All Releases & Changelogs:** [**GitHub Releases**](https://github.com/Dimasbdev/FischFlow/releases)
+
+Quick start with `FischFlow.exe`:
+1. Place `FischFlow.exe` in its own folder (your settings `fischflow_settings.json` will be saved automatically in the same folder).
+2. Double-click `FischFlow.exe` *(if Windows SmartScreen shows a warning because the binary is unsigned, click **More info -> Run anyway**)*.
+3. Open Roblox Fisch (**1920×1080 Fullscreen**, **100% display scale**), hold your fishing rod, enable UI Navigation (`\`), and press **`F5`** to start/pause.
+
+---
+
 ## Project Layout
 
 ```text
@@ -31,18 +45,18 @@ FischFlow/
   - **Linux (X11 / Sober / XWayland)**: Sub-millisecond XTest input injection, `wmctrl` + `xwininfo` + `xprop` window/fullscreen detection, and transparent click-through PyQt5 overlays.
   - **Windows**: Native Win32 `SendInput` fast input, DPI-awareness scaling detection, client-rect window tracking, and layered click-through overlays.
 - **Minimalist On-Screen HUD & Precision Bar Overlay**
-  - Compact 2-line floating pill showing active rod profile, state, runtime stopwatch, catch/loss counters, and win rate.
+  - Compact 2-line floating pill showing active rod profile, state, runtime stopwatch, and session stats (`✓`, `✕`, rate).
   - Direct click-through minigame bar tracker rendered strictly below the CV capture region.
-- **Safety & Preflight Handlers**
+- **Safety & AFK Handlers**
   - **Hold Rod First**: Automatically verifies your hotbar state and requires you to hold/equip your rod first before starting.
   - **Live Display & Window Sync**: Auto-tracks scaling (`100%` recommended), resolution (`1920×1080` fullscreen / `1920×1060` or custom windowed), and fullscreen state.
   - **Focus Guard**: Automatically releases held inputs and pauses if Roblox loses active window focus.
-  - **Disconnect / Consecutive-Fail Guard**: Safety-pauses if consecutive failures exceed threshold or the Roblox window disappears.
+  - **AFK Auto-Retry & Safety Pause**: Runs a configurable safety cooldown + auto-retry cycle (`25s`, max `3x`) for transient lag/popups before pausing permanently on persistent failures or window close.
 - **Persistent Settings**
-  - Save and restore timings (`Cast Hold`, `Bobber Wait`, `Restart Delay`), safety toggles, rod profiles, and per-rod tuning in `fischflow_settings.json`.
+  - Save and restore timings (`Cast Hold`, `Bobber Wait`, `Restart Delay`, `Cooldown`, `Max Retries`), safety toggles, rod profiles, and per-rod tuning (including custom **Black Fairy** keybind) in `fischflow_settings.json`.
 - **Supported Rod Profiles**
-  - Standard Rods (Carbon, Steady, Rapid, Depths, etc.)
-  - **Black Fairy**, **Bellona's Waraxe**, **Astraeus Serenade**, **Pinions Aria**, **Tryhard Rod**, **Ruinous Oath**, **Sanguine Spire**, **Rainbow Cluster**, **Toxinburst**, **Fabulous Rod**, **Evil Pitchfork**, **Toxic Spire**, **Onirifalx**, **Verdant Oath**, and **Blade of Glorp**.
+  - **Standard Rod (Default)**: Use this for **any rod with a normal white minigame bar** (Carbon, Steady, Rapid, Depths, Trident, Seraphic, Heaven's, No-Life, etc.).
+  - **Special Rods** *(select only if you are using one of these specific rods)*: **Black Fairy** (customizable ability keybind via preset/Bind Key), **Bellona's Waraxe**, **Astraeus Serenade**, **Tryhard Rod**, **Ruinous Oath**, **Sanguine Spire**, **Rainbow Cluster**, **Toxinburst**, **Fabulous Rod**, **Dreambreaker**, **Igneous Rupturer**, **Evil Pitchfork**, **Toxic Spire**, **Onirifalx**, **Verdant Oath**, **Blade of Glorp**, and **Halibut Harpoon**.
 
 ---
 

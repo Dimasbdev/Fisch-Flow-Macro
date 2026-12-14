@@ -635,7 +635,6 @@ class TestCLIGUIIntegration(unittest.TestCase):
             self.assertEqual(win.worker.special_rod, "Bellona's Waraxe")
             self.assertFalse(win.astraeus_group.isVisible())
             self.assertFalse(win.tryhard_group.isVisible())
-            self.assertFalse(win.pinion_group.isVisible())
         finally:
             win.close()
             config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)

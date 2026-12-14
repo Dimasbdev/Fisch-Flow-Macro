@@ -5,6 +5,7 @@ safety handlers: Focus Guard, pre-start rod check, anti-stuck input release,
 display/window resync, and consecutive-failure disconnect guard.
 """
 
+import math
 import threading
 import time
 from pynput import mouse
@@ -43,6 +44,8 @@ class FishingEngine:
         self._last_equipped_slot = None
         self._roblox_window_present = False
         self.consecutive_fails = 0
+        self.safety_retries = 0
+        self.total_fails = 0
         self.last_display_env = None
 
     def _sleep_interruptible(self, duration, require_running=False):
@@ -212,6 +215,7 @@ class FishingEngine:
                 return
 
             self.consecutive_fails = 0
+            self.safety_retries = 0
             self.host.running = True
             self._last_focus_check = time.perf_counter()
             self._waiting_for_focus_until = 0.0
@@ -336,6 +340,53 @@ class FishingEngine:
 
         self._set_fail_count(0)
 
+    def _perform_safety_cooldown(self, max_retries: int) -> bool:
+        """
+        Wait through a non-blocking safety cooldown before auto-retrying after
+        consecutive failures, while keeping Focus Guard and window-close guards active.
+        """
+        self.release_all_inputs()
+        cooldown = max(0.05, float(getattr(config, "SAFETY_RETRY_COOLDOWN", 25.0)))
+        self._on_log(
+            f"[!] Safety Cooldown ({self.safety_retries}/{max_retries}): "
+            f"{self.consecutive_fails} consecutive failures — waiting {cooldown:.0f}s before auto-retry..."
+        )
+        deadline = time.perf_counter() + cooldown
+        last_sec = -1
+        while self.host.running and not self.host.stop_requested:
+            rem = deadline - time.perf_counter()
+            if rem <= 0.0:
+                break
+            if self._roblox_window_present and detect_roblox_window() is None:
+                self._on_log("[!] Safety Pause: Roblox window disappeared.")
+                self.pause_macro(state_text="Paused (Window Closed)")
+                return False
+            if self._check_focus_guard(force=True):
+                return False
+            sec = max(1, int(math.ceil(rem)))
+            if sec != last_sec:
+                last_sec = sec
+                self._on_state(f"Cooldown {sec}s")
+            time.sleep(min(0.25, rem))
+
+        if not self.host.running or self.host.stop_requested:
+            return False
+
+        if self.host.vision.is_pause_menu_open():
+            self.host.kb_ctrl.press(Key.esc)
+            time.sleep(0.04)
+            self.host.kb_ctrl.release(Key.esc)
+            time.sleep(0.15)
+
+        self.consecutive_fails = 0
+        self._set_fail_count(0)
+        self._on_stats(self.host.cycle_count, self.host.catch_count, self.total_fails)
+        self.force_unstick_recovery()
+        if not self.host.running or self.host.stop_requested:
+            return False
+        self._on_log(f"[*] Cooldown complete — resuming fishing (Retry #{self.safety_retries}/{max_retries}).")
+        return True
+
     def cast_rod(self):
         if ensure_safe_cast_cursor(self.host.mouse_ctrl):
             time.sleep(0.05)
@@ -395,7 +446,6 @@ class FishingEngine:
         canonical_rod = resolve_rod_name(self.host.special_rod)
         is_bellona = (canonical_rod == "Bellona's Waraxe")
         is_fairy = (canonical_rod == "Black Fairy")
-        is_pinion = (canonical_rod == "Pinions Aria")
 
         if is_bellona:
             self.host.bellona_ctrl.reset()
@@ -408,7 +458,6 @@ class FishingEngine:
         no_bar_time = None
         minigame_start_time = time.time()
         minigame_timed_out = False
-        prev_res = False
         active_frames = 0
         prev_loop_t0 = None
         ema_dt = 1.0 / 120.0
@@ -494,7 +543,7 @@ class FishingEngine:
                     bar_lost_time = None
                     active_frames += 1
 
-                if not info.get("bar_found", False) and not info.get("fairy_active", False) and not info.get("is_resonance", False):
+                if not info.get("bar_found", False) and not info.get("fairy_active", False):
                     if no_bar_time is None:
                         no_bar_time = time.time()
                     elif (time.time() - no_bar_time) >= getattr(config, "NO_BAR_TIMEOUT", 2.0):
@@ -502,14 +551,6 @@ class FishingEngine:
                         break
                 else:
                     no_bar_time = None
-
-                if is_pinion:
-                    cur_res = info.get("is_resonance", False)
-                    if cur_res and not prev_res:
-                        self._on_log("[!] Pinions Aria: Resonance active (dual-note lock).")
-                    elif not cur_res and prev_res:
-                        self._on_log("[*] Pinions Aria: Exited Resonance.")
-                    prev_res = cur_res
 
                 target = info.get("target_x", info.get("fish_x", -1))
                 if target < 0:
@@ -523,7 +564,6 @@ class FishingEngine:
                         bar_left=info.get("bar_left", -1),
                         bar_right=info.get("bar_right", -1),
                         special_rod=self.host.special_rod,
-                        is_note=info.get("is_note", False),
                         inverted=bool(info.get("inverted", False)),
                     )
                 else:
@@ -578,11 +618,18 @@ class FishingEngine:
                     self.pause_macro(state_text="Paused (Window Closed)")
                     continue
 
-                # Consecutive-fail disconnect / no-water guard
+                # Consecutive-fail disconnect / no-water guard (with AFK Cooldown & Auto-Retry)
                 max_fails = getattr(config, "MAX_CONSECUTIVE_FAILS", 6)
                 if self.consecutive_fails >= max_fails:
+                    auto_retry = bool(getattr(config, "SAFETY_AUTO_RETRY", True))
+                    max_retries = max(1, int(getattr(config, "SAFETY_MAX_RETRIES", 3)))
+                    if auto_retry and self.safety_retries < max_retries:
+                        self.safety_retries += 1
+                        self._perform_safety_cooldown(max_retries)
+                        continue
+                    retry_note = f" after {self.safety_retries}x cooldown retries" if auto_retry else ""
                     self._on_log(
-                        f"[!] Safety Pause: {self.consecutive_fails} consecutive failures — check connection, bait, or water view."
+                        f"[!] Safety Pause: {self.consecutive_fails} consecutive failures{retry_note} — check connection, bait, or water view."
                     )
                     self.pause_macro(state_text="Safety Pause")
                     continue
@@ -593,7 +640,7 @@ class FishingEngine:
                         continue
 
                 self.host.cycle_count += 1
-                self._on_stats(self.host.cycle_count, self.host.catch_count, self._get_fail_count())
+                self._on_stats(self.host.cycle_count, self.host.catch_count, self.total_fails)
                 self._on_log(f"\n--- Cycle #{self.host.cycle_count} started ---")
 
                 self._on_state("Casting")
@@ -617,8 +664,9 @@ class FishingEngine:
                     new_f = self._get_fail_count() + 1
                     self._set_fail_count(new_f)
                     self.consecutive_fails += 1
-                    self._on_stats(self.host.cycle_count, self.host.catch_count, new_f)
-                    self._on_log(f"[-] Shake timeout / no bite (Fail #{new_f}).")
+                    self.total_fails += 1
+                    self._on_stats(self.host.cycle_count, self.host.catch_count, self.total_fails)
+                    self._on_log(f"[-] Shake timeout / no bite (Fail #{self.total_fails}).")
 
                     if self.host.vision.is_pause_menu_open():
                         self.host.kb_ctrl.press(Key.esc)
@@ -643,14 +691,16 @@ class FishingEngine:
                     self.host.catch_count += 1
                     self._set_fail_count(0)
                     self.consecutive_fails = 0
-                    self._on_stats(self.host.cycle_count, self.host.catch_count, 0)
-                    self._on_log(f"[+] Catch #{self.host.catch_count} succeeded!")
+                    self.safety_retries = 0
+                    self._on_stats(self.host.cycle_count, self.host.catch_count, self.total_fails)
+                    self._on_log(f"[+] Cycle #{self.host.cycle_count} completed (Total success: {self.host.catch_count}).")
                 else:
                     new_f = self._get_fail_count() + 1
                     self._set_fail_count(new_f)
                     self.consecutive_fails += 1
-                    self._on_stats(self.host.cycle_count, self.host.catch_count, new_f)
-                    self._on_log(f"[-] Minigame lost / interrupted (Fail #{new_f}).")
+                    self.total_fails += 1
+                    self._on_stats(self.host.cycle_count, self.host.catch_count, self.total_fails)
+                    self._on_log(f"[-] Minigame lost / interrupted (Fail #{self.total_fails}).")
 
                 self._on_state("Restarting")
                 self._sleep_interruptible(config.RESTART_DELAY, require_running=True)

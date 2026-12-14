@@ -8,7 +8,53 @@ Windows (Win32) platform backend for FischFlow:
 """
 
 from pynput.mouse import Button, Controller as MouseController
-from pynput.keyboard import Key, Controller as KeyboardController
+from pynput.keyboard import Key, KeyCode, Controller as KeyboardController
+
+_WIN32_SPECIAL_VKS = {
+    "shift": 0xA0,
+    "shift_l": 0xA0,
+    "shift_r": 0xA1,
+    "ctrl": 0xA2,
+    "ctrl_l": 0xA2,
+    "ctrl_r": 0xA3,
+    "alt": 0xA4,
+    "alt_l": 0xA4,
+    "alt_r": 0xA5,
+    "alt_gr": 0xA5,
+    "space": 0x20,
+    "tab": 0x09,
+    "enter": 0x0D,
+    "esc": 0x1B,
+    "caps_lock": 0x14,
+    "backspace": 0x08,
+    "page_up": 0x21,
+    "page_down": 0x22,
+    "end": 0x23,
+    "home": 0x24,
+    "left": 0x25,
+    "up": 0x26,
+    "right": 0x27,
+    "down": 0x28,
+    "insert": 0x2D,
+    "delete": 0x2E,
+    **{f"f{n}": 0x6F + n for n in range(1, 13)},
+}
+
+_WIN32_OEM_VKS = {
+    ";": 0xBA,
+    "=": 0xBB,
+    ",": 0xBC,
+    "-": 0xBD,
+    ".": 0xBE,
+    "/": 0xBF,
+    "`": 0xC0,
+    "[": 0xDB,
+    "\\": 0xDC,
+    "]": 0xDD,
+    "'": 0xDE,
+}
+
+_WIN32_EXTENDED_VKS = {0xA3, 0xA5, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E}
 
 try:
     import ctypes
@@ -233,6 +279,8 @@ class _Win32FastInput:
         try:
             scan = self._user32.MapVirtualKeyW(vk, 0)
             flags = 0x0002 if key_up else 0x0000
+            if vk in _WIN32_EXTENDED_VKS:
+                flags |= 0x0001
             inp = _WIN32_INPUT(
                 type=1,
                 union=_WIN32_INPUT_UNION(ki=_WIN32_KEYBDINPUT(vk, scan, flags, 0, 0)),
@@ -242,18 +290,22 @@ class _Win32FastInput:
             return False
 
     def _resolve_vk(self, key) -> int:
-        if key in (Key.shift, getattr(Key, "shift_l", Key.shift)):
-            return 0xA0
-        if key == Key.space:
-            return 0x20
-        if key == Key.enter:
-            return 0x0D
-        if key == Key.esc:
-            return 0x1B
-        if isinstance(key, str) and len(key) == 1:
-            ch = key.upper()
-            if "0" <= ch <= "9" or "A" <= ch <= "Z":
-                return ord(ch)
+        if isinstance(key, Key):
+            return _WIN32_SPECIAL_VKS.get(getattr(key, "name", ""), 0)
+        ch = getattr(key, "char", None) if isinstance(key, KeyCode) else (key if isinstance(key, str) else None)
+        if isinstance(ch, str) and len(ch) == 1:
+            up = ch.upper()
+            if "0" <= up <= "9" or "A" <= up <= "Z":
+                return ord(up)
+            if ch in _WIN32_OEM_VKS:
+                return _WIN32_OEM_VKS[ch]
+            if self._user32 is not None:
+                try:
+                    vk = int(self._user32.VkKeyScanW(ord(ch))) & 0xFF
+                    if 0 < vk < 0xFF:
+                        return vk
+                except Exception:
+                    pass
         return 0
 
     def press_mouse(self, button):

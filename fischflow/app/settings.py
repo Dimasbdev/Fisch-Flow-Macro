@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from fischflow.core import config
+from fischflow.core.controller import normalize_fairy_key
 from fischflow.core.rods import resolve_rod_name
 
 
@@ -39,6 +40,9 @@ _SETTING_SCHEMA = {
     "focus_guard_enabled": ("FOCUS_GUARD_ENABLED", bool, None, None),
     "require_equipped_rod": ("REQUIRE_EQUIPPED_ROD", bool, None, None),
     "max_consecutive_fails": ("MAX_CONSECUTIVE_FAILS", int, 2, 50),
+    "safety_auto_retry": ("SAFETY_AUTO_RETRY", bool, None, None),
+    "safety_retry_cooldown": ("SAFETY_RETRY_COOLDOWN", float, 5.0, 300.0),
+    "safety_max_retries": ("SAFETY_MAX_RETRIES", int, 1, 20),
     "unstick_after": ("UNSTICK_AFTER", int, 1, 20),
     "kp": ("KP", float, 0.05, 5.0),
     "kd": ("KD", float, 0.0, 5.0),
@@ -52,13 +56,6 @@ _SETTING_SCHEMA = {
     "tryhard_track_colors": ("TRYHARD_TRACK_COLORS", str, None, None),
     "tryhard_track_tolerance": ("TRYHARD_TRACK_TOLERANCE", int, 0, 255),
     "tryhard_stopping_distance_multiplier": ("TRYHARD_STOPPING_DISTANCE_MULTIPLIER", float, 1.0, 10.0),
-    # Pinions Aria
-    "note_color": ("NOTE_COLOR", str, None, None),
-    "note_color_tolerance": ("NOTE_COLOR_TOLERANCE", int, 6, 25),
-    "note_bias": ("NOTE_BIAS", int, 0, 100),
-    "note_handoff": ("NOTE_HANDOFF", int, 0, 200),
-    "note_region_height": ("NOTE_REGION_HEIGHT", int, 200, 1400),
-    "pinion_perfect_catch": ("PINION_PERFECT_CATCH", bool, None, None),
     # Astraeus Serenade
     "astraeus_bar_left_colors": ("ASTRAEUS_BAR_LEFT_COLORS", str, None, None),
     "astraeus_bar_right_colors": ("ASTRAEUS_BAR_RIGHT_COLORS", str, None, None),
@@ -122,14 +119,11 @@ def apply_settings_dict(data: dict) -> dict:
         if key == "special_rod":
             val = resolve_rod_name(val)
         elif key == "fairy_key":
-            val = "space" if "space" in val.lower() else "shift"
+            val = normalize_fairy_key(val)
 
         setattr(config, attr, val)
         applied[key] = val
 
-    # Keep derived config structures synchronized
-    if hasattr(config, "update_note_region"):
-        config.update_note_region(getattr(config, "NOTE_REGION_HEIGHT", 1000))
     return applied
 
 

@@ -88,32 +88,7 @@ TRYHARD_TRACK_COLORS = ""
 TRYHARD_TRACK_TOLERANCE = 20
 TRYHARD_STOPPING_DISTANCE_MULTIPLIER = 3.0
 
-# Pinions Aria Parameters
-NOTE_COLOR = "0xB2CFFF"
-NOTE_COLOR_TOLERANCE = 15
-NOTE_BIAS = 100
-NOTE_REGION_HEIGHT = 1000
-NOTE_HANDOFF = 50
-PINION_PERFECT_CATCH = True
-PINION_STOPPING_DISTANCE_MULTIPLIER = 3.0
-
-NOTE_SEARCH_AREA_LEFT_PCT = 29
-NOTE_SEARCH_AREA_RIGHT_PCT = 71
-NOTE_SEARCH_AREA_TOP_PCT = 13
-NOTE_SEARCH_AREA_BOTTOM_PCT = 88
-
-PINION_PROGRESS_WHITE = "0xDEE4FA"
-PINION_PROGRESS_PURPLE = "0x998FE4"
-PINION_MARKER_MAGENTA = "0xC580FC"
-PINION_MARKER_CYAN = "0x5AF7F9"
-
 BAR_BOTTOM_EXTRA = 65
-MONITOR_BAR_PINION = {
-    "left": BAR_LEFT,
-    "top": BAR_TOP - BAR_TOP_EXTRA,
-    "width": BAR_WIDTH,
-    "height": BAR_HEIGHT + BAR_TOP_EXTRA + BAR_BOTTOM_EXTRA,
-}
 
 MONITOR_BAR_DREAMBREAKER = {
     "left": BAR_LEFT,
@@ -121,61 +96,6 @@ MONITOR_BAR_DREAMBREAKER = {
     "width": BAR_WIDTH,
     "height": BAR_HEIGHT + BAR_TOP_EXTRA + BAR_BOTTOM_EXTRA,
 }
-
-NOTE_INDEP = True
-NOTE_LEFT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
-NOTE_RIGHT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
-NOTE_TOP = int(round(SCREEN_HEIGHT * (NOTE_SEARCH_AREA_TOP_PCT / 100.0)))
-NOTE_BOTTOM = BAR_TOP
-NOTE_WIDTH = max(20, NOTE_RIGHT - NOTE_LEFT)
-NOTE_HEIGHT = max(40, NOTE_BOTTOM - NOTE_TOP)
-
-MONITOR_NOTE_REGION = {
-    "left": NOTE_LEFT,
-    "top": NOTE_TOP,
-    "width": NOTE_WIDTH,
-    "height": NOTE_HEIGHT,
-}
-
-
-def update_note_region(height=None, left_pct=None, right_pct=None, top_pct=None, bottom_pct=None):
-    """Dynamically recalculate the Pinions Aria falling-notes capture bounding box."""
-    global NOTE_REGION_HEIGHT, NOTE_TOP, NOTE_BOTTOM, NOTE_HEIGHT, NOTE_LEFT, NOTE_RIGHT, NOTE_WIDTH, MONITOR_NOTE_REGION
-    global NOTE_SEARCH_AREA_LEFT_PCT, NOTE_SEARCH_AREA_RIGHT_PCT, NOTE_SEARCH_AREA_TOP_PCT, NOTE_SEARCH_AREA_BOTTOM_PCT
-
-    if left_pct is not None:
-        NOTE_SEARCH_AREA_LEFT_PCT = float(left_pct)
-    if right_pct is not None:
-        NOTE_SEARCH_AREA_RIGHT_PCT = float(right_pct)
-    if top_pct is not None:
-        NOTE_SEARCH_AREA_TOP_PCT = float(top_pct)
-    if bottom_pct is not None:
-        NOTE_SEARCH_AREA_BOTTOM_PCT = float(bottom_pct)
-
-    if height is not None:
-        NOTE_REGION_HEIGHT = int(height)
-
-    if height is not None and 0 < height < BAR_TOP:
-        NOTE_HEIGHT = height
-        NOTE_TOP = max(0, BAR_TOP - height)
-        NOTE_LEFT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
-        NOTE_RIGHT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
-        NOTE_WIDTH = max(20, NOTE_RIGHT - NOTE_LEFT)
-    else:
-        NOTE_LEFT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
-        NOTE_RIGHT = int(round(SCREEN_WIDTH * (NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
-        NOTE_TOP = int(round(SCREEN_HEIGHT * (NOTE_SEARCH_AREA_TOP_PCT / 100.0)))
-        NOTE_BOTTOM = BAR_TOP
-        NOTE_WIDTH = max(20, NOTE_RIGHT - NOTE_LEFT)
-        NOTE_HEIGHT = max(40, NOTE_BOTTOM - NOTE_TOP)
-
-    MONITOR_NOTE_REGION = {
-        "left": NOTE_LEFT,
-        "top": NOTE_TOP,
-        "width": NOTE_WIDTH,
-        "height": NOTE_HEIGHT,
-    }
-    return MONITOR_NOTE_REGION
 
 
 # Astraeus Serenade Parameters
@@ -289,9 +209,8 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
     global SCREEN_WIDTH, SCREEN_HEIGHT, WINDOW_X, WINDOW_Y
     global BAR_LEFT, BAR_RIGHT, BAR_TOP, BAR_BOTTOM, BAR_WIDTH, BAR_HEIGHT, MONITOR_BAR
     global STANDARD_BAR_BOTTOM_EXTRA, MONITOR_BAR_STANDARD, MONITOR_BAR_RUINOUS
-    global BAR_BOTTOM_EXTRA, MONITOR_BAR_PINION, MONITOR_BAR_DREAMBREAKER, MONITOR_BAR_BELLONA
+    global BAR_BOTTOM_EXTRA, MONITOR_BAR_DREAMBREAKER, MONITOR_BAR_BELLONA
     global BELLONA_BAR_LEFT, BELLONA_BAR_RIGHT, BELLONA_BAR_WIDTH, BELLONA_BAR_TOP, BELLONA_BAR_BOTTOM, BELLONA_BAR_HEIGHT
-    global NOTE_LEFT, NOTE_RIGHT, NOTE_TOP, NOTE_BOTTOM, NOTE_WIDTH, NOTE_HEIGHT, MONITOR_NOTE_REGION
     global FAIRY_NOTE_H, FAIRY_NOTE_TOP, FAIRY_NOTE_LEFT, FAIRY_NOTE_WIDTH, FAIRY_NOTE_HEIGHT, MONITOR_FAIRY_REGION, MONITOR_FAIRY_COMBINED
     global CAST_POS_X, CAST_POS_Y
 
@@ -334,13 +253,6 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
         "height": BAR_HEIGHT + BAR_TOP_EXTRA + int(round(12 * (h / 1080.0))),
     }
 
-    MONITOR_BAR_PINION = {
-        "left": BAR_LEFT,
-        "top": BAR_TOP - BAR_TOP_EXTRA,
-        "width": BAR_WIDTH,
-        "height": BAR_HEIGHT + BAR_TOP_EXTRA + BAR_BOTTOM_EXTRA,
-    }
-
     MONITOR_BAR_DREAMBREAKER = {
         "left": BAR_LEFT,
         "top": BAR_TOP - BAR_TOP_EXTRA,
@@ -360,19 +272,6 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
         "top": BELLONA_BAR_TOP - BAR_TOP_EXTRA,
         "width": BELLONA_BAR_WIDTH,
         "height": BELLONA_BAR_HEIGHT + BAR_TOP_EXTRA,
-    }
-
-    NOTE_LEFT = WINDOW_X + int(round(w * (NOTE_SEARCH_AREA_LEFT_PCT / 100.0)))
-    NOTE_RIGHT = WINDOW_X + int(round(w * (NOTE_SEARCH_AREA_RIGHT_PCT / 100.0)))
-    NOTE_TOP = WINDOW_Y + int(round(h * (NOTE_SEARCH_AREA_TOP_PCT / 100.0)))
-    NOTE_BOTTOM = BAR_TOP
-    NOTE_WIDTH = max(20, NOTE_RIGHT - NOTE_LEFT)
-    NOTE_HEIGHT = max(40, NOTE_BOTTOM - NOTE_TOP)
-    MONITOR_NOTE_REGION = {
-        "left": NOTE_LEFT,
-        "top": NOTE_TOP,
-        "width": NOTE_WIDTH,
-        "height": NOTE_HEIGHT,
     }
 
     top_y = fairy_top_y(w, h)
@@ -499,7 +398,10 @@ UNSTICK_AFTER = 2
 AUTO_EQUIP_ON_START = False      # Require user to hold/equip their rod first instead of blindly pressing Slot 1
 REQUIRE_EQUIPPED_ROD = True      # Warn/block start if hotbar is visible with no slot equipped
 FOCUS_GUARD_ENABLED = True       # Auto-pause & release inputs if Roblox loses window focus
-MAX_CONSECUTIVE_FAILS = 6        # Safety pause after N consecutive failures (disconnect/no-water guard)
+MAX_CONSECUTIVE_FAILS = 6        # Safety fail threshold (unstick / disconnect / no-water guard)
+SAFETY_AUTO_RETRY = True         # Cool down and auto-retry before permanent Safety Pause (for long AFK)
+SAFETY_RETRY_COOLDOWN = 25.0     # Cooldown wait (seconds) before auto-retrying
+SAFETY_MAX_RETRIES = 3           # Consecutive cooldown-retry cycles without a catch before Safety Pause
 ALWAYS_ON_TOP = True
 
 # Hotbar Slots (used only during unstick recovery when configured)

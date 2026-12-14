@@ -18,7 +18,7 @@ import math
 import unittest
 import cv2
 import numpy as np
-from pynput.keyboard import Key
+from pynput.keyboard import Key, KeyCode
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_DIR not in sys.path:
@@ -844,6 +844,9 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
 
     def test_resolve_cli_fairy_key_and_ms_flags(self):
         old_argv = list(sys.argv)
+        orig_rod = config.SPECIAL_ROD
+        orig_key = config.FAIRY_KEY
+        orig_ms = config.FAIRY_KEY_MS
         try:
             sys.argv = ["main.py", "--fairy", "--fairy-key=space", "--fairy-key-ms=25"]
             rod = resolve_cli_rod()
@@ -855,8 +858,109 @@ class TestCLIAndGUIIntegration(unittest.TestCase):
             rod = resolve_cli_rod()
             self.assertEqual(config.FAIRY_KEY, "shift")
             self.assertEqual(config.FAIRY_KEY_MS, -30)
+
+            sys.argv = ["main.py", "--fairy", "--fairy-key=E"]
+            rod = resolve_cli_rod()
+            self.assertEqual(config.FAIRY_KEY, "e")
+
+            sys.argv = ["main.py", "--fairy", "--fairy-key", "Right Ctrl"]
+            rod = resolve_cli_rod()
+            self.assertEqual(config.FAIRY_KEY, "ctrl_r")
         finally:
             sys.argv = old_argv
+            config.SPECIAL_ROD = orig_rod
+            config.FAIRY_KEY = orig_key
+            config.FAIRY_KEY_MS = orig_ms
+
+    def test_custom_fairy_key_parsing_and_controller(self):
+        from fischflow.core.controller import parse_fairy_key, normalize_fairy_key, format_fairy_key
+
+        self.assertEqual(normalize_fairy_key("E"), "e")
+        self.assertEqual(format_fairy_key("e"), "E")
+        self.assertEqual(normalize_fairy_key("Left Ctrl"), "ctrl")
+        self.assertEqual(format_fairy_key("ctrl_r"), "Right Ctrl")
+        self.assertEqual(normalize_fairy_key("CapsLock"), "caps_lock")
+        self.assertEqual(normalize_fairy_key(KeyCode.from_char("q")), "q")
+        self.assertIsNone(parse_fairy_key("not_a_real_key"))
+
+        kb_mock = MockKeyboard()
+        ctrl = FairyController(keyboard_controller=kb_mock, key_ms=0, key="e")
+        self.assertEqual(ctrl.key_name, "e")
+        self.assertEqual(ctrl.ability_key, "e")
+        ctrl.press_key(hold_duration=0.05, now=10.0)
+        ctrl.release()
+        self.assertIn(("press", "e"), kb_mock.history)
+        self.assertIn(("release", "e"), kb_mock.history)
+
+        ctrl.set_key("ctrl")
+        self.assertEqual(ctrl.key_name, "ctrl")
+        self.assertEqual(ctrl.ability_key, Key.ctrl)
+
+    def test_gui_custom_fairy_keybind_and_capture(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtGui import QKeyEvent
+        from PyQt5.QtWidgets import QApplication
+        from fischflow.ui.main_window import MainWindow
+
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        orig_res = (config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y)
+        orig_key = config.FAIRY_KEY
+        win = MainWindow(persist_settings=False)
+        try:
+            self.assertTrue(hasattr(win, "btn_bind_fairy_key"))
+            win.combo_fairy_key.setCurrentText("G")
+            self.assertEqual(config.FAIRY_KEY, "g")
+            self.assertEqual(win.worker.fairy_ctrl.key_name, "g")
+
+            # Capture mode: bind 'Q', then 'Ctrl', then 'Tab', then Escape cancels without overwrite
+            win.toggle_fairy_key_capture()
+            self.assertTrue(win._binding_fairy_key)
+            ev_q = QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Q, Qt.NoModifier, "q")
+            win.eventFilter(win.btn_bind_fairy_key, ev_q)
+            self.assertFalse(win._binding_fairy_key)
+            self.assertEqual(config.FAIRY_KEY, "q")
+            self.assertEqual(win.combo_fairy_key.currentText(), "Q")
+
+            win.toggle_fairy_key_capture()
+            ev_ctrl = QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Control, Qt.ControlModifier, "")
+            win.eventFilter(win.btn_bind_fairy_key, ev_ctrl)
+            self.assertEqual(config.FAIRY_KEY, "ctrl")
+            self.assertEqual(win.combo_fairy_key.currentText(), "Ctrl")
+            self.assertEqual(win.worker.fairy_ctrl.ability_key, Key.ctrl)
+
+            win.toggle_fairy_key_capture()
+            ev_f3 = QKeyEvent(QKeyEvent.KeyPress, Qt.Key_F3, Qt.NoModifier, "")
+            win.eventFilter(win.btn_bind_fairy_key, ev_f3)
+            self.assertEqual(config.FAIRY_KEY, "f3")
+            self.assertEqual(win.combo_fairy_key.currentText(), "F3")
+
+            win.toggle_fairy_key_capture()
+            ev_esc = QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier, "")
+            win.eventFilter(win.btn_bind_fairy_key, ev_esc)
+            self.assertFalse(win._binding_fairy_key)
+            self.assertEqual(config.FAIRY_KEY, "f3")
+        finally:
+            win.close()
+            config.FAIRY_KEY = orig_key
+            config.update_screen_resolution(*orig_res)
+
+    def test_platform_fast_input_custom_key_resolution(self):
+        from fischflow.platform.windows import _Win32FastInput
+        from fischflow.platform.linux_x11 import _X11FastInput
+
+        win_in = _Win32FastInput()
+        self.assertEqual(win_in._resolve_vk("e"), ord("E"))
+        self.assertEqual(win_in._resolve_vk("1"), ord("1"))
+        self.assertEqual(win_in._resolve_vk(Key.ctrl), 0xA2)
+        self.assertEqual(win_in._resolve_vk(Key.f2), 0x71)
+        self.assertEqual(win_in._resolve_vk(KeyCode.from_char("f")), ord("F"))
+
+        x11_in = _X11FastInput()
+        if x11_in._dpy is not None:
+            self.assertGreater(x11_in._resolve_keycode("e"), 0)
+            self.assertGreater(x11_in._resolve_keycode("-"), 0)
+            self.assertGreater(x11_in._resolve_keycode(Key.ctrl), 0)
+            self.assertGreater(x11_in._resolve_keycode(Key.f2), 0)
 
     def test_controller_update_monotonic_clock_without_now(self):
         # Ensure no clock mismatch between time.perf_counter() and FairyController.update

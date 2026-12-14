@@ -14,6 +14,7 @@ from PyQt5.QtCore import Qt, QTimer, QRectF, QPointF, QObject
 from PyQt5.QtGui import QPainter, QColor, QPen, QBrush, QFont, QPolygonF, QLinearGradient
 
 from fischflow.core import config
+from fischflow.core.controller import format_fairy_key
 from fischflow.platform import apply_overlay_platform_hints
 from fischflow.core.rods import get_rod_profile
 
@@ -38,7 +39,7 @@ class MiniHudOverlay(QWidget):
 
         self.profile_name = "Default"
         self.state_text = "Idle / Paused"
-        self.state_color = "#ffb300"
+        self.state_color = "#8a8a8a"
         self.caught_count = 0
         self.lost_count = 0
 
@@ -96,17 +97,15 @@ class MiniHudOverlay(QWidget):
         self.state_text = state_text
         st_low = state_text.lower()
         if "minigame" in st_low:
-            self.state_color = "#00e676"
-        elif "bite" in st_low or "wait" in st_low:
-            self.state_color = "#80d8ff"
-        elif "shake" in st_low:
-            self.state_color = "#ffd54f"
-        elif "cast" in st_low:
-            self.state_color = "#80d8ff"
+            self.state_color = "#3fb950"
+        elif "bite" in st_low or "wait" in st_low or "cast" in st_low:
+            self.state_color = "#e6e6e6"
+        elif "shake" in st_low or "cooldown" in st_low:
+            self.state_color = "#e0a030"
         elif "unstick" in st_low or "safety" in st_low or "equip" in st_low or "lost" in st_low or "closed" in st_low:
-            self.state_color = "#ff8a80"
+            self.state_color = "#e5534b"
         else:
-            self.state_color = "#ffb300"
+            self.state_color = "#8a8a8a"
         self.update()
 
     def update_profile(self, rod_name):
@@ -151,6 +150,8 @@ class MiniHudOverlay(QWidget):
             return "FOCUS LOST"
         if "equip" in s:
             return "EQUIP ROD"
+        if "cooldown" in s:
+            return self.state_text.upper()
         if "safety" in s:
             return "SAFETY PAUSE"
         if "restart" in s:
@@ -164,27 +165,27 @@ class MiniHudOverlay(QWidget):
         w = self.width()
         h = self.height()
 
-        # Translucent obsidian glass card
-        painter.setBrush(QBrush(QColor(11, 14, 20, 212)))
-        painter.setPen(QPen(QColor(148, 163, 184, 52), 1.0))
-        painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 10, 10)
+        # Translucent neutral charcoal card
+        painter.setBrush(QBrush(QColor(20, 20, 20, 218)))
+        painter.setPen(QPen(QColor(52, 52, 52, 180), 1.0))
+        painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 8, 8)
 
         # Minimalist status dot
-        dot_color = QColor("#10b981") if self.is_running else QColor(self.state_color)
+        dot_color = QColor("#e0a030") if self.is_running else QColor(self.state_color)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QBrush(dot_color))
         painter.drawEllipse(QPointF(14, 17), 3.5, 3.5)
 
         # Row 1: FischFlow · Rod  |  State badge
         painter.setFont(QFont("Sans Serif", 9, QFont.Bold))
-        painter.setPen(QColor("#e2e8f0"))
+        painter.setPen(QColor("#e6e6e6"))
         painter.drawText(QRectF(23, 7, 70, 20), Qt.AlignLeft | Qt.AlignVCenter, "FischFlow")
 
         p_name = self.profile_name
         if len(p_name) > 13:
             p_name = p_name[:12] + "…"
         painter.setFont(QFont("Sans Serif", 8))
-        painter.setPen(QColor("#64748b"))
+        painter.setPen(QColor("#8a8a8a"))
         painter.drawText(QRectF(86, 7, 86, 20), Qt.AlignLeft | Qt.AlignVCenter, f"· {p_name}")
 
         painter.setFont(QFont("Monospace", 7, QFont.Bold))
@@ -192,25 +193,25 @@ class MiniHudOverlay(QWidget):
         painter.drawText(QRectF(w - 88, 7, 78, 20), Qt.AlignRight | Qt.AlignVCenter, self._short_state())
 
         # Subtle hairline divider
-        painter.setPen(QPen(QColor(148, 163, 184, 28), 1.0))
+        painter.setPen(QPen(QColor(255, 255, 255, 22), 1.0))
         painter.drawLine(QPointF(11, 29), QPointF(w - 11, 29))
 
-        # Row 2: Tabular telemetry (runtime | caught | lost | win%)
+        # Row 2: Tabular telemetry (runtime | success | fails | rate)
         total = self.caught_count + self.lost_count
-        rate = 100 if total == 0 else int(round((self.caught_count / total) * 100))
+        rate_str = "--" if total == 0 else f"{int(round((self.caught_count / total) * 100))}%"
 
         painter.setFont(QFont("Monospace", 8, QFont.Bold))
-        painter.setPen(QColor("#cbd5e1"))
+        painter.setPen(QColor("#e6e6e6"))
         painter.drawText(QRectF(12, 31, 66, 20), Qt.AlignLeft | Qt.AlignVCenter, self.format_runtime())
 
-        painter.setPen(QColor("#10b981"))
+        painter.setPen(QColor("#3fb950" if self.caught_count > 0 else "#8a8a8a"))
         painter.drawText(QRectF(78, 31, 52, 20), Qt.AlignLeft | Qt.AlignVCenter, f"{self.caught_count}✓")
 
-        painter.setPen(QColor("#f87171"))
+        painter.setPen(QColor("#e5534b" if self.lost_count > 0 else "#8a8a8a"))
         painter.drawText(QRectF(132, 31, 46, 20), Qt.AlignLeft | Qt.AlignVCenter, f"{self.lost_count}✕")
 
-        painter.setPen(QColor("#94a3b8"))
-        painter.drawText(QRectF(w - 56, 31, 46, 20), Qt.AlignRight | Qt.AlignVCenter, f"{rate}%")
+        painter.setPen(QColor("#e6e6e6" if total > 0 else "#8a8a8a"))
+        painter.drawText(QRectF(w - 56, 31, 46, 20), Qt.AlignRight | Qt.AlignVCenter, rate_str)
 
 
 class BarOverlay(QWidget):
@@ -351,9 +352,7 @@ class BarOverlay(QWidget):
             draw_track_right = track_right
 
         # Strictly below the CV capture strip
-        if profile.is_pinion:
-            extra_bottom = getattr(config, "BAR_BOTTOM_EXTRA", 65)
-        elif not (profile.is_bellona or profile.is_fairy or profile.is_tryhard):
+        if not (profile.is_bellona or profile.is_fairy or profile.is_tryhard):
             extra_bottom = getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44)
         else:
             extra_bottom = 0
@@ -364,11 +363,11 @@ class BarOverlay(QWidget):
         self._hud_bar_h = bar_h
 
         # Minimalist track strip + clean end ticks
-        painter.setBrush(QBrush(QColor(11, 14, 20, 170)))
-        painter.setPen(QPen(QColor(148, 163, 184, 70), 1.0))
+        painter.setBrush(QBrush(QColor(20, 20, 20, 195)))
+        painter.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
         painter.drawRoundedRect(QRectF(draw_track_left, bar_y, max(10, draw_track_right - draw_track_left), bar_h), 3, 3)
 
-        tick_pen = QPen(QColor(148, 163, 184, 150), 1.4)
+        tick_pen = QPen(QColor(230, 230, 230, 140), 1.4)
         painter.setPen(tick_pen)
         painter.drawLine(QPointF(draw_track_left, bar_y - 2), QPointF(draw_track_left, bar_y + bar_h + 2))
         painter.drawLine(QPointF(draw_track_right, bar_y - 2), QPointF(draw_track_right, bar_y + bar_h + 2))
@@ -385,8 +384,6 @@ class BarOverlay(QWidget):
         bar_l = self.info.get("bar_left", -1)
         bar_r = self.info.get("bar_right", -1)
         fish_x = self.info.get("fish_x", -1)
-        target_x = self.info.get("target_x", -1)
-        is_note = self.info.get("is_note", False)
 
         if bar_found and bar_l >= 0 and bar_r >= bar_l:
             bx = origin_x + bar_l
@@ -411,14 +408,6 @@ class BarOverlay(QWidget):
             painter.setPen(QPen(QColor(255, 255, 255, 200), 1.3))
             painter.drawLine(QPointF(b_center, bar_y), QPointF(b_center, bar_y + bar_h))
 
-        if profile.is_pinion:
-            note_x = self.info.get("note_x", -1)
-            note_next_x = self.info.get("note_next_x", -1)
-            if note_next_x >= 0:
-                self._draw_target_marker(painter, origin_x + note_next_x, bar_y, QColor("#998fe4"))
-            if note_x >= 0:
-                self._draw_target_marker(painter, origin_x + note_x, bar_y, QColor("#b2cfff"))
-
         if profile.is_fairy:
             star_x = self.info.get("star_x")
             if star_x is not None and star_x >= 0:
@@ -427,10 +416,9 @@ class BarOverlay(QWidget):
             if needle_x is not None and needle_x >= 0:
                 self._draw_target_marker(painter, origin_x + needle_x, bar_y, QColor("#10b981"))
 
-        eff_target = target_x if (is_note and target_x >= 0) else fish_x
-        if eff_target >= 0:
-            fx = origin_x + eff_target
-            f_col = QColor("#38bdf8") if is_note else (QColor("#e1bdfb") if profile.is_astraeus else QColor("#f59e0b"))
+        if fish_x >= 0:
+            fx = origin_x + fish_x
+            f_col = QColor("#e1bdfb") if profile.is_astraeus else QColor("#f59e0b")
             self._draw_target_marker(painter, fx, bar_y, f_col)
 
     def _paint_bellona(self, painter, origin_x, bar_y, bar_h, track_l, track_r):
@@ -505,7 +493,7 @@ class BarOverlay(QWidget):
 
         if profile.is_fairy:
             f_done = self.info.get("fairy_done", 0)
-            f_key = self.info.get("fairy_key", getattr(config, "FAIRY_KEY", "shift")).upper()
+            f_key = format_fairy_key(self.info.get("fairy_key", getattr(config, "FAIRY_KEY", "shift"))).upper()
             if f_done == 1:
                 ability_str = f"Fairy {f_key} FIRED"
                 ability_col = QColor("#10b981")
@@ -517,12 +505,6 @@ class BarOverlay(QWidget):
                 ability_col = QColor("#fbbf24")
             else:
                 ability_str = f"Fairy Ready ({f_key})"
-        elif profile.is_pinion:
-            prog_val = self.info.get("pn_prog", -1.0)
-            prog_txt = f"{round(prog_val * 100)}%" if prog_val >= 0 else "?"
-            is_res = self.info.get("is_resonance", False)
-            ability_str = f"{'RESONANCE ' if is_res else ''}{prog_txt}"
-            ability_col = QColor("#38bdf8" if is_res else "#cbd5e1")
         elif profile.is_ruinous and self.info.get("ruinous_active", False):
             ability_str = "Ruinous PERFECT"
             ability_col = QColor("#f43f5e")

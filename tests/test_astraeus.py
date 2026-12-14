@@ -565,7 +565,6 @@ class TestAstraeusGUIWidget(unittest.TestCase):
             self.assertEqual(win.worker.special_rod, 'Astraeus Serenade')
             self.assertTrue(win.astraeus_group.isVisible())
             self.assertFalse(win.tryhard_group.isVisible())
-            self.assertFalse(win.pinion_group.isVisible())
 
             # Test updating Astraeus config through GUI
             win.txt_ast_left_col.setText("0xD8C55B, 0xCCC19A")

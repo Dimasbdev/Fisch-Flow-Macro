@@ -1,6 +1,6 @@
 """
 FischFlow PD Controller Module for smooth, low-latency minigame bar actuation.
-Supports standard rods, Tryhard Rod, Pinions Aria, Astraeus Serenade,
+Supports standard rods, Tryhard Rod, Astraeus Serenade,
 Bellona's Waraxe (dual-click), Black Fairy (ability key), and themed special rods.
 """
 
@@ -8,9 +8,113 @@ import math
 import time
 from fischflow.core import config
 from pynput.mouse import Button, Controller as MouseController
-from pynput.keyboard import Key
+from pynput.keyboard import Key, KeyCode
 from fischflow.platform import _X11FastInput, get_fast_input
 from fischflow.core.rods import get_stopping_multiplier
+
+
+FAIRY_KEY_PRESETS = (
+    "Shift",
+    "Space",
+    "Ctrl",
+    "Alt",
+    "Tab",
+    "E",
+    "Q",
+    "F",
+    "R",
+    "C",
+    "V",
+    "X",
+    "Z",
+)
+
+# Canonical name -> (pynput Key attr, fallback Key attr, UI display label, aliases)
+_FAIRY_KEY_SPECS = (
+    ("shift", "shift", "shift_l", "Shift", ("shift", "lshift", "left shift", "shift_l", "shift l", "shiftl")),
+    ("shift_r", "shift_r", "shift", "Right Shift", ("shift_r", "rshift", "right shift", "shift r", "shiftr")),
+    ("space", "space", "space", "Space", ("space", "spacebar")),
+    ("ctrl", "ctrl", "ctrl_l", "Ctrl", ("ctrl", "control", "lctrl", "left ctrl", "left control", "ctrl_l", "control_l", "ctrl l")),
+    ("ctrl_r", "ctrl_r", "ctrl", "Right Ctrl", ("ctrl_r", "rctrl", "right ctrl", "right control", "control_r", "ctrl r")),
+    ("alt", "alt", "alt_l", "Alt", ("alt", "lalt", "left alt", "alt_l", "alt l")),
+    ("alt_r", "alt_r", "alt_gr", "Right Alt", ("alt_r", "ralt", "right alt", "alt_gr", "altgr", "alt r")),
+    ("tab", "tab", "tab", "Tab", ("tab",)),
+    ("enter", "enter", "enter", "Enter", ("enter", "return")),
+    ("caps_lock", "caps_lock", "caps_lock", "Caps Lock", ("caps_lock", "capslock", "caps lock", "caps")),
+    ("backspace", "backspace", "backspace", "Backspace", ("backspace",)),
+    ("up", "up", "up", "Up", ("up", "arrow up")),
+    ("down", "down", "down", "Down", ("down", "arrow down")),
+    ("left", "left", "left", "Left", ("left", "arrow left")),
+    ("right", "right", "right", "Right", ("right", "arrow right")),
+    ("home", "home", "home", "Home", ("home",)),
+    ("end", "end", "end", "End", ("end",)),
+    ("page_up", "page_up", "page_up", "Page Up", ("page_up", "pageup", "page up", "pgup")),
+    ("page_down", "page_down", "page_down", "Page Down", ("page_down", "pagedown", "page down", "pgdn")),
+    ("insert", "insert", "insert", "Insert", ("insert", "ins")),
+    ("delete", "delete", "delete", "Delete", ("delete", "del")),
+    *((f"f{n}", f"f{n}", f"f{n}", f"F{n}", (f"f{n}",)) for n in range(1, 13)),
+)
+
+_FAIRY_ALIAS_MAP = {}
+_FAIRY_ENUM_MAP = {}
+for _canon, _attr, _fb_attr, _label, _aliases in _FAIRY_KEY_SPECS:
+    _key_obj = getattr(Key, _attr, getattr(Key, _fb_attr, Key.shift))
+    _entry = (_key_obj, _canon, _label)
+    for _al in _aliases:
+        _FAIRY_ALIAS_MAP[_al] = _entry
+    _FAIRY_ENUM_MAP[_key_obj] = _entry
+    if _fb_attr != _attr and hasattr(Key, _fb_attr):
+        _FAIRY_ENUM_MAP[getattr(Key, _fb_attr)] = _entry
+
+
+def parse_fairy_key(key):
+    """
+    Parse a Black Fairy ability key specification into
+    `(pynput_key, canonical_name, display_label)`, or return None if invalid.
+    Supports special keys (Shift, Space, Ctrl, Alt, Tab, F1..F12, arrows, etc.)
+    and single-character keys (e.g. 'e', 'q', 'f', '1').
+    """
+    if key is None:
+        return None
+    if isinstance(key, Key):
+        if key in _FAIRY_ENUM_MAP:
+            return _FAIRY_ENUM_MAP[key]
+        name = getattr(key, "name", str(key).replace("Key.", "")).lower()
+        return (key, name, name.replace("_", " ").title())
+    if isinstance(key, KeyCode):
+        ch = getattr(key, "char", None)
+        if isinstance(ch, str) and len(ch) == 1 and not ch.isspace():
+            c = ch.lower()
+            return (c, c, c.upper())
+        return None
+
+    raw = str(key)
+    if raw == " ":
+        return _FAIRY_ALIAS_MAP["space"]
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    low = cleaned.lower()
+    if low.startswith("key."):
+        low = low[4:]
+    if low in _FAIRY_ALIAS_MAP:
+        return _FAIRY_ALIAS_MAP[low]
+    if len(cleaned) == 1 and cleaned.isprintable() and not cleaned.isspace():
+        c = cleaned.lower()
+        return (c, c, c.upper())
+    return None
+
+
+def normalize_fairy_key(key, default="shift") -> str:
+    """Return canonical lowercase Black Fairy ability key name (fallback `default`)."""
+    parsed = parse_fairy_key(key)
+    return parsed[1] if parsed is not None else default
+
+
+def format_fairy_key(key, default="Shift") -> str:
+    """Return human-readable display label for a Black Fairy ability key."""
+    parsed = parse_fairy_key(key)
+    return parsed[2] if parsed is not None else default
 
 
 def release_all_inputs(reel_ctrl=None, bellona_ctrl=None, fairy_ctrl=None, mouse_ctrl=None, kb_ctrl=None):
@@ -37,7 +141,11 @@ def release_all_inputs(reel_ctrl=None, bellona_ctrl=None, fairy_ctrl=None, mouse
             except Exception:
                 pass
     if kb_ctrl is not None:
-        for k in (Key.enter, Key.shift, Key.space):
+        keys_to_release = [Key.enter, Key.shift, Key.space]
+        parsed_cfg = parse_fairy_key(getattr(config, "FAIRY_KEY", "shift"))
+        if parsed_cfg is not None and parsed_cfg[0] not in keys_to_release:
+            keys_to_release.append(parsed_cfg[0])
+        for k in keys_to_release:
             try:
                 kb_ctrl.release(k)
             except Exception:
@@ -169,11 +277,11 @@ class ReelController:
             self.is_holding = False
             self._last_toggle_t = time.perf_counter()
 
-    def update(self, bar_center, fish_x, frame_width, bar_left=-1, bar_right=-1, special_rod=None, is_note=False, inverted=False):
+    def update(self, bar_center, fish_x, frame_width, bar_left=-1, bar_right=-1, special_rod=None, inverted=False):
         """
         Compute PD + center-lock PWM steering correction and actuate mouse hold/release.
-        Supports standard rods, Tryhard Rod, Pinions Aria (with SteadyTarget notes),
-        Astraeus Serenade, and all themed special rods.
+        Supports standard rods, Tryhard Rod, Astraeus Serenade, Dreambreaker,
+        and all themed special rods.
         """
         if special_rod is None:
             special_rod = getattr(config, 'SPECIAL_ROD', 'None')
@@ -214,10 +322,7 @@ class ReelController:
                 # Bar reached physical track edge: zero wall-ward velocity to avoid holding and bouncing hard
                 self.bar_vel = 0.0
 
-            if is_note:
-                self.fish_vel = 0.0
-                self.last_fish_move_t = now
-            elif fish_x != self.prev_fish_x:
+            if fish_x != self.prev_fish_x:
                 ref_ft = min(self.prev_time, self.last_fish_move_t) if self.last_fish_move_t > 0 else self.prev_time
                 dt_f = max(0.004, min(0.25, now - ref_ft))
                 raw_fish_vel = max(-max_vel, min(max_vel, (fish_x - self.prev_fish_x) / dt_f))
@@ -267,38 +372,21 @@ class ReelController:
 
         # 2. Compute Position Error & Relative Velocity
         pos_error = bar_center - fish_x
-        # If the target is a horizontally stationary falling note, ignore target velocity
-        rel_vel = (self.bar_vel - self.fish_vel) if not is_note else self.bar_vel
+        rel_vel = self.bar_vel - self.fish_vel
 
         # 3. Stopping Distance (inertia prediction via central Rod Registry)
         rod_l = str(special_rod or "").lower()
         stop_mult = get_stopping_multiplier(special_rod)
         stop_scale = getattr(config, 'STOPPING_DISTANCE_SCALE', 0.06)
-        stop_dist = abs(rel_vel) * (stop_mult * stop_scale)
-        if not is_note:
-            stop_dist = max(stop_dist, (rel_vel * rel_vel) / 1400.0)
-        if is_note and abs(pos_error) <= max(45.0, run_width * 0.30):
-            stop_dist *= 1.6
+        stop_dist = max(abs(rel_vel) * (stop_mult * stop_scale), (rel_vel * rel_vel) / 1400.0)
 
-        # 4. SteadyTarget (Pinions Aria Note Catching)
-        note_zone = max(10.0, run_width * 0.20)
-        if is_note and abs(pos_error) <= note_zone:
-            self._in_ctr = False
-            ctr_look = max(0.02, min(0.25, (config.KD / config.KP) if config.KP > 0 else 0.12))
-            control_out = pos_error + (rel_vel * ctr_look)
-            if control_out <= 0:
-                _actuate_right()
-            else:
-                _actuate_left()
-            return
-
-        # 5. Center-Lock PWM + Integral Bias (locks fish near bar center)
+        # 4. Center-Lock PWM + Integral Bias (locks fish near bar center)
         # Lock the fish at the bar center using rapid click pulses around the ~0.463 equilibrium duty.
         screen_w = max(640.0, float(getattr(config, 'SCREEN_WIDTH', 1920)))
         ctr_rs = 2560.0 / screen_w
         ctr_zone_e = max(min(48.0 / ctr_rs, run_width * 0.42), 20.0 / ctr_rs)
         ctr_zone_v = 210.0 / ctr_rs
-        if (not is_note and bar_left >= 0 and bar_right >= bar_left
+        if (bar_left >= 0 and bar_right >= bar_left
                 and abs(pos_error) <= ctr_zone_e and abs(rel_vel) <= ctr_zone_v):
             if not self._in_ctr:
                 self.ctr_acc = 0.5
@@ -337,35 +425,21 @@ class ReelController:
             self.release()
             return
 
-        # 6. Pursuit Control Decision (outside the center zone):
+        # 5. Pursuit Control Decision (outside the center zone):
         # Normal: Hold Click = RIGHT, Release = LEFT; Inverted (Dreambreaker >=40%): reversed.
-        if not is_note:
-            if pos_error < -stop_dist and rel_vel <= 0:
-                _actuate_right()
-            elif pos_error > stop_dist and rel_vel >= 0:
-                _actuate_left()
-            else:
-                ctr_look = max(0.12, (config.KD / config.KP) if config.KP > 0 else 0.12)
-                if "tryhard" in rod_l:
-                    # Tryhard asymmetric braking: leftward drive (hold ~762 px/s^2) is weaker than rightward (release ~907 px/s^2)
-                    stop_scale_th = max(0.5, stop_mult / 3.0)
-                    brake_den = (1550.0 if rel_vel >= 0 else 1320.0) / stop_scale_th
-                else:
-                    brake_den = 1600.0
-                control_out = pos_error + (rel_vel * ctr_look) + ((rel_vel * abs(rel_vel)) / brake_den)
-                if control_out <= 0:
-                    _actuate_right()
-                else:
-                    _actuate_left()
-        elif pos_error < -stop_dist:
+        if pos_error < -stop_dist and rel_vel <= 0:
             _actuate_right()
-        elif pos_error > stop_dist:
+        elif pos_error > stop_dist and rel_vel >= 0:
             _actuate_left()
         else:
-            ctr_look = (config.KD / config.KP) if config.KP > 0 else 0.12
-            ctr_max = 0.25 if is_note else 1.50
-            ctr_look = max(0.02, min(ctr_max, ctr_look))
-            control_out = pos_error + (rel_vel * ctr_look)
+            ctr_look = max(0.12, (config.KD / config.KP) if config.KP > 0 else 0.12)
+            if "tryhard" in rod_l:
+                # Tryhard asymmetric braking: leftward drive (hold ~762 px/s^2) is weaker than rightward (release ~907 px/s^2)
+                stop_scale_th = max(0.5, stop_mult / 3.0)
+                brake_den = (1550.0 if rel_vel >= 0 else 1320.0) / stop_scale_th
+            else:
+                brake_den = 1600.0
+            control_out = pos_error + (rel_vel * ctr_look) + ((rel_vel * abs(rel_vel)) / brake_den)
             if control_out <= 0:
                 _actuate_right()
             else:
@@ -554,8 +628,8 @@ def rod_key_lead(ms, gap=1.0/60.0, fd=1.0/60.0):
 
 class FairyController:
     """
-    Black Fairy ability key controller (non-blocking Shift / Space actuation).
-    Holds the ability key for ~50ms asynchronously so the PD ReelController
+    Black Fairy ability key controller (non-blocking customizable key actuation).
+    Holds the configured ability key for ~50ms asynchronously so the PD ReelController
     continues tracking smoothly without interruption.
     """
     def __init__(self, keyboard_controller=None, key_ms=None, key=None):
@@ -579,28 +653,13 @@ class FairyController:
         self.key_held = bool(value)
 
     def set_key(self, key):
-        """Set the ability key to trigger ('shift' or 'space')."""
+        """Set the ability key to trigger (e.g. 'shift', 'space', 'ctrl', 'e', 'f1')."""
         if self.key_held:
             self.release()
-        if isinstance(key, Key):
-            self.ability_key = key
-            if key in (Key.shift, getattr(Key, 'shift_l', Key.shift), getattr(Key, 'shift_r', Key.shift)):
-                self.key_name = "shift"
-            elif key == Key.space:
-                self.key_name = "space"
-            else:
-                self.key_name = str(key)
-        else:
-            k_str = str(key).strip().lower()
-            if "space" in k_str:
-                self.ability_key = Key.space
-                self.key_name = "space"
-            elif "shift" in k_str:
-                self.ability_key = Key.shift
-                self.key_name = "shift"
-            else:
-                self.ability_key = getattr(Key, k_str, Key.shift)
-                self.key_name = k_str
+        parsed = parse_fairy_key(key)
+        if parsed is None:
+            parsed = parse_fairy_key("shift")
+        self.ability_key, self.key_name, _ = parsed
 
     def reset(self):
         """Reset controller state when a new minigame begins."""

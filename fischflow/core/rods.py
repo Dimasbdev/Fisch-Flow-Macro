@@ -23,7 +23,6 @@ class RodProfile:
     has_tuning_panel: Optional[str] = None
     is_bellona: bool = False
     is_fairy: bool = False
-    is_pinion: bool = False
     is_astraeus: bool = False
     is_tryhard: bool = False
     is_ruinous: bool = False
@@ -33,7 +32,7 @@ class RodProfile:
 ROD_PROFILES: Tuple[RodProfile, ...] = (
     RodProfile(
         name="None",
-        gui_label="Standard Rod (Default / Carbon / Steady / Rapid / Depths)",
+        gui_label="Standard Rod (Default — All Normal White-Bar Rods)",
         cli_flags=(),
         match_tokens=("none", "standard", "default"),
         accent_hex="#10b981",
@@ -42,7 +41,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Black Fairy",
-        gui_label="Black Fairy (Knife Needle & Ability Key)",
+        gui_label="Black Fairy",
         cli_flags=("--fairy", "--blackfairy"),
         match_tokens=("fairy",),
         accent_hex="#10b981",
@@ -53,7 +52,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Bellona's Waraxe",
-        gui_label="Bellona's Waraxe (Dual-Bar & Dual-Click Actuation)",
+        gui_label="Bellona's Waraxe",
         cli_flags=("--bellona", "--waraxe"),
         match_tokens=("bellona", "waraxe"),
         accent_hex="#f59e0b",
@@ -64,7 +63,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Astraeus Serenade",
-        gui_label="Astraeus Serenade (Golden-Purple Gradient Bar)",
+        gui_label="Astraeus Serenade",
         cli_flags=("--astraeus", "--astra"),
         match_tokens=("astra",),
         accent_hex="#d8c55b",
@@ -75,20 +74,8 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         is_astraeus=True,
     ),
     RodProfile(
-        name="Pinions Aria",
-        gui_label="Pinions Aria (Falling Notes & Resonance Planning)",
-        cli_flags=("--pinion", "--pinions"),
-        match_tokens=("pinion",),
-        stop_mult_attr="PINION_STOPPING_DISTANCE_MULTIPLIER",
-        accent_hex="#38bdf8",
-        fill_rgba=(56, 189, 248, 55),
-        status_label="Pinions Aria",
-        has_tuning_panel="pinion",
-        is_pinion=True,
-    ),
-    RodProfile(
         name="Tryhard Rod",
-        gui_label="Tryhard Rod (Precision Red Bar & Marker Tracking)",
+        gui_label="Tryhard Rod",
         cli_flags=("--tryhard",),
         match_tokens=("tryhard",),
         stop_mult_attr="TRYHARD_STOPPING_DISTANCE_MULTIPLIER",
@@ -100,7 +87,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Ruinous Oath",
-        gui_label="Ruinous Oath (Shrinking Red Bar & Perfect Catch)",
+        gui_label="Ruinous Oath",
         cli_flags=("--ruinous", "--oath"),
         match_tokens=("ruinous",),
         stop_mult_attr="RUINOUS_STOPPING_DISTANCE_MULTIPLIER",
@@ -111,7 +98,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Sanguine Spire",
-        gui_label="Sanguine Spire (Crimson Blood Bar & Outline Fish)",
+        gui_label="Sanguine Spire",
         cli_flags=("--sanguine", "--spire"),
         match_tokens=("sanguine",),
         stop_mult_attr="SANGUINE_STOPPING_DISTANCE_MULTIPLIER",
@@ -121,7 +108,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Rainbow Cluster",
-        gui_label="Rainbow Cluster (Pastel Rainbow Bar & Glowing Fish)",
+        gui_label="Rainbow Cluster",
         cli_flags=("--rainbow", "--cluster"),
         match_tokens=("rainbow", "cluster"),
         stop_mult_attr="RAINBOW_STOPPING_DISTANCE_MULTIPLIER",
@@ -137,7 +124,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Toxinburst",
-        gui_label="Toxinburst (Toxic Purple Burst & Translucent Bar)",
+        gui_label="Toxinburst",
         cli_flags=("--toxinburst", "--toxin"),
         match_tokens=("toxin",),
         stop_mult_attr="TOXINBURST_STOPPING_DISTANCE_MULTIPLIER",
@@ -147,7 +134,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Fabulous Rod",
-        gui_label="Fabulous Rod (Pink/Lilac Burst & Dynamic Control)",
+        gui_label="Fabulous Rod",
         cli_flags=("--fabulous", "--fab"),
         match_tokens=("fabulous",),
         stop_mult_attr="FABULOUS_STOPPING_DISTANCE_MULTIPLIER",
@@ -158,7 +145,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Dreambreaker",
-        gui_label="Dreambreaker (Inverted Control >=40%)",
+        gui_label="Dreambreaker",
         cli_flags=("--dreambreaker", "--dream"),
         match_tokens=("dream", "dreambreaker"),
         stop_mult_attr="DREAMBREAKER_STOPPING_DISTANCE_MULTIPLIER",
@@ -169,7 +156,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Igneous Rupturer",
-        gui_label="Igneous Rupturer (Molten Magma Flash & Warm Translucent)",
+        gui_label="Igneous Rupturer",
         cli_flags=("--igneous-rupturer", "--igneous", "--rupturer"),
         match_tokens=("igneous", "rupturer"),
         stop_mult_attr="IGNEOUS_STOPPING_DISTANCE_MULTIPLIER",
@@ -180,7 +167,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Evil Pitchfork",
-        gui_label="Evil Pitchfork (Crimson Line, Claws & Stab Passive)",
+        gui_label="Evil Pitchfork",
         cli_flags=("--evil-pitchfork", "--pitchfork", "--evil"),
         match_tokens=("pitchfork", "evil"),
         stop_mult_attr="EVIL_PITCHFORK_STOPPING_DISTANCE_MULTIPLIER",
@@ -190,7 +177,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Toxic Spire",
-        gui_label="Toxic Spire (Time-Shifting Violet Fish & Toxic Strike)",
+        gui_label="Toxic Spire",
         cli_flags=("--toxic-spire", "--toxicspire", "--toxic"),
         match_tokens=("toxic",),
         stop_mult_attr="TOXIC_SPIRE_STOPPING_DISTANCE_MULTIPLIER",
@@ -200,7 +187,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Onirifalx",
-        gui_label="Onirifalx (Sky-Blue Gradient & Black Indicator)",
+        gui_label="Onirifalx",
         cli_flags=("--onirifalx", "--oni"),
         match_tokens=("oniri",),
         stop_mult_attr="ONIRIFALX_STOPPING_DISTANCE_MULTIPLIER",
@@ -211,7 +198,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Verdant Oath",
-        gui_label="Verdant Oath (Emerald Center, Wood Wings & Slate Line)",
+        gui_label="Verdant Oath",
         cli_flags=("--verdant-oath", "--verdantoath", "--verdant"),
         match_tokens=("verdant",),
         stop_mult_attr="VERDANT_OATH_STOPPING_DISTANCE_MULTIPLIER",
@@ -221,7 +208,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Blade of Glorp",
-        gui_label="Blade of Glorp (Alien Lime Bar, UFO Laser & Shrink)",
+        gui_label="Blade of Glorp",
         cli_flags=("--blade-of-glorp", "--glorp", "--blade"),
         match_tokens=("glorp", "blade"),
         stop_mult_attr="BLADE_GLORP_STOPPING_DISTANCE_MULTIPLIER",
@@ -231,7 +218,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
     ),
     RodProfile(
         name="Halibut Harpoon",
-        gui_label="Halibut Harpoon (Indigo Ornate Bar & Harpoon Needle)",
+        gui_label="Halibut Harpoon",
         cli_flags=("--halibut-harpoon", "--halibut", "--harpoon"),
         match_tokens=("halibut", "harpoon"),
         stop_mult_attr="HALIBUT_HARPOON_STOPPING_DISTANCE_MULTIPLIER",

@@ -164,6 +164,18 @@ class TestPersistentSettings(unittest.TestCase):
             self.assertEqual(config.CAST_HOLD_DURATION, 10.0)
             self.assertEqual(config.FAIRY_KEY_MS, -500)
 
+            # Custom Black Fairy keybind survives save/load roundtrip
+            config.FAIRY_KEY = "e"
+            self.assertTrue(settings_manager.save_settings(path=path))
+            settings_manager.reset_to_defaults(persist=False)
+            self.assertEqual(config.FAIRY_KEY, "shift")
+            loaded2 = settings_manager.load_settings(path=path)
+            self.assertEqual(loaded2["fairy_key"], "e")
+            self.assertEqual(config.FAIRY_KEY, "e")
+
+            settings_manager.apply_settings_dict({"fairy_key": "Left Ctrl"})
+            self.assertEqual(config.FAIRY_KEY, "ctrl")
+
 
 class TestRodEquippedPreflightAndSafetyHandlers(unittest.TestCase):
     def setUp(self):
@@ -264,11 +276,15 @@ class TestMinimalistHudAndGui(unittest.TestCase):
     def test_minimalist_hud_render_and_states(self):
         hud = MiniHudOverlay()
         try:
-            hud.update_profile("Pinions Aria")
+            hud.update_profile("Tryhard Rod")
             hud.set_running(True)
             hud.update_state("Playing minigame")
             hud.update_stats(12, 10, 2)
             self.assertEqual(hud._short_state(), "REELING")
+            hud.update_state("Cooldown 25s")
+            self.assertEqual(hud._short_state(), "COOLDOWN 25S")
+            hud.update_state("Safety Pause")
+            self.assertEqual(hud._short_state(), "SAFETY PAUSE")
             img = QImage(hud.size(), QImage.Format_ARGB32)
             painter = QPainter(img)
             hud.render(painter)
@@ -284,9 +300,52 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             self.assertTrue(hasattr(win, "btn_save_settings"))
             self.assertTrue(hasattr(win, "btn_reset_settings"))
             self.assertTrue(hasattr(win, "chk_focus_guard"))
+            self.assertTrue(hasattr(win, "chk_safety_auto_retry"))
+            self.assertTrue(win.chk_safety_auto_retry.isChecked())
+            self.assertTrue(win.spin_safety_cooldown.isEnabled())
+            self.assertTrue(win.spin_safety_retries.isEnabled())
+            win.chk_safety_auto_retry.setChecked(False)
+            self.assertFalse(config.SAFETY_AUTO_RETRY)
+            self.assertFalse(win.spin_safety_cooldown.isEnabled())
             self.assertFalse(hasattr(win, "chk_require_rod"))
             self.assertTrue(config.REQUIRE_EQUIPPED_ROD)
             self.assertTrue(hasattr(win, "lbl_display_pill"))
+            # Button label tracks status (START <-> PAUSE), stats color only when > 0, and rod slot keeps height fixed
+            self.assertEqual(win.btn_toggle.text(), "START (F5)")
+            self.assertIn("#e6e6e6", win.lbl_catches.styleSheet())
+            self.assertIn("#e6e6e6", win.lbl_fails.styleSheet())
+            win.update_stats(4, 3, 1)
+            self.assertEqual(win.lbl_accuracy.text(), "75%")
+            self.assertIn("#3fb950", win.lbl_catches.styleSheet())
+            self.assertIn("#e5534b", win.lbl_fails.styleSheet())
+            win.update_stats(0, 0, 0)
+            self.assertEqual(win.lbl_accuracy.text(), "--")
+            self.assertIn("#e6e6e6", win.lbl_catches.styleSheet())
+            self.assertIn("#e6e6e6", win.lbl_fails.styleSheet())
+
+            self.assertEqual(win.lbl_state.text(), "")
+            win.update_state_label("Playing minigame")
+            self.assertEqual(win.lbl_state.text(), "Playing minigame")
+            win.update_state_label("Idle / Paused")
+            self.assertEqual(win.lbl_state.text(), "")
+
+            win.update_status("RUNNING", "#e0a030")
+            self.assertEqual(win.btn_toggle.text(), "PAUSE (F5)")
+            win.update_status("PAUSED", "#d4d4d4")
+            self.assertEqual(win.btn_toggle.text(), "START (F5)")
+
+            win.show()
+            self.assertFalse(win.checklist_details.isVisible())
+            win.toggle_checklist_details()
+            self.assertTrue(win.checklist_details.isVisible())
+            win.toggle_checklist_details()
+            self.assertFalse(win.checklist_details.isVisible())
+
+            h_slot = win.rod_tuning_slot.height()
+            for r_idx in range(min(5, win.combo_rod.count())):
+                win.combo_rod.setCurrentIndex(r_idx)
+                self.assertEqual(win.rod_tuning_slot.height(), h_slot)
+
             win.refresh_display_check(log_result=False)
             self.assertTrue(len(win.lbl_display_pill.text()) > 0)
         finally:
@@ -303,7 +362,9 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             win.chk_no_shake.setChecked(True)
             win.chk_focus_guard.setChecked(False)
             win.txt_try_bar_col.setText("0x112233")
-            win.spin_note_bias.setValue(42)
+            win.chk_safety_auto_retry.setChecked(False)
+            win.spin_safety_cooldown.setValue(45.0)
+            win.spin_safety_retries.setValue(5)
             win.combo_fairy_key.setCurrentText("Space")
             win.spin_fairy_key_ms.setValue(125)
             win.combo_rod.setCurrentIndex(1)
@@ -321,9 +382,12 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             self.assertFalse(config.NO_SHAKE)
             self.assertTrue(win.chk_focus_guard.isChecked())
             self.assertTrue(config.FOCUS_GUARD_ENABLED)
+            self.assertTrue(config.SAFETY_AUTO_RETRY)
+            self.assertTrue(win.chk_safety_auto_retry.isChecked())
+            self.assertAlmostEqual(win.spin_safety_cooldown.value(), 25.0)
+            self.assertEqual(win.spin_safety_retries.value(), 3)
             self.assertTrue(config.REQUIRE_EQUIPPED_ROD)
             self.assertEqual(win.txt_try_bar_col.text(), "")
-            self.assertEqual(win.spin_note_bias.value(), 100)
             self.assertEqual(win.combo_fairy_key.currentText(), "Shift")
             self.assertEqual(win.spin_fairy_key_ms.value(), 40)
             self.assertEqual(win.combo_rod.currentIndex(), 0)
@@ -610,8 +674,12 @@ class TestMinimalistHudAndGui(unittest.TestCase):
                 self.assertEqual(settings_manager.get_runtime_base_dir(), tmpdir)
                 self.assertEqual(get_check_icon_url(), bundled_asset.replace("\\", "/"))
 
-            # Non-frozen check icon resolves to actual file on disk
+            # Non-frozen assets resolve to actual files on disk
             self.assertTrue(os.path.exists(get_check_icon_url()))
+            from fischflow.ui.styles import get_asset_url
+            self.assertTrue(os.path.exists(get_asset_url("check_dark.png")))
+            self.assertTrue(os.path.exists(get_asset_url("arrow_up.png")))
+            self.assertTrue(os.path.exists(get_asset_url("arrow_down.png")))
 
             # Crash log writes readable traceback
             try:
@@ -622,6 +690,96 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             with open(log_path, "r", encoding="utf-8") as f:
                 txt = f.read()
             self.assertIn("ValueError: test startup failure", txt)
+
+    def test_safety_cooldown_auto_retry_and_exhaustion(self):
+        orig = settings_manager.snapshot_config()
+        cli = FischFlowCLI()
+        try:
+            config.SAFETY_AUTO_RETRY = True
+            config.SAFETY_RETRY_COOLDOWN = 0.05
+            config.SAFETY_MAX_RETRIES = 2
+            config.MAX_CONSECUTIVE_FAILS = 2
+            config.UNSTICK_AFTER = 10  # isolate cooldown-retry path
+            config.RESTART_DELAY = 0.01
+
+            states = []
+
+            def _record_state(s):
+                states.append(s)
+                if s == "Safety Pause":
+                    cli.stop_requested = True
+
+            cli.engine._on_state = _record_state
+            cli.kb_ctrl.press = lambda *a: None
+            cli.kb_ctrl.release = lambda *a: None
+            cli.mouse_ctrl.release = lambda *a: None
+            cli.mouse_ctrl.click = lambda *a: None
+            cli.mouse_ctrl.position = (960, 540)
+            cli.vision.is_pause_menu_open = lambda *a, **kw: False
+            cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": False, "any_equipped": True, "equipped_slot": None}
+
+            # Simulate 2 consecutive fails -> cooldown retry #1 -> 2 fails -> cooldown retry #2 -> 2 fails -> Safety Pause
+            cli.engine.cast_rod = lambda: None
+            cli.engine.shake_loop = lambda: False
+
+            cli.running = True
+            cli.stop_requested = False
+            cli.engine.run_loop()
+
+            self.assertFalse(cli.running)
+            self.assertEqual(cli.engine.safety_retries, 2)
+            self.assertEqual(cli.engine.total_fails, 6)
+            self.assertTrue(any(s.startswith("Cooldown ") for s in states))
+            self.assertEqual(states[-1], "Safety Pause")
+
+            # Also verify save/load settings roundtrip preserves cooldown tuning
+            with tempfile.TemporaryDirectory() as tmpdir:
+                path = os.path.join(tmpdir, "settings.json")
+                config.SAFETY_AUTO_RETRY = False
+                config.SAFETY_RETRY_COOLDOWN = 60.0
+                config.SAFETY_MAX_RETRIES = 7
+                self.assertTrue(settings_manager.save_settings(path=path))
+                settings_manager.reset_to_defaults(persist=False)
+                self.assertTrue(config.SAFETY_AUTO_RETRY)
+                settings_manager.load_settings(path=path)
+                self.assertFalse(config.SAFETY_AUTO_RETRY)
+                self.assertAlmostEqual(config.SAFETY_RETRY_COOLDOWN, 60.0)
+                self.assertEqual(config.SAFETY_MAX_RETRIES, 7)
+        finally:
+            cli.stop()
+            cli.vision.close()
+            settings_manager.apply_settings_dict(orig)
+
+    def test_safety_cooldown_aborts_immediately_if_window_closed(self):
+        orig = settings_manager.snapshot_config()
+        cli = FischFlowCLI()
+        try:
+            config.SAFETY_AUTO_RETRY = True
+            config.SAFETY_RETRY_COOLDOWN = 10.0
+            cli.running = True
+            cli.stop_requested = False
+            cli.engine._roblox_window_present = True
+            cli.engine.safety_retries = 1
+            cli.engine.consecutive_fails = 6
+            states = []
+
+            def _record_state(s):
+                states.append(s)
+                if s == "Safety Pause":
+                    cli.stop_requested = True
+
+            cli.engine._on_state = _record_state
+
+            with patch("fischflow.app.engine.detect_roblox_window", return_value=None):
+                ok = cli.engine._perform_safety_cooldown(3)
+
+            self.assertFalse(ok)
+            self.assertFalse(cli.running)
+            self.assertEqual(states[-1], "Paused (Window Closed)")
+        finally:
+            cli.stop()
+            cli.vision.close()
+            settings_manager.apply_settings_dict(orig)
 
 
 if __name__ == "__main__":

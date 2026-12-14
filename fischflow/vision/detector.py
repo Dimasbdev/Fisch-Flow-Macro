@@ -59,15 +59,6 @@ from .tryhard import (
     try_fish_line_at,
     tryhard_scan,
 )
-from .pinion import (
-    note_hold_zone,
-    read_pinion_progress,
-    pin_marker_x,
-    pinion_scan,
-    NoteScanner,
-    PinionPlanner,
-    detect_pinions,
-)
 from .astraeus import detect_astraeus
 from .bellona import detect_bellona, BellonaScanner
 from .dreambreaker import DreambreakerTracker
@@ -110,10 +101,8 @@ class GameVision:
         self._sct_override = _UNSET
         self.monitor = config.MONITOR_BAR
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
-        self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
-        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", self.monitor_pinion)
+        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
-        self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         self.last_fish_x = -1
@@ -122,9 +111,7 @@ class GameVision:
         self.last_astraeus_bar_width = -1
         self.tryhard_bar_widths = []
         self.standard_bar_widths = []
-        self.pinion_planner = PinionPlanner(getattr(config, "SCREEN_WIDTH", 1920), getattr(config, "SCREEN_HEIGHT", 1080))
         self.dreambreaker_tracker = DreambreakerTracker()
-        self.note_scanner = NoteScanner()
         self.bellona_scanner = BellonaScanner()
         self.fairy_scanner = FairyScanner(
             getattr(config, "SCREEN_WIDTH", 1920),
@@ -132,8 +119,6 @@ class GameVision:
             getattr(config, "FAIRY_KEY_MS", 0),
             check_maroon=getattr(config, "FAIRY_CHECK_MAROON", False),
         )
-        self.cached_note_frame = None
-        self.last_note_capture_time = 0.0
         self.last_fairy_bar_l = None
         self.last_fairy_bar_w = None
         self.last_fairy_bar_age = 0
@@ -163,19 +148,14 @@ class GameVision:
         res = config.update_screen_resolution(width, height, window_x, window_y)
         self.monitor = config.MONITOR_BAR
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
-        self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
-        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", self.monitor_pinion)
+        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
-        self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         if hasattr(self, "fairy_scanner") and self.fairy_scanner:
             self.fairy_scanner.screen_width = width
             self.fairy_scanner.screen_height = height
             self.fairy_scanner.reset()
-        if hasattr(self, "pinion_planner") and self.pinion_planner:
-            self.pinion_planner.screen_width = width
-            self.pinion_planner.screen_height = height
         return res
 
     def auto_detect_resolution(self):
@@ -193,19 +173,13 @@ class GameVision:
         self.last_astraeus_bar_width = -1
         self.tryhard_bar_widths.clear()
         self.standard_bar_widths.clear()
-        self.pinion_planner.reset()
         self.dreambreaker_tracker.reset()
-        self.note_scanner.reset()
         self.bellona_scanner.reset()
         self.fairy_scanner.reset()
         fairy_lw_clear()
-        self.cached_note_frame = None
-        self.last_note_capture_time = 0.0
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
-        self.monitor_pinion = getattr(config, "MONITOR_BAR_PINION", config.MONITOR_BAR)
-        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", self.monitor_pinion)
+        self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
-        self.monitor_note = getattr(config, "MONITOR_NOTE_REGION", None)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         self.last_fairy_bar_l = None
@@ -306,25 +280,12 @@ class GameVision:
             mon = getattr(self, "monitor_bellona", getattr(config, "MONITOR_BAR_BELLONA", self.monitor))
         elif canonical == "Ruinous Oath":
             mon = getattr(self, "monitor_ruinous", getattr(config, "MONITOR_BAR_RUINOUS", self.monitor))
-        elif canonical == "Pinions Aria":
-            mon = self.monitor_pinion
         elif canonical == "Dreambreaker":
             mon = self.monitor_dreambreaker
         elif canonical != "Black Fairy":
             mon = getattr(config, "MONITOR_BAR_STANDARD", self.monitor)
         else:
             mon = self.monitor
-        raw = self.sct.grab(mon)
-        return self._raw_to_rgb(raw)
-
-    def grab_note_frame(self, special_rod=None):
-        """Capture overhead falling-notes or knife-needle region."""
-        if special_rod and resolve_rod_name(special_rod) == "Black Fairy":
-            mon = getattr(config, "MONITOR_FAIRY_REGION", self.monitor_fairy)
-        else:
-            mon = getattr(config, "MONITOR_NOTE_REGION", self.monitor_note)
-        if mon is None:
-            return None
         raw = self.sct.grab(mon)
         return self._raw_to_rgb(raw)
 
@@ -417,47 +378,6 @@ class GameVision:
             self.fairy_fish_age = 0
 
         return res
-
-    def detect_pinions(self, frame_rgb, note_frame_rgb=None):
-        """Detect Pinions Aria bar, fish, falling notes, progress bar, and resonance."""
-        now = time.perf_counter()
-        is_fresh = False
-        if note_frame_rgb is None:
-            throttle_ms = 12
-            if self.cached_note_frame is None or (now - self.last_note_capture_time) >= (throttle_ms / 1000.0):
-                try:
-                    self.cached_note_frame = self.grab_note_frame()
-                    self.last_note_capture_time = now
-                    is_fresh = True
-                except Exception:
-                    self.cached_note_frame = None
-            note_frame_rgb = self.cached_note_frame
-        else:
-            is_fresh = True
-
-        n_cols = parse_color_list(getattr(config, "NOTE_COLOR", "0xB2CFFF"))
-        if n_cols == [(178, 207, 255)]:
-            # Add initial note spawn color (#C8C0F8) so notes are detected on their very first frame
-            n_cols = [(178, 207, 255), (200, 192, 248)]
-
-        return detect_pinions(
-            frame_rgb,
-            note_frame_rgb=note_frame_rgb,
-            note_scanner=self.note_scanner,
-            pinion_planner=self.pinion_planner,
-            bar_offset_y=getattr(config, "BAR_TOP_EXTRA", 18),
-            bar_height=getattr(config, "BAR_HEIGHT", 28),
-            window_width=getattr(config, "SCREEN_WIDTH", 1920),
-            window_height=getattr(config, "SCREEN_HEIGHT", 1080),
-            note_colors=n_cols,
-            note_tol=getattr(config, "NOTE_COLOR_TOLERANCE", 15),
-            note_bias=getattr(config, "NOTE_BIAS", 100),
-            note_handoff=getattr(config, "NOTE_HANDOFF", 50),
-            note_fresh=is_fresh,
-            fish_bar_left=getattr(config, "BAR_LEFT", 579),
-            fish_bar_right=getattr(config, "BAR_RIGHT", 1341),
-            now=now,
-        )
 
     def detect_tryhard(self, frame_rgb):
         """Detect Tryhard Rod precision red bar and overhead fish marker."""
@@ -1290,8 +1210,6 @@ class GameVision:
             return self.detect_bellona(frame_rgb)
         if canonical == "Tryhard Rod":
             return self.detect_tryhard(frame_rgb)
-        if canonical == "Pinions Aria":
-            return self.detect_pinions(frame_rgb, note_frame_rgb=note_frame_rgb)
         if canonical == "Astraeus Serenade":
             return self.detect_astraeus(frame_rgb)
         if canonical == "Black Fairy":

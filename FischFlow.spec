@@ -29,6 +29,9 @@ a = Analysis(
     binaries=[],
     datas=[
         ("fischflow/ui/assets/check.png", "fischflow/ui/assets"),
+        ("fischflow/ui/assets/check_dark.png", "fischflow/ui/assets"),
+        ("fischflow/ui/assets/arrow_up.png", "fischflow/ui/assets"),
+        ("fischflow/ui/assets/arrow_down.png", "fischflow/ui/assets"),
     ],
     hiddenimports=hidden_imports,
     hookspath=[],

@@ -84,11 +84,7 @@ def main():
     print(f"[OK] Saved bar crop ({frame.shape[1]}x{frame.shape[0]}) -> {save_path}")
 
     note_frame = None
-    if rod_name == "Pinions Aria":
-        note_frame = vision.grab_note_frame()
-        if note_frame is not None:
-            cv2.imwrite("debug_note_crop.png", cv2.cvtColor(note_frame, cv2.COLOR_RGB2BGR))
-    elif rod_name == "Black Fairy":
+    if rod_name == "Black Fairy":
         note_frame = vision.grab_fairy_frame()
         if note_frame is not None:
             cv2.imwrite("debug_fairy_crop.png", cv2.cvtColor(note_frame, cv2.COLOR_RGB2BGR))

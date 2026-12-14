@@ -3,7 +3,7 @@ Unit test suite for FischFlow In-Game HUD & Minigame Bar Overlay (overlay.py).
 Tests:
 1. Overlay config (ENABLE_SCREEN_OVERLAY, OVERLAY_HUD_* geometry).
 2. MiniHudOverlay (transparency/click-through flags, stopwatch, state, profile, rendering).
-3. BarOverlay (flags, bar geometry, Standard, Tryhard, Pinions, Astraeus, Bellona, Black Fairy rendering).
+3. BarOverlay (flags, bar geometry, Standard, Tryhard, Astraeus, Bellona, Black Fairy rendering).
 4. BarOverlay robustness & edge cases (negative coords, empty info, dt=0, missing keys).
 5. ScreenOverlayManager (show/hide coordination, update_vision / update_stats / update_state routing).
 6. GUI & BotWorker integration (chk_overlay toggle, sig_state emission).
@@ -60,16 +60,19 @@ class TestMiniHudOverlay(unittest.TestCase):
     def test_state_updates_and_colors(self):
         self.hud.update_state("Playing minigame")
         self.assertEqual(self.hud.state_text, "Playing minigame")
-        self.assertEqual(self.hud.state_color, "#00e676")
+        self.assertEqual(self.hud.state_color, "#3fb950")
 
         self.hud.update_state("Fase Shake")
-        self.assertEqual(self.hud.state_color, "#ffd54f")
+        self.assertEqual(self.hud.state_color, "#e0a030")
 
         self.hud.update_state("Casting")
-        self.assertEqual(self.hud.state_color, "#80d8ff")
+        self.assertEqual(self.hud.state_color, "#e6e6e6")
+
+        self.hud.update_state("Safety Pause")
+        self.assertEqual(self.hud.state_color, "#e5534b")
 
         self.hud.update_state("Idle / Paused")
-        self.assertEqual(self.hud.state_color, "#ffb300")
+        self.assertEqual(self.hud.state_color, "#8a8a8a")
 
     def test_profile_updates(self):
         self.hud.update_profile("None")
@@ -183,31 +186,6 @@ class TestBarOverlay(unittest.TestCase):
             "fish_x": 185,
             "frame_width": 762,
             "special_rod": "Tryhard Rod"
-        }
-        self.bar.update_vision(info)
-        img = QImage(self.bar.size(), QImage.Format_ARGB32)
-        painter = QPainter(img)
-        self.bar.render(painter)
-        painter.end()
-
-    def test_paint_pinions_aria(self):
-        self.bar.set_special_rod("Pinions Aria")
-        info = {
-            "active": True,
-            "bar_found": True,
-            "bar_left": 250,
-            "bar_right": 400,
-            "bar_center": 325,
-            "fish_found": True,
-            "fish_x": 300,
-            "note_x": 310,
-            "note_next_x": 450,
-            "target_x": 310,
-            "is_note": True,
-            "pn_prog": 0.65,
-            "is_resonance": True,
-            "frame_width": 762,
-            "special_rod": "Pinions Aria"
         }
         self.bar.update_vision(info)
         img = QImage(self.bar.size(), QImage.Format_ARGB32)

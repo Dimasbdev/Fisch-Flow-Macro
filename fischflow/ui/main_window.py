@@ -7,7 +7,7 @@ import time
 from pynput import keyboard
 from pynput.keyboard import Key
 
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
+from PyQt5.QtCore import QEvent, Qt, QThread, pyqtSignal
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -35,12 +35,14 @@ from fischflow.core.controller import (
     ReelController,
     _FastKeyboardAdapter,
     _FastMouseAdapter,
+    format_fairy_key,
+    parse_fairy_key,
 )
 from fischflow.core.rods import list_rod_profiles, resolve_rod_name
 from fischflow.platform import enable_windows_dpi_awareness, get_os_label
 from fischflow.ui.overlay import ScreenOverlayManager
 from fischflow.ui.styles import build_main_stylesheet
-from fischflow.ui.widgets import LiveBarWidget, attach_rod_tuning_panels, build_kpi_tile
+from fischflow.ui.widgets import LiveBarWidget, attach_rod_tuning_panels, build_stat_item
 from fischflow.vision import GameVision, parse_color_list
 
 
@@ -134,13 +136,40 @@ class MainWindow(QMainWindow):
     sig_hotkey_toggle = pyqtSignal()
     sig_hotkey_exit = pyqtSignal()
 
+    _QT_KEY_TO_FAIRY = {
+        Qt.Key_Shift: "shift",
+        Qt.Key_Control: "ctrl",
+        Qt.Key_Alt: "alt",
+        Qt.Key_AltGr: "alt_r",
+        Qt.Key_Space: "space",
+        Qt.Key_Tab: "tab",
+        Qt.Key_Backtab: "tab",
+        Qt.Key_Return: "enter",
+        Qt.Key_Enter: "enter",
+        Qt.Key_CapsLock: "caps_lock",
+        Qt.Key_Backspace: "backspace",
+        Qt.Key_Up: "up",
+        Qt.Key_Down: "down",
+        Qt.Key_Left: "left",
+        Qt.Key_Right: "right",
+        Qt.Key_Home: "home",
+        Qt.Key_End: "end",
+        Qt.Key_PageUp: "page_up",
+        Qt.Key_PageDown: "page_down",
+        Qt.Key_Insert: "insert",
+        Qt.Key_Delete: "delete",
+        **{getattr(Qt, f"Key_F{n}"): f"f{n}" for n in range(1, 13)},
+    }
+
     def __init__(self, persist_settings=False):
         super().__init__()
         self._persist_settings = bool(persist_settings)
         self._last_f5_t = 0.0
+        self._binding_fairy_key = False
 
         self.setWindowTitle("FischFlow")
-        self.resize(860, 635)
+        self.resize(900, 665)
+        self.setMinimumSize(850, 640)
 
         if getattr(config, "ALWAYS_ON_TOP", True):
             self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
@@ -182,24 +211,14 @@ class MainWindow(QMainWindow):
         root.setSpacing(10)
         root.setContentsMargins(14, 14, 14, 14)
 
-        # ── 1. Top Header Bar ────────────────────────────────────────────────
+        # ── 1. Top Status Bar ────────────────────────────────────────────────
         header = QHBoxLayout()
-        header.setSpacing(10)
+        header.setSpacing(8)
 
-        brand = QLabel("<span style='font-size:18px; font-weight:800; color:#f8fafc;'>FischFlow</span>")
-        header.addWidget(brand)
-
-        os_pill = QLabel(get_os_label())
-        os_pill.setStyleSheet(
-            "background-color:#161d2b; color:#94a3b8; border:1px solid #263244;"
-            "padding:3px 8px; border-radius:6px; font-size:11px; font-weight:600;"
-        )
-        header.addWidget(os_pill)
-
-        self.lbl_display_pill = QLabel("Display: Checking...")
+        self.lbl_display_pill = QLabel("● Checking Roblox window...")
         self.lbl_display_pill.setStyleSheet(
-            "background-color:#131b26; color:#38bdf8; border:1px solid #1e3a5f;"
-            "padding:3px 9px; border-radius:6px; font-size:11px; font-family:'Monospace';"
+            "background-color:#1d1d1d; color:#8a8a8a; border:1px solid #343434;"
+            "padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600; font-family:'Monospace';"
         )
         header.addWidget(self.lbl_display_pill)
 
@@ -215,13 +234,6 @@ class MainWindow(QMainWindow):
         self.chk_ontop.setChecked(getattr(config, "ALWAYS_ON_TOP", True))
         self.chk_ontop.stateChanged.connect(self.toggle_always_on_top)
         header.addWidget(self.chk_ontop)
-
-        self.lbl_status = QLabel("STOPPED")
-        self.lbl_status.setStyleSheet(
-            "background-color:#2a1519; color:#f87171; border:1px solid #7f1d1d;"
-            "font-weight:bold; padding:5px 12px; border-radius:8px; font-size:11px; font-family:'Monospace';"
-        )
-        header.addWidget(self.lbl_status)
         root.addLayout(header)
 
         # ── 2. Live Monitor & KPI Row ────────────────────────────────────────
@@ -235,21 +247,23 @@ class MainWindow(QMainWindow):
         lbl_mon.setObjectName("section_title")
         m_hdr.addWidget(lbl_mon)
         m_hdr.addStretch()
-        self.lbl_state = QLabel("Idle / Paused")
-        self.lbl_state.setStyleSheet("color:#94a3b8; font-family:'Monospace'; font-size:11px;")
+        self.lbl_state = QLabel("")
+        self.lbl_state.setStyleSheet("color:#8a8a8a; font-family:'Monospace'; font-size:11px;")
         m_hdr.addWidget(self.lbl_state)
         m_lay.addLayout(m_hdr)
 
         self.vision_widget = LiveBarWidget()
         m_lay.addWidget(self.vision_widget)
 
-        kpi_row = QHBoxLayout()
-        kpi_row.setSpacing(8)
-        self.lbl_cycles = build_kpi_tile(kpi_row, "CYCLES", "0", "#e2e8f0")
-        self.lbl_catches = build_kpi_tile(kpi_row, "CAUGHT", "0", "#10b981")
-        self.lbl_fails = build_kpi_tile(kpi_row, "LOST", "0", "#f87171")
-        self.lbl_accuracy = build_kpi_tile(kpi_row, "WIN RATE", "100%", "#38bdf8")
-        m_lay.addLayout(kpi_row)
+        stat_row = QHBoxLayout()
+        stat_row.setSpacing(22)
+        stat_row.setContentsMargins(2, 2, 2, 0)
+        self.lbl_cycles = build_stat_item(stat_row, "Cycles", "0", "#e6e6e6")
+        self.lbl_catches = build_stat_item(stat_row, "Success", "0", "#e6e6e6")
+        self.lbl_fails = build_stat_item(stat_row, "Fails", "0", "#e6e6e6")
+        self.lbl_accuracy = build_stat_item(stat_row, "Rate", "--", "#e6e6e6")
+        stat_row.addStretch()
+        m_lay.addLayout(stat_row)
 
         root.addWidget(monitor_card)
 
@@ -290,9 +304,13 @@ class MainWindow(QMainWindow):
         cfg_lay.addWidget(lbl_cfg_sec)
 
         timing_grid = QGridLayout()
-        timing_grid.setSpacing(6)
+        timing_grid.setHorizontalSpacing(8)
+        timing_grid.setVerticalSpacing(8)
+        timing_grid.setColumnStretch(1, 1)
+        timing_grid.setColumnMinimumWidth(2, 12)
+        timing_grid.setColumnStretch(4, 1)
 
-        timing_grid.addWidget(QLabel("Cast Hold (s)"), 0, 0)
+        timing_grid.addWidget(QLabel("Cast Hold (s)"), 0, 0, Qt.AlignVCenter)
         self.spin_cast = QDoubleSpinBox()
         self.spin_cast.setRange(0.2, 5.0)
         self.spin_cast.setSingleStep(0.1)
@@ -300,15 +318,15 @@ class MainWindow(QMainWindow):
         self.spin_cast.valueChanged.connect(self.update_config_settings)
         timing_grid.addWidget(self.spin_cast, 0, 1)
 
-        timing_grid.addWidget(QLabel("Bobber Wait (s)"), 0, 2)
+        timing_grid.addWidget(QLabel("Bobber Wait (s)"), 0, 3, Qt.AlignVCenter)
         self.spin_bobber = QDoubleSpinBox()
         self.spin_bobber.setRange(0.2, 5.0)
         self.spin_bobber.setSingleStep(0.1)
         self.spin_bobber.setValue(config.BOBBER_WAIT_DELAY)
         self.spin_bobber.valueChanged.connect(self.update_config_settings)
-        timing_grid.addWidget(self.spin_bobber, 0, 3)
+        timing_grid.addWidget(self.spin_bobber, 0, 4)
 
-        timing_grid.addWidget(QLabel("Restart Delay (s)"), 1, 0)
+        timing_grid.addWidget(QLabel("Restart Delay (s)"), 1, 0, Qt.AlignVCenter)
         self.spin_restart = QDoubleSpinBox()
         self.spin_restart.setRange(0.2, 5.0)
         self.spin_restart.setSingleStep(0.1)
@@ -316,13 +334,30 @@ class MainWindow(QMainWindow):
         self.spin_restart.valueChanged.connect(self.update_config_settings)
         timing_grid.addWidget(self.spin_restart, 1, 1)
 
-        timing_grid.addWidget(QLabel("Fail Guard (N)"), 1, 2)
+        timing_grid.addWidget(QLabel("Fail Guard (N)"), 1, 3, Qt.AlignVCenter)
         self.spin_max_fails = QSpinBox()
         self.spin_max_fails.setRange(2, 50)
         self.spin_max_fails.setValue(getattr(config, "MAX_CONSECUTIVE_FAILS", 6))
-        self.spin_max_fails.setToolTip("Safety pause after N consecutive failures (disconnect/no-water guard)")
+        self.spin_max_fails.setToolTip("Trigger cooldown / safety guard after N consecutive failures")
         self.spin_max_fails.valueChanged.connect(self.update_config_settings)
-        timing_grid.addWidget(self.spin_max_fails, 1, 3)
+        timing_grid.addWidget(self.spin_max_fails, 1, 4)
+
+        timing_grid.addWidget(QLabel("Cooldown (s)"), 2, 0, Qt.AlignVCenter)
+        self.spin_safety_cooldown = QDoubleSpinBox()
+        self.spin_safety_cooldown.setRange(5.0, 300.0)
+        self.spin_safety_cooldown.setSingleStep(5.0)
+        self.spin_safety_cooldown.setValue(getattr(config, "SAFETY_RETRY_COOLDOWN", 25.0))
+        self.spin_safety_cooldown.setToolTip("Wait duration (seconds) during Safety Cooldown before auto-retrying")
+        self.spin_safety_cooldown.valueChanged.connect(self.update_config_settings)
+        timing_grid.addWidget(self.spin_safety_cooldown, 2, 1)
+
+        timing_grid.addWidget(QLabel("Max Retries"), 2, 3, Qt.AlignVCenter)
+        self.spin_safety_retries = QSpinBox()
+        self.spin_safety_retries.setRange(1, 20)
+        self.spin_safety_retries.setValue(getattr(config, "SAFETY_MAX_RETRIES", 3))
+        self.spin_safety_retries.setToolTip("Max cooldown-retry cycles without a catch before hard Safety Pause")
+        self.spin_safety_retries.valueChanged.connect(self.update_config_settings)
+        timing_grid.addWidget(self.spin_safety_retries, 2, 4)
 
         cfg_lay.addLayout(timing_grid)
 
@@ -340,6 +375,13 @@ class MainWindow(QMainWindow):
         self.chk_focus_guard.setChecked(getattr(config, "FOCUS_GUARD_ENABLED", True))
         self.chk_focus_guard.stateChanged.connect(self.update_config_settings)
         cfg_lay.addWidget(self.chk_focus_guard)
+
+        self.chk_safety_auto_retry = QCheckBox("AFK Auto-Retry (Cooldown then retry before Safety Pause)")
+        self.chk_safety_auto_retry.setChecked(bool(getattr(config, "SAFETY_AUTO_RETRY", True)))
+        self.chk_safety_auto_retry.setToolTip("Recommended for AFK: waits out temporary lag/popups before pausing permanently")
+        self.chk_safety_auto_retry.stateChanged.connect(self.update_config_settings)
+        cfg_lay.addWidget(self.chk_safety_auto_retry)
+        self._sync_safety_retry_widgets()
 
         save_row = QHBoxLayout()
         save_row.setSpacing(8)
@@ -365,39 +407,46 @@ class MainWindow(QMainWindow):
         right_col = QVBoxLayout()
         right_col.setSpacing(10)
 
-        pre_card = self._make_card()
-        pre_lay = QVBoxLayout(pre_card)
-        pre_lay.setContentsMargins(12, 10, 12, 10)
-        pre_lay.setSpacing(5)
-
-        lbl_pre = QLabel("PRE-FLIGHT CHECKLIST")
-        lbl_pre.setObjectName("section_title")
-        pre_lay.addWidget(lbl_pre)
-
-        checklist = QLabel(
-            "<span style='color:#cbd5e1; font-size:11px;'>"
-            "1. <b>Hold / equip your fishing rod first</b> before starting.<br>"
-            "2. Point camera slightly down toward the water.<br>"
-            "3. Enable Roblox UI Navigation (press <b>\\</b> once).<br>"
-            "4. Keep Roblox at <b>100% display scale</b> (Fullscreen 1920×1080 recommended)."
-            "</span>"
-        )
-        checklist.setWordWrap(True)
-        pre_lay.addWidget(checklist)
-        right_col.addWidget(pre_card)
-
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.btn_toggle = QPushButton("START / PAUSE (F5)")
+        self.btn_toggle = QPushButton("START (F5)")
         self.btn_toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.btn_toggle.clicked.connect(self.worker.toggle_run)
-        btn_row.addWidget(self.btn_toggle, 2)
+        btn_row.addWidget(self.btn_toggle, 3)
 
-        self.btn_exit = QPushButton("EXIT (F6)")
+        self.btn_exit = QPushButton("Exit (F6)")
         self.btn_exit.setObjectName("btn_stop")
         self.btn_exit.clicked.connect(self.close)
         btn_row.addWidget(self.btn_exit, 1)
         right_col.addLayout(btn_row)
+
+        pre_card = self._make_card()
+        pre_lay = QVBoxLayout(pre_card)
+        pre_lay.setContentsMargins(12, 9, 12, 9)
+        pre_lay.setSpacing(4)
+
+        lbl_hold_reminder = QLabel(
+            "<span style='color:#e0a030; font-weight:700;'>!</span> "
+            "<span style='color:#e6e6e6; font-size:11px;'><b>Hold / equip your fishing rod first</b> before starting.</span>"
+        )
+        pre_lay.addWidget(lbl_hold_reminder)
+
+        self.btn_checklist_toggle = QPushButton("▸ Setup checklist (camera, UI Nav \\, 100% scale)")
+        self.btn_checklist_toggle.setObjectName("btn_accordion")
+        self.btn_checklist_toggle.clicked.connect(self.toggle_checklist_details)
+        pre_lay.addWidget(self.btn_checklist_toggle)
+
+        self.checklist_details = QLabel(
+            "<span style='color:#8a8a8a; font-size:11px;'>"
+            "• Point camera slightly down toward the water.<br>"
+            "• Enable Roblox UI Navigation (press <b>\\</b> once).<br>"
+            "• Keep Roblox at <b>100% display scale</b> (Fullscreen 1920×1080 recommended)."
+            "</span>"
+        )
+        self.checklist_details.setWordWrap(True)
+        self.checklist_details.setVisible(False)
+        pre_lay.addWidget(self.checklist_details)
+        right_col.addWidget(pre_card)
 
         log_card = self._make_card()
         log_lay = QVBoxLayout(log_card)
@@ -423,7 +472,7 @@ class MainWindow(QMainWindow):
         columns.addLayout(right_col, 10)
         root.addLayout(columns, 1)
 
-        self.append_log("[✓] FischFlow initialized. Hold your rod first, then press F5 to start.")
+        self.append_log(f"[✓] FischFlow initialized ({get_os_label()}). Hold your rod first, then press F5 to start.")
 
         initial_rod = resolve_rod_name(getattr(config, "SPECIAL_ROD", "None"))
         profiles = list_rod_profiles()
@@ -432,16 +481,27 @@ class MainWindow(QMainWindow):
                 self.combo_rod.setCurrentIndex(i)
                 break
 
+    def toggle_checklist_details(self):
+        if not hasattr(self, "checklist_details"):
+            return
+        expanded = not self.checklist_details.isVisible()
+        self.checklist_details.setVisible(expanded)
+        prefix = "▾" if expanded else "▸"
+        self.btn_checklist_toggle.setText(f"{prefix} Setup checklist (camera, UI Nav \\, 100% scale)")
+
     def on_rod_profile_changed(self, _idx):
         rod_text = resolve_rod_name(self.combo_rod.currentText())
         self.worker.set_special_rod(rod_text)
         self.overlay_manager.set_special_rod(rod_text)
 
-        self.tryhard_group.setVisible(rod_text == "Tryhard Rod")
-        self.pinion_group.setVisible(rod_text == "Pinions Aria")
-        self.astraeus_group.setVisible(rod_text == "Astraeus Serenade")
-        self.bellona_group.setVisible(rod_text == "Bellona's Waraxe")
-        self.fairy_group.setVisible(rod_text == "Black Fairy")
+        if hasattr(self, "rod_tuning_slot"):
+            rod_page_map = {
+                "Tryhard Rod": self.tryhard_group,
+                "Astraeus Serenade": self.astraeus_group,
+                "Bellona's Waraxe": self.bellona_group,
+                "Black Fairy": self.fairy_group,
+            }
+            self.rod_tuning_slot.setCurrentWidget(rod_page_map.get(rod_text, self.rod_tuning_placeholder))
 
         fw = getattr(config, "BELLONA_BAR_WIDTH", 1728) if rod_text == "Bellona's Waraxe" else config.BAR_WIDTH
         self.vision_widget.update_vision({
@@ -460,28 +520,6 @@ class MainWindow(QMainWindow):
         config.TRYHARD_TRACK_COLORS = self.txt_try_track_col.text().strip()
         config.TRYHARD_TRACK_TOLERANCE = self.spin_try_track_tol.value()
         config.TRYHARD_STOPPING_DISTANCE_MULTIPLIER = self.spin_try_stopping.value()
-        self.worker.vision.reset()
-
-    def update_pinion_config(self):
-        col_text = self.txt_note_col.text().strip()
-        config.NOTE_COLOR = col_text
-        config.NOTE_COLOR_TOLERANCE = self.spin_note_tol.value()
-        config.NOTE_BIAS = self.spin_note_bias.value()
-        config.NOTE_HANDOFF = self.spin_note_handoff.value()
-        config.NOTE_REGION_HEIGHT = self.spin_note_region_h.value()
-        config.PINION_PERFECT_CATCH = self.chk_pinion_perfect.isChecked()
-        config.update_note_region(config.NOTE_REGION_HEIGHT)
-
-        first_col = col_text.split(",")[0].strip() if col_text else ""
-        clean_hex = first_col.replace("0x", "").replace("#", "").strip()
-        if len(clean_hex) == 6:
-            try:
-                int(clean_hex, 16)
-                self.lbl_note_swatch.setStyleSheet(
-                    f"background-color: #{clean_hex}; border: 1px solid #475569; border-radius: 4px;"
-                )
-            except ValueError:
-                pass
         self.worker.vision.reset()
 
     def update_astraeus_config(self):
@@ -522,17 +560,120 @@ class MainWindow(QMainWindow):
         _set_swatch(self.lbl_ast_fish_swatch, fish_text, "98816E")
         self.worker.vision.reset()
 
-    def update_fairy_config(self):
-        val = self.spin_fairy_key_ms.value()
-        config.FAIRY_KEY_MS = val
-        key_str = self.combo_fairy_key.currentText().strip().lower() if hasattr(self, "combo_fairy_key") else getattr(config, "FAIRY_KEY", "shift")
+    def _set_fairy_combo_text(self, label: str):
+        if not hasattr(self, "combo_fairy_key"):
+            return
+        self.combo_fairy_key.blockSignals(True)
+        try:
+            idx = self.combo_fairy_key.findText(label, Qt.MatchFixedString)
+            if idx >= 0:
+                self.combo_fairy_key.setCurrentIndex(idx)
+            else:
+                self.combo_fairy_key.addItem(label)
+                self.combo_fairy_key.setCurrentIndex(self.combo_fairy_key.count() - 1)
+        finally:
+            self.combo_fairy_key.blockSignals(False)
+
+    def _apply_fairy_key_state(self, key_str: str, key_ms: int):
+        config.FAIRY_KEY_MS = key_ms
         config.FAIRY_KEY = key_str
         if hasattr(self.worker, "fairy_ctrl") and self.worker.fairy_ctrl:
-            self.worker.fairy_ctrl.key_ms = val
+            self.worker.fairy_ctrl.key_ms = key_ms
             self.worker.fairy_ctrl.set_key(key_str)
         if hasattr(self.worker.vision, "fairy_scanner") and self.worker.vision.fairy_scanner:
-            self.worker.vision.fairy_scanner.key_ms = val
+            self.worker.vision.fairy_scanner.key_ms = key_ms
             self.worker.vision.fairy_scanner.key = key_str
+
+    def update_fairy_config(self):
+        val = self.spin_fairy_key_ms.value()
+        raw_text = self.combo_fairy_key.currentText() if hasattr(self, "combo_fairy_key") else getattr(config, "FAIRY_KEY", "shift")
+        parsed = parse_fairy_key(raw_text)
+        key_str = parsed[1] if parsed is not None else getattr(config, "FAIRY_KEY", "shift")
+        self._apply_fairy_key_state(key_str, val)
+
+    def on_fairy_key_text_changed(self, text):
+        if not hasattr(self, "combo_fairy_key"):
+            return
+        le = self.combo_fairy_key.lineEdit()
+        if le is not None and le.hasFocus():
+            return
+        if parse_fairy_key(text) is not None:
+            self.update_fairy_config()
+
+    def on_fairy_key_editing_finished(self):
+        if not hasattr(self, "combo_fairy_key"):
+            return
+        parsed = parse_fairy_key(self.combo_fairy_key.currentText())
+        if parsed is None:
+            self._set_fairy_combo_text(format_fairy_key(getattr(config, "FAIRY_KEY", "shift")))
+            return
+        self._set_fairy_combo_text(parsed[2])
+        self._apply_fairy_key_state(parsed[1], self.spin_fairy_key_ms.value())
+
+    @classmethod
+    def qt_key_event_to_name(cls, event):
+        k = event.key()
+        if k in cls._QT_KEY_TO_FAIRY:
+            return cls._QT_KEY_TO_FAIRY[k]
+        if Qt.Key_A <= k <= Qt.Key_Z:
+            return chr(ord("a") + (k - Qt.Key_A))
+        if Qt.Key_0 <= k <= Qt.Key_9:
+            return chr(ord("0") + (k - Qt.Key_0))
+        txt = event.text()
+        if txt and len(txt) == 1 and txt.isprintable() and not txt.isspace():
+            return txt.lower()
+        return None
+
+    def _stop_fairy_key_capture(self):
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        self._binding_fairy_key = False
+        if hasattr(self, "btn_bind_fairy_key"):
+            self.btn_bind_fairy_key.setText("Bind Key")
+            self.btn_bind_fairy_key.setObjectName("btn_ghost")
+            self.btn_bind_fairy_key.style().unpolish(self.btn_bind_fairy_key)
+            self.btn_bind_fairy_key.style().polish(self.btn_bind_fairy_key)
+
+    def toggle_fairy_key_capture(self):
+        if self._binding_fairy_key:
+            self._stop_fairy_key_capture()
+            return
+        self._binding_fairy_key = True
+        if hasattr(self, "btn_bind_fairy_key"):
+            self.btn_bind_fairy_key.setText("Press Key...")
+            self.btn_bind_fairy_key.setObjectName("btn_bind_active")
+            self.btn_bind_fairy_key.style().unpolish(self.btn_bind_fairy_key)
+            self.btn_bind_fairy_key.style().polish(self.btn_bind_fairy_key)
+            self.btn_bind_fairy_key.setFocus()
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if self._binding_fairy_key:
+            et = event.type()
+            if et == QEvent.ShortcutOverride:
+                event.accept()
+                return True
+            if et == QEvent.KeyPress:
+                if event.key() == Qt.Key_Escape:
+                    self._stop_fairy_key_capture()
+                    return True
+                mapped = self.qt_key_event_to_name(event)
+                if mapped:
+                    self._stop_fairy_key_capture()
+                    label = format_fairy_key(mapped)
+                    self._set_fairy_combo_text(label)
+                    self._apply_fairy_key_state(mapped, self.spin_fairy_key_ms.value())
+                    self.append_log(f"[*] Black Fairy Ability Key bound to: {label.upper()}")
+                    if mapped in ("f5", "f6"):
+                        self.append_log(f"[!] Note: {mapped.upper()} also triggers FischFlow Start/Exit hotkey.")
+                return True
+            if et == QEvent.MouseButtonPress and obj is not getattr(self, "btn_bind_fairy_key", None):
+                self._stop_fairy_key_capture()
+                return False
+        return super().eventFilter(obj, event)
 
     def toggle_always_on_top(self, state):
         is_top = (state == Qt.Checked)
@@ -548,6 +689,13 @@ class MainWindow(QMainWindow):
         config.ENABLE_SCREEN_OVERLAY = enabled
         self.overlay_manager.set_enabled(enabled)
 
+    def _sync_safety_retry_widgets(self):
+        enabled = self.chk_safety_auto_retry.isChecked() if hasattr(self, "chk_safety_auto_retry") else True
+        if hasattr(self, "spin_safety_cooldown"):
+            self.spin_safety_cooldown.setEnabled(enabled)
+        if hasattr(self, "spin_safety_retries"):
+            self.spin_safety_retries.setEnabled(enabled)
+
     def update_config_settings(self):
         config.CAST_HOLD_DURATION = self.spin_cast.value()
         config.BOBBER_WAIT_DELAY = self.spin_bobber.value()
@@ -556,10 +704,17 @@ class MainWindow(QMainWindow):
         config.REQUIRE_EQUIPPED_ROD = True
         if hasattr(self, "spin_max_fails"):
             config.MAX_CONSECUTIVE_FAILS = self.spin_max_fails.value()
+        if hasattr(self, "spin_safety_cooldown"):
+            config.SAFETY_RETRY_COOLDOWN = self.spin_safety_cooldown.value()
+        if hasattr(self, "spin_safety_retries"):
+            config.SAFETY_MAX_RETRIES = self.spin_safety_retries.value()
         if hasattr(self, "chk_no_shake"):
             config.NO_SHAKE = self.chk_no_shake.isChecked()
         if hasattr(self, "chk_focus_guard"):
             config.FOCUS_GUARD_ENABLED = self.chk_focus_guard.isChecked()
+        if hasattr(self, "chk_safety_auto_retry"):
+            config.SAFETY_AUTO_RETRY = self.chk_safety_auto_retry.isChecked()
+            self._sync_safety_retry_widgets()
 
     def save_user_settings(self):
         self.update_config_settings()
@@ -578,9 +733,12 @@ class MainWindow(QMainWindow):
             self.spin_bobber,
             self.spin_restart,
             self.spin_max_fails,
+            self.spin_safety_cooldown,
+            self.spin_safety_retries,
             self.chk_no_shake,
             self.chk_overlay,
             self.chk_focus_guard,
+            self.chk_safety_auto_retry,
             self.chk_ontop,
             self.txt_try_bar_col,
             self.spin_try_bar_tol,
@@ -589,12 +747,6 @@ class MainWindow(QMainWindow):
             self.txt_try_track_col,
             self.spin_try_track_tol,
             self.spin_try_stopping,
-            self.txt_note_col,
-            self.spin_note_tol,
-            self.spin_note_bias,
-            self.spin_note_handoff,
-            self.spin_note_region_h,
-            self.chk_pinion_perfect,
             self.txt_ast_left_col,
             self.txt_ast_right_col,
             self.txt_ast_fish_col,
@@ -611,10 +763,14 @@ class MainWindow(QMainWindow):
             self.spin_bobber.setValue(config.BOBBER_WAIT_DELAY)
             self.spin_restart.setValue(config.RESTART_DELAY)
             self.spin_max_fails.setValue(config.MAX_CONSECUTIVE_FAILS)
+            self.spin_safety_cooldown.setValue(config.SAFETY_RETRY_COOLDOWN)
+            self.spin_safety_retries.setValue(config.SAFETY_MAX_RETRIES)
             self.chk_no_shake.setChecked(config.NO_SHAKE)
             self.chk_overlay.setChecked(config.ENABLE_SCREEN_OVERLAY)
             self.chk_focus_guard.setChecked(config.FOCUS_GUARD_ENABLED)
+            self.chk_safety_auto_retry.setChecked(config.SAFETY_AUTO_RETRY)
             self.chk_ontop.setChecked(config.ALWAYS_ON_TOP)
+            self._sync_safety_retry_widgets()
 
             self.txt_try_bar_col.setText(config.TRYHARD_BAR_COLORS)
             self.spin_try_bar_tol.setValue(config.TRYHARD_BAR_TOLERANCE)
@@ -624,13 +780,6 @@ class MainWindow(QMainWindow):
             self.spin_try_track_tol.setValue(config.TRYHARD_TRACK_TOLERANCE)
             self.spin_try_stopping.setValue(config.TRYHARD_STOPPING_DISTANCE_MULTIPLIER)
 
-            self.txt_note_col.setText(config.NOTE_COLOR)
-            self.spin_note_tol.setValue(config.NOTE_COLOR_TOLERANCE)
-            self.spin_note_bias.setValue(config.NOTE_BIAS)
-            self.spin_note_handoff.setValue(config.NOTE_HANDOFF)
-            self.spin_note_region_h.setValue(config.NOTE_REGION_HEIGHT)
-            self.chk_pinion_perfect.setChecked(config.PINION_PERFECT_CATCH)
-
             self.txt_ast_left_col.setText(config.ASTRAEUS_BAR_LEFT_COLORS)
             self.txt_ast_right_col.setText(config.ASTRAEUS_BAR_RIGHT_COLORS)
             self.txt_ast_fish_col.setText(config.ASTRAEUS_FISH_COLORS)
@@ -638,13 +787,12 @@ class MainWindow(QMainWindow):
             self.spin_ast_fish_tol.setValue(config.ASTRAEUS_FISH_TOLERANCE)
 
             self.spin_fairy_key_ms.setValue(config.FAIRY_KEY_MS)
-            self.combo_fairy_key.setCurrentText("Space" if config.FAIRY_KEY == "space" else "Shift")
+            self._set_fairy_combo_text(format_fairy_key(config.FAIRY_KEY))
             self.combo_rod.setCurrentIndex(0)
         finally:
             for w in widgets_to_sync:
                 w.blockSignals(False)
 
-        self.update_pinion_config()
         self.update_astraeus_config()
         self.update_fairy_config()
         if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) != bool(config.ALWAYS_ON_TOP):
@@ -667,50 +815,77 @@ class MainWindow(QMainWindow):
     def update_display_badge(self, env):
         if not isinstance(env, dict):
             return
-        self.lbl_display_pill.setText(env.get("summary", "Display OK"))
-        has_warn = bool(env.get("warnings")) or not env.get("scale_ok", True)
-        if env.get("roblox_found") and env.get("scale_ok", True) and env.get("is_fullscreen"):
+        w = env.get("width", config.SCREEN_WIDTH)
+        h = env.get("height", config.SCREEN_HEIGHT)
+        scale_pct = env.get("scale_pct", 100)
+        scale_ok = env.get("scale_ok", True)
+        roblox_found = bool(env.get("roblox_found", False))
+
+        if roblox_found and scale_ok and env.get("is_fullscreen"):
+            text = f"● Roblox Ready · {w}×{h}"
             style = (
-                "background-color:#0d231f; color:#34d399; border:1px solid #065f46;"
-                "padding:3px 9px; border-radius:6px; font-size:11px; font-family:'Monospace';"
+                "background-color:#242424; color:#e6e6e6; border:1px solid #3c3c3c;"
+                "padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600; font-family:'Monospace';"
             )
-        elif has_warn:
+        elif roblox_found:
+            warn_s = f" · Scale {scale_pct}%!" if not scale_ok else " · Windowed"
+            text = f"● Roblox Connected · {w}×{h}{warn_s}"
             style = (
-                "background-color:#261d0d; color:#fbbf24; border:1px solid #78350f;"
-                "padding:3px 9px; border-radius:6px; font-size:11px; font-family:'Monospace';"
+                "background-color:#2c2210; color:#e0a030; border:1px solid #6b4e1b;"
+                "padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600; font-family:'Monospace';"
             )
         else:
+            text = f"● Roblox not found · Fallback {w}×{h}"
             style = (
-                "background-color:#131b26; color:#38bdf8; border:1px solid #1e3a5f;"
-                "padding:3px 9px; border-radius:6px; font-size:11px; font-family:'Monospace';"
+                "background-color:#261616; color:#e5534b; border:1px solid #5c2624;"
+                "padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600; font-family:'Monospace';"
             )
+        self.lbl_display_pill.setText(text)
         self.lbl_display_pill.setStyleSheet(style)
         if hasattr(self, "overlay_manager") and self.overlay_manager:
             self.overlay_manager.recalculate_geometry()
 
     def update_status(self, text, color):
-        self.lbl_status.setText(text)
-        if text == "RUNNING":
-            bg, border = "#0d231f", "#065f46"
-        elif text == "PAUSED":
-            bg, border = "#261d0d", "#78350f"
-        else:
-            bg, border = "#2a1519", "#7f1d1d"
-        self.lbl_status.setStyleSheet(
-            f"background-color:{bg}; color:{color}; border:1px solid {border};"
-            "font-weight:bold; padding:5px 12px; border-radius:8px; font-size:11px; font-family:'Monospace';"
-        )
+        if hasattr(self, "btn_toggle"):
+            if text == "RUNNING":
+                self.btn_toggle.setText("PAUSE (F5)")
+                self.btn_toggle.setObjectName("btn_pause")
+            else:
+                self.btn_toggle.setText("START (F5)")
+                self.btn_toggle.setObjectName("")
+            self.btn_toggle.style().unpolish(self.btn_toggle)
+            self.btn_toggle.style().polish(self.btn_toggle)
 
     def update_state_label(self, state_text):
+        low = str(state_text).strip().lower()
+        if low in ("", "idle", "idle / paused"):
+            self.lbl_state.setText("")
+            return
+        if "safety" in low or "lost" in low or "closed" in low or "equip" in low:
+            col = "#e5534b"
+        elif "cooldown" in low or "unstick" in low:
+            col = "#e0a030"
+        else:
+            col = "#8a8a8a"
+        self.lbl_state.setStyleSheet(f"color:{col}; font-family:'Monospace'; font-size:11px;")
         self.lbl_state.setText(state_text)
 
     def update_stats(self, cycles, catches, fails):
         self.lbl_cycles.setText(str(cycles))
         self.lbl_catches.setText(str(catches))
         self.lbl_fails.setText(str(fails))
+
+        cat_col = "#3fb950" if catches > 0 else "#e6e6e6"
+        fail_col = "#e5534b" if fails > 0 else "#e6e6e6"
+        self.lbl_catches.setStyleSheet(f"color:{cat_col}; font-size:13px; font-weight:700; font-family:'Monospace';")
+        self.lbl_fails.setStyleSheet(f"color:{fail_col}; font-size:13px; font-weight:700; font-family:'Monospace';")
+
         total = catches + fails
-        rate = 100.0 if total == 0 else (catches / total) * 100.0
-        self.lbl_accuracy.setText(f"{rate:.0f}%")
+        if total == 0:
+            self.lbl_accuracy.setText("--")
+        else:
+            rate = (catches / total) * 100.0
+            self.lbl_accuracy.setText(f"{rate:.0f}%")
 
     def append_log(self, text):
         self.txt_log.append(text)
@@ -728,6 +903,8 @@ class MainWindow(QMainWindow):
             self.vision_widget.update_vision(info)
 
     def _on_hotkey_toggle(self):
+        if self._binding_fairy_key:
+            return
         now = time.monotonic()
         if (now - self._last_f5_t) < 0.25:
             return
@@ -737,6 +914,8 @@ class MainWindow(QMainWindow):
     def init_global_hotkeys(self):
         def on_press(key):
             try:
+                if self._binding_fairy_key:
+                    return
                 if key == Key.f5:
                     self.sig_hotkey_toggle.emit()
                 elif key == Key.f6:
@@ -752,6 +931,7 @@ class MainWindow(QMainWindow):
             self.append_log(f"[!] Global hotkey listener unavailable: {exc}")
 
     def closeEvent(self, event):
+        self._stop_fairy_key_capture()
         if self._persist_settings:
             self.update_config_settings()
             settings_manager.save_settings()

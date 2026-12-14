@@ -19,6 +19,7 @@ from fischflow.core.controller import (
     ReelController,
     _FastKeyboardAdapter,
     _FastMouseAdapter,
+    normalize_fairy_key,
 )
 from fischflow.core.rods import list_rod_profiles, resolve_rod_name
 from fischflow.platform import enable_windows_dpi_awareness, inspect_display_environment
@@ -128,9 +129,9 @@ def resolve_cli_rod():
     # Black Fairy ability key & timing options
     for i, arg in enumerate(sys.argv):
         if arg == "--fairy-key" and i + 1 < len(sys.argv):
-            config.FAIRY_KEY = sys.argv[i + 1].strip().lower()
+            config.FAIRY_KEY = normalize_fairy_key(sys.argv[i + 1])
         elif arg.startswith("--fairy-key="):
-            config.FAIRY_KEY = arg.split("=", 1)[1].strip().lower()
+            config.FAIRY_KEY = normalize_fairy_key(arg.split("=", 1)[1])
         elif arg == "--fairy-key-ms" and i + 1 < len(sys.argv):
             try:
                 config.FAIRY_KEY_MS = int(sys.argv[i + 1])
