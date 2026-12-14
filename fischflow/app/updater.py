@@ -213,44 +213,55 @@ def build_windows_replace_script(
     new_exe_path: str,
     target_exe_path: str,
     pid: int,
+    log_path: Optional[str] = None,
 ) -> str:
     """
-    Build the Windows batch script that waits for `pid`, renames the running `.exe`
-    aside (`*.old`) so the target path unlocks cleanly, moves `.new` into place,
+    Build the Windows batch script that waits for `pid` + bootloader cleanup,
+    renames the running `.exe` aside (`*.old`) so the target path unlocks cleanly,
+    moves `.new` into place (waiting for antivirus/Defender scans up to 30s),
     and relaunches inside the application folder.
     """
     target = _resolve_windows_path(target_exe_path)
     use_nt = (len(target) >= 2 and target[1] == ":") or target.startswith("\\\\")
     p_mod = ntpath if use_nt else os.path
     target_dir = p_mod.dirname(target)
-    target_old_name = f"{p_mod.basename(target)}.old"
+    target_name = p_mod.basename(target)
+    target_old_name = f"{target_name}.old"
     old_full = p_mod.join(target_dir, target_old_name)
     new_bin = _resolve_windows_path(new_exe_path)
+    upd_log = _resolve_windows_path(log_path or p_mod.join(tempfile.gettempdir(), "fischflow_update.log"))
     return (
         "@echo off\r\n"
         "setlocal\r\n"
         f'set "TARGET={target}"\r\n'
         f'set "TARGETDIR={target_dir}"\r\n'
+        f'set "TARGETNAME={target_name}"\r\n'
         f'set "NEWFILE={new_bin}"\r\n'
         f'set "OLDFILE={old_full}"\r\n'
+        f'set "UPDLOG={upd_log}"\r\n'
         'set "_MEIPASS2="\r\n'
+        'echo [FischFlow Updater] Starting swap for "%TARGET%" > "%UPDLOG%" 2>&1\r\n'
         "for /L %%i in (1,1,20) do (\r\n"
         f'    tasklist /FI "PID eq {int(pid)}" 2>NUL | find "{int(pid)}" >NUL\r\n'
-        "    if errorlevel 1 goto replace\r\n"
+        "    if errorlevel 1 goto after_pid\r\n"
         "    ping -n 2 127.0.0.1 >NUL\r\n"
         ")\r\n"
-        ":replace\r\n"
+        ":after_pid\r\n"
+        "ping -n 3 127.0.0.1 >NUL\r\n"
         'if exist "%OLDFILE%" del /F /Q "%OLDFILE%" >NUL 2>&1\r\n'
-        "for /L %%r in (1,1,15) do (\r\n"
-        f'    if exist "%TARGET%" ren "%TARGET%" "{target_old_name}" >NUL 2>&1\r\n'
+        "for /L %%r in (1,1,30) do (\r\n"
+        f'    if exist "%TARGET%" ren "%TARGET%" "{target_old_name}" >> "%UPDLOG%" 2>&1\r\n'
         '    if not exist "%TARGET%" (\r\n'
-        '        move /Y "%NEWFILE%" "%TARGET%" >NUL 2>&1\r\n'
+        '        move /Y "%NEWFILE%" "%TARGET%" >> "%UPDLOG%" 2>&1\r\n'
         "        if not errorlevel 1 goto launch\r\n"
         "    )\r\n"
         "    ping -n 2 127.0.0.1 >NUL\r\n"
         ")\r\n"
+        'echo [FischFlow Updater] Swap retries exhausted, rolling back if needed >> "%UPDLOG%"\r\n'
+        'if not exist "%TARGET%" if exist "%OLDFILE%" ren "%OLDFILE%" "%TARGETNAME%" >> "%UPDLOG%" 2>&1\r\n'
         ":launch\r\n"
         'if exist "%OLDFILE%" del /F /Q "%OLDFILE%" >NUL 2>&1\r\n'
+        'echo [FischFlow Updater] Launching "%TARGET%" >> "%UPDLOG%"\r\n'
         'start "" /D "%TARGETDIR%" "%TARGET%"\r\n'
         'del "%~f0"\r\n'
     )
@@ -261,23 +272,28 @@ def launch_windows_self_replace(
     target_exe_path: Optional[str] = None,
     pid: Optional[int] = None,
 ) -> str:
-    """Write and spawn a detached helper batch script to replace the running `.exe` and restart it."""
+    """Write and spawn a hidden helper batch script to replace the running `.exe` and restart it."""
     target = os.path.abspath(target_exe_path or sys.executable)
     cur_pid = int(os.getpid() if pid is None else pid)
-    script_text = build_windows_replace_script(new_exe_path, target, cur_pid)
+    temp_dir = tempfile.gettempdir()
+    log_path = os.path.join(temp_dir, "fischflow_update.log")
+    script_text = build_windows_replace_script(new_exe_path, target, cur_pid, log_path=log_path)
 
-    bat_path = os.path.join(tempfile.gettempdir(), f"fischflow_update_{cur_pid}.bat")
+    bat_path = os.path.join(temp_dir, f"fischflow_update_{cur_pid}.bat")
     with open(bat_path, "w", encoding="utf-8", newline="") as f:
         f.write(script_text)
 
-    creation_flags = (
-        getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-        | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-    )
+    # Use CREATE_NO_WINDOW alone (combining with DETACHED_PROCESS is invalid in Win32)
+    # and redirect standard streams to DEVNULL so GUI apps without a console never raise WinError 6.
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    comspec = os.environ.get("COMSPEC", "cmd.exe")
     subprocess.Popen(
-        ["cmd.exe", "/c", bat_path],
-        cwd=tempfile.gettempdir(),
+        [comspec, "/c", bat_path],
+        cwd=temp_dir,
         env=build_clean_subprocess_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         creationflags=creation_flags,
         close_fds=True,
     )

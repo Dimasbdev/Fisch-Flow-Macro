@@ -874,14 +874,34 @@ class TestAutoUpdater(unittest.TestCase):
             r"C:\FischFlow\FischFlow.exe.new",
             r"C:\FischFlow\FischFlow.exe",
             pid=4321,
+            log_path=r"C:\Temp\fischflow_update.log",
         )
         self.assertIn("PID eq 4321", script)
         self.assertIn('set "_MEIPASS2="', script)
         self.assertIn("ping -n 2 127.0.0.1", script)
         self.assertIn('ren "%TARGET%" "FischFlow.exe.old"', script)
         self.assertIn('move /Y "%NEWFILE%" "%TARGET%"', script)
+        self.assertIn('ren "%OLDFILE%" "%TARGETNAME%"', script)
         self.assertIn('start "" /D "%TARGETDIR%" "%TARGET%"', script)
         self.assertIn('del "%~f0"', script)
+
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch("subprocess.Popen") as popen_mock, patch(
+            "tempfile.gettempdir", return_value=tmpdir
+        ):
+            bat = updater.launch_windows_self_replace(
+                os.path.join(tmpdir, "FischFlow.exe.new"),
+                target_exe_path=os.path.join(tmpdir, "FischFlow.exe"),
+                pid=9999,
+            )
+            self.assertTrue(os.path.exists(bat))
+            popen_mock.assert_called_once()
+            kwargs = popen_mock.call_args.kwargs
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
 
     def test_clean_subprocess_env_and_stale_update_cleanup(self):
         clean = updater.build_clean_subprocess_env({
