@@ -12,9 +12,10 @@ For Windows users who just want to run the app without installing Python:
 - **All Releases & Changelogs:** [**GitHub Releases**](https://github.com/Dimasbdev/FischFlow/releases)
 
 Quick start with `FischFlow.exe`:
-1. Place `FischFlow.exe` in its own folder (your settings `fischflow_settings.json` will be saved automatically in the same folder).
+1. Place `FischFlow.exe` in its own normal user folder (e.g. `Desktop\FischFlow` or `Documents\FischFlow` — avoid protected system folders like `C:\Program Files\` so `fischflow_settings.json` and built-in auto-updates can write cleanly without Admin permissions).
 2. Double-click `FischFlow.exe` *(if Windows SmartScreen shows a warning because the binary is unsigned, click **More info -> Run anyway**)*.
 3. Open Roblox Fisch (**1920×1080 Fullscreen**, **100% display scale**), hold your fishing rod, enable UI Navigation (`\`), and press **`F5`** to start/pause.
+4. **Built-in Auto-Updater:** When a newer release is available, FischFlow notifies you via a top banner, Mini HUD indicator, and Windows tray toast — just click **`Update Now`** (or use **`Check Update`**) to update in-place while keeping your `fischflow_settings.json`.
 
 ---
 
