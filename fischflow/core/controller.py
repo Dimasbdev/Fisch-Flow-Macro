@@ -117,6 +117,43 @@ def format_fairy_key(key, default="Shift") -> str:
     return parsed[2] if parsed is not None else default
 
 
+def normalize_hotkey(key, default="F5") -> str:
+    """Normalize a global hotkey specification into a clean display label (fallback `default`)."""
+    parsed = parse_fairy_key(key)
+    if parsed is None:
+        return default
+    label = parsed[2]
+    return label.upper() if len(label) == 1 else label
+
+
+def key_matches_binding(pressed_key, binding_spec) -> bool:
+    """Return True if a pynput `pressed_key` event matches `binding_spec`."""
+    parsed = parse_fairy_key(binding_spec)
+    if parsed is None or pressed_key is None:
+        return False
+    expected, canon, _ = parsed
+
+    if isinstance(expected, Key):
+        if pressed_key == expected:
+            return True
+        if canon in ("shift", "ctrl", "alt"):
+            alt_attr = {"shift": ("shift_l", "shift_r"), "ctrl": ("ctrl_l", "ctrl_r"), "alt": ("alt_l", "alt_r")}[canon]
+            return any(pressed_key == getattr(Key, a, None) for a in alt_attr)
+        return False
+
+    if isinstance(expected, str):
+        ch = getattr(pressed_key, "char", None)
+        if isinstance(ch, str) and ch.lower() == expected.lower():
+            return True
+        vk = getattr(pressed_key, "vk", None)
+        if isinstance(vk, int) and len(expected) == 1 and expected.isalnum():
+            if vk == ord(expected.upper()):
+                return True
+        return False
+
+    return pressed_key == expected
+
+
 def release_all_inputs(reel_ctrl=None, bellona_ctrl=None, fairy_ctrl=None, mouse_ctrl=None, kb_ctrl=None):
     """Anti-stuck safety helper: release all mouse buttons and active ability keys."""
     if reel_ctrl is not None:

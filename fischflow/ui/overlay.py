@@ -351,20 +351,14 @@ class BarOverlay(QWidget):
             track_right = getattr(config, "BAR_RIGHT", 1341) - window_x
 
         origin_x = track_left
-        if profile.is_astraeus:
-            t_left_off = getattr(config, "TRACK_LEFT_OFFSET", 70)
-            t_right_off = getattr(config, "TRACK_RIGHT_OFFSET", 692)
-            draw_track_left = track_left + t_left_off
-            draw_track_right = track_left + t_right_off
-        else:
-            draw_track_left = track_left
-            draw_track_right = track_right
+        draw_track_left = track_left
+        draw_track_right = track_right
 
-        # Strictly below the CV capture strip
-        if not (profile.is_bellona or profile.is_fairy or profile.is_tryhard):
-            extra_bottom = getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44)
+        # Draw uniformly below the Roblox minigame & progress UI (and strictly outside CV capture strips)
+        if profile.is_dreambreaker:
+            extra_bottom = getattr(config, "BAR_BOTTOM_EXTRA", 65)
         else:
-            extra_bottom = 0
+            extra_bottom = getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44)
         capture_bottom_y = self.bar_y_offset + self.bar_height + extra_bottom
         bar_y = capture_bottom_y + 6
         bar_h = 10
@@ -427,7 +421,7 @@ class BarOverlay(QWidget):
 
         if fish_x >= 0:
             fx = origin_x + fish_x
-            f_col = QColor("#e1bdfb") if profile.is_astraeus else QColor("#f59e0b")
+            f_col = QColor("#f59e0b")
             self._draw_target_marker(painter, fx, bar_y, f_col)
 
     def _paint_bellona(self, painter, origin_x, bar_y, bar_h, track_l, track_r):

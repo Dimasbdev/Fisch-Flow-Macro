@@ -9,6 +9,7 @@ Linux (X11 / XWayland) platform backend for FischFlow:
 import os
 import re
 import subprocess
+import threading
 
 from pynput.mouse import Button, Controller as MouseController
 from pynput.keyboard import Key, KeyCode, Controller as KeyboardController
@@ -23,6 +24,7 @@ except Exception:
 from . import common
 
 _FOCUS_XLIB_DPY = None
+_FOCUS_XLIB_LOCK = threading.RLock()
 
 
 def _check_x11_fullscreen(win_id: str, x: int, y: int, w: int, h: int, monitor_fn=None) -> bool:
@@ -33,6 +35,7 @@ def _check_x11_fullscreen(win_id: str, x: int, y: int, w: int, h: int, monitor_f
         prop = subprocess.check_output(
             ["xprop", "-id", win_id, "_NET_WM_STATE"],
             stderr=subprocess.DEVNULL,
+            timeout=2.0,
         ).decode("utf-8", errors="replace")
         if "_NET_WM_STATE_FULLSCREEN" in prop:
             return True if mon is None else size_covers_monitor
@@ -45,7 +48,7 @@ def detect_roblox_window_linux(monitor_fn=None):
     candidates = []
 
     try:
-        out = subprocess.check_output(["wmctrl", "-l", "-x"], stderr=subprocess.DEVNULL).decode("utf-8", errors="replace")
+        out = subprocess.check_output(["wmctrl", "-l", "-x"], stderr=subprocess.DEVNULL, timeout=2.0).decode("utf-8", errors="replace")
         for line in out.splitlines():
             parts = line.split(None, 4)
             if len(parts) >= 5:
@@ -58,7 +61,7 @@ def detect_roblox_window_linux(monitor_fn=None):
 
     if not candidates:
         try:
-            out = subprocess.check_output(["wmctrl", "-l"], stderr=subprocess.DEVNULL).decode("utf-8", errors="replace")
+            out = subprocess.check_output(["wmctrl", "-l"], stderr=subprocess.DEVNULL, timeout=2.0).decode("utf-8", errors="replace")
             for line in out.splitlines():
                 parts = line.split(None, 3)
                 if len(parts) >= 4:
@@ -72,7 +75,7 @@ def detect_roblox_window_linux(monitor_fn=None):
     candidates.sort(key=lambda c: c[0], reverse=True)
     for _prio, win_id, raw_title in candidates:
         try:
-            info = subprocess.check_output(["xwininfo", "-id", win_id], stderr=subprocess.DEVNULL).decode("utf-8", errors="replace")
+            info = subprocess.check_output(["xwininfo", "-id", win_id], stderr=subprocess.DEVNULL, timeout=2.0).decode("utf-8", errors="replace")
             if "Map State: IsUnMapped" in info:
                 continue
             mx = re.search(r"Absolute upper-left X:\s+(-?\d+)", info)
@@ -96,7 +99,7 @@ def detect_roblox_window_linux(monitor_fn=None):
             pass
 
     try:
-        out = subprocess.check_output(["wmctrl", "-l", "-G"], stderr=subprocess.DEVNULL).decode("utf-8", errors="replace")
+        out = subprocess.check_output(["wmctrl", "-l", "-G"], stderr=subprocess.DEVNULL, timeout=2.0).decode("utf-8", errors="replace")
         for line in out.splitlines():
             parts = line.split()
             if len(parts) >= 8:
@@ -122,41 +125,48 @@ def detect_roblox_window_linux(monitor_fn=None):
 def is_roblox_focused_linux():
     global _FOCUS_XLIB_DPY
     if _HAS_XLIB:
-        try:
-            if _FOCUS_XLIB_DPY is None:
-                _FOCUS_XLIB_DPY = _xlib_display.Display()
-            dpy = _FOCUS_XLIB_DPY
-            root = dpy.screen().root
-            atom = dpy.intern_atom("_NET_ACTIVE_WINDOW")
-            prop = root.get_full_property(atom, _X.AnyPropertyType)
-            if prop and prop.value:
-                win_id = prop.value[0]
-                if win_id:
-                    win = dpy.create_resource_object("window", win_id)
-                    raw_title = win.get_wm_name() or ""
-                    title = raw_title.decode("utf-8", errors="replace") if isinstance(raw_title, bytes) else str(raw_title)
-                    if not title:
-                        net_name = win.get_full_property(dpy.intern_atom("_NET_WM_NAME"), _X.AnyPropertyType)
-                        if net_name and net_name.value:
-                            raw = net_name.value
-                            title = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-                    if title:
-                        return common._is_roblox_title(title)
-                    wm_cls = win.get_wm_class()
-                    if wm_cls:
-                        cls_str = " ".join(
-                            c.decode("utf-8", errors="replace") if isinstance(c, bytes) else str(c)
-                            for c in wm_cls if c
-                        )
-                        if cls_str:
-                            return common._is_roblox_title(cls_str)
-        except Exception:
-            _FOCUS_XLIB_DPY = None
+        with _FOCUS_XLIB_LOCK:
+            try:
+                if _FOCUS_XLIB_DPY is None:
+                    _FOCUS_XLIB_DPY = _xlib_display.Display()
+                dpy = _FOCUS_XLIB_DPY
+                root = dpy.screen().root
+                atom = dpy.intern_atom("_NET_ACTIVE_WINDOW")
+                prop = root.get_full_property(atom, _X.AnyPropertyType)
+                if prop and prop.value:
+                    win_id = prop.value[0]
+                    if win_id:
+                        win = dpy.create_resource_object("window", win_id)
+                        raw_title = win.get_wm_name() or ""
+                        title = raw_title.decode("utf-8", errors="replace") if isinstance(raw_title, bytes) else str(raw_title)
+                        if not title:
+                            net_name = win.get_full_property(dpy.intern_atom("_NET_WM_NAME"), _X.AnyPropertyType)
+                            if net_name and net_name.value:
+                                raw = net_name.value
+                                title = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+                        if title:
+                            return common._is_roblox_title(title)
+                        wm_cls = win.get_wm_class()
+                        if wm_cls:
+                            cls_str = " ".join(
+                                c.decode("utf-8", errors="replace") if isinstance(c, bytes) else str(c)
+                                for c in wm_cls if c
+                            )
+                            if cls_str:
+                                return common._is_roblox_title(cls_str)
+            except Exception:
+                try:
+                    if _FOCUS_XLIB_DPY is not None:
+                        _FOCUS_XLIB_DPY.close()
+                except Exception:
+                    pass
+                _FOCUS_XLIB_DPY = None
 
     try:
         out = subprocess.check_output(
             ["xdotool", "getactivewindow", "getwindowname"],
             stderr=subprocess.DEVNULL,
+            timeout=2.0,
         ).decode("utf-8", errors="replace").strip()
         if out:
             return common._is_roblox_title(out)
@@ -198,7 +208,7 @@ def detect_display_scaling_linux() -> int:
                     pass
 
     try:
-        out = subprocess.check_output(["xrdb", "-query"], stderr=subprocess.DEVNULL).decode("utf-8", errors="replace")
+        out = subprocess.check_output(["xrdb", "-query"], stderr=subprocess.DEVNULL, timeout=2.0).decode("utf-8", errors="replace")
         m = re.search(r"Xft\.dpi:\s*([0-9]+(?:\.[0-9]+)?)", out)
         if m:
             dpi = float(m.group(1))
@@ -248,6 +258,7 @@ class _X11FastInput:
     Automatically falls back to pynput if X11 display is unavailable.
     """
     def __init__(self):
+        self._io_lock = threading.RLock()
         self._dpy = None
         self._keycodes = {}
         self._pynput_mouse = None
@@ -299,47 +310,51 @@ class _X11FastInput:
         return 0
 
     def press_mouse(self, button):
-        if self._dpy is not None:
-            try:
-                btn_code = self._resolve_button(button)
-                _xtest.fake_input(self._dpy, _X.ButtonPress, btn_code)
-                self._dpy.flush()
-                return
-            except Exception:
-                pass
-        self._get_pynput_mouse().press(button)
+        with self._io_lock:
+            if self._dpy is not None:
+                try:
+                    btn_code = self._resolve_button(button)
+                    _xtest.fake_input(self._dpy, _X.ButtonPress, btn_code)
+                    self._dpy.flush()
+                    return
+                except Exception:
+                    self._dpy = None
+            self._get_pynput_mouse().press(button)
 
     def release_mouse(self, button):
-        if self._dpy is not None:
-            try:
-                btn_code = self._resolve_button(button)
-                _xtest.fake_input(self._dpy, _X.ButtonRelease, btn_code)
-                self._dpy.flush()
-                return
-            except Exception:
-                pass
-        self._get_pynput_mouse().release(button)
+        with self._io_lock:
+            if self._dpy is not None:
+                try:
+                    btn_code = self._resolve_button(button)
+                    _xtest.fake_input(self._dpy, _X.ButtonRelease, btn_code)
+                    self._dpy.flush()
+                    return
+                except Exception:
+                    self._dpy = None
+            self._get_pynput_mouse().release(button)
 
     def press_key(self, key):
-        if self._dpy is not None:
-            kc = self._resolve_keycode(key)
-            if kc:
-                try:
-                    _xtest.fake_input(self._dpy, _X.KeyPress, kc)
-                    self._dpy.flush()
-                    return
-                except Exception:
-                    pass
-        self._get_pynput_kb().press(key)
+        with self._io_lock:
+            if self._dpy is not None:
+                kc = self._resolve_keycode(key)
+                if kc:
+                    try:
+                        _xtest.fake_input(self._dpy, _X.KeyPress, kc)
+                        self._dpy.flush()
+                        return
+                    except Exception:
+                        self._dpy = None
+            self._get_pynput_kb().press(key)
 
     def release_key(self, key):
-        if self._dpy is not None:
-            kc = self._resolve_keycode(key)
-            if kc:
-                try:
-                    _xtest.fake_input(self._dpy, _X.KeyRelease, kc)
-                    self._dpy.flush()
-                    return
-                except Exception:
-                    pass
-        self._get_pynput_kb().release(key)
+        with self._io_lock:
+            if self._dpy is not None:
+                kc = self._resolve_keycode(key)
+                if kc:
+                    try:
+                        _xtest.fake_input(self._dpy, _X.KeyRelease, kc)
+                        self._dpy.flush()
+                        return
+                    except Exception:
+                        self._dpy = None
+            self._get_pynput_kb().release(key)

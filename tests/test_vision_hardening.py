@@ -282,6 +282,29 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
             # Must draw content in the HUD band below the bar
             hud_region_alpha = arr[capture_bottom + 2:, :, 3]
             self.assertGreater(int(np.max(hud_region_alpha)), 0)
+
+            # BarOverlay vertical position must stay consistent across Standard, Astraeus, and Black Fairy
+            y_positions = {}
+            for rod_name in ("None", "Astraeus Serenade", "Black Fairy", "Halibut Harpoon"):
+                bar.set_special_rod(rod_name)
+                bar.update_vision({
+                    "active": True,
+                    "bar_found": True,
+                    "bar_left": 180,
+                    "bar_right": 340,
+                    "bar_center": 260,
+                    "fish_found": True,
+                    "fish_x": 265,
+                    "frame_width": 762,
+                    "special_rod": rod_name,
+                })
+                r_img = QImage(bar.size(), QImage.Format_ARGB32)
+                r_img.fill(0)
+                p = QPainter(r_img)
+                bar.render(p)
+                p.end()
+                y_positions[rod_name] = int(round(bar._hud_bar_y))
+            self.assertEqual(len(set(y_positions.values())), 1, f"Inconsistent overlay Y across rods: {y_positions}")
         finally:
             bar.close()
 

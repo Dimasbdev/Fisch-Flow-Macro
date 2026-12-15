@@ -45,6 +45,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
         }
 
     # Crop horizontal bar band; supports extended 90px crops by isolating the dark track away from the progress bar
+    band_top_abs = 0
     is_ext_crop = h > bar_height + bar_offset_y + 10
     if is_ext_crop:
         scan_h = (h - 12) if h >= 80 else h
@@ -67,8 +68,10 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
         else:
             y0 = max(0, ts - 7)
             y1 = min(sub.shape[0], te + 4)
+        band_top_abs = y0
         bar_frame = sub[y0:y1]
     elif h >= bar_height + bar_offset_y - 2:
+        band_top_abs = bar_offset_y
         bar_frame = frame_rgb[bar_offset_y:bar_offset_y + bar_height]
     else:
         bar_frame = frame_rgb
@@ -86,11 +89,14 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
     if not right_colors:
         right_colors = [getattr(config, 'ASTRAEUS_BAR_RIGHT_COLOR', (158, 89, 255))]
 
+    using_default_fish = fish_colors is None
     if fish_colors is None:
         fish_colors = getattr(config, 'ASTRAEUS_FISH_COLORS', '0x98816E, 0x8C7A7E, 0x434B5B')
     fish_colors = parse_color_list(fish_colors)
     if not fish_colors:
         fish_colors = [getattr(config, 'ASTRAEUS_FISH_COLOR', (152, 129, 110))]
+    if using_default_fish and (142, 122, 86) not in fish_colors:
+        fish_colors = list(fish_colors) + [(142, 122, 86)]
 
     if arrow_colors is None:
         arrow_colors = [getattr(config, 'ASTRAEUS_ARROW_COLOR', (132, 133, 135))]
@@ -155,7 +161,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
     bar_left = -1
     bar_right = -1
     bar_center = -1
-    max_w = int(round(w * 0.84))
+    max_w = int(round(w * 0.90))
 
     # 3. Candidate pairs (gradient bar)
     # When outer borders (>600px Herculean bar wrapping '<' / '>') exist, ignore inner arrow runs so the bar is not clipped
@@ -246,7 +252,7 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
                     bar_center = (bar_left + bar_right) // 2
                     bar_found = True
 
-    # 5. Standard white bar fallback (only when dark track surrounds exist so bright UI/emotes do not false-trigger)
+    # 5. Standard white bar fallback (only on solid white bars, rejecting thin post-catch bait/tooltip text)
     if not bar_found:
         bfr, bfg, bfb = bar_frame[:, :, 0], bar_frame[:, :, 1], bar_frame[:, :, 2]
         has_bf_dark = int(np.sum(np.sum((bfr < 65) & (bfg < 65) & (bfb < 75), axis=0) >= max(2, bar_frame.shape[0] // 3))) >= max(35, int(w * 0.08))
@@ -255,8 +261,14 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
             upper_std = np.clip(np.array(config.COLOR_BAR) + config.COLOR_BAR_TOLERANCE, 0, 255)
             mask_std = cv2.inRange(bar_frame, lower_std, upper_std)
             col_std = np.sum(mask_std > 0, axis=0)
-            std_runs = find_row_runs(col_std >= 2, gap=3)
-            valid_std = [r for r in std_runs if 20 <= (r[1] - r[0] + 1) <= max_w]
+            min_std_col_h = max(6, int(round(bar_frame.shape[0] * 0.42)))
+            min_std_w = max(85, int(round(w * 0.11)))
+            std_runs = find_row_runs(col_std >= min_std_col_h, gap=3)
+            valid_std = [
+                r for r in std_runs
+                if min_std_w <= (r[1] - r[0] + 1) <= max_w
+                and int(np.sum(col_std[r[0]:r[1] + 1])) >= int((r[1] - r[0] + 1) * min_std_col_h * 0.85)
+            ]
             if valid_std:
                 best_std = max(valid_std, key=lambda r: (r[1] - r[0] + 1))
                 bar_left = int(best_std[0])
@@ -278,10 +290,76 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
             "special_rod": "Astraeus Serenade"
         }
 
-    # 6. Detect Astraeus fish / target marker (Celestial Star Marker Core + Sepia Aura + Arrow Fallback)
+    # 6. Detect Astraeus moving fish target:
+    #    Prioritize warm sepia capsule walls (0x98816E, 0x8C7A7E, 0x8E7A56) before dark-slate
+    #    fallback (0x434B5B) or overhead orb so dark purple bar fills never hijack fish_x.
     fish_found = False
     fish_x = -1
-    if has_real_core:
+    scan_fish_band = bar_frame[2:-2] if bar_frame.shape[0] >= 18 else bar_frame
+    core_in_band = core_mask[2:-2] if bar_frame.shape[0] >= 18 else core_mask
+    min_fish_h = max(3, min(7, scan_fish_band.shape[0] // 5))
+    max_fish_w = max(26, int(round(w * 0.045)))
+
+    primary_fish_cols = [c for c in fish_colors if c != (67, 75, 91)]
+    slate_fish_cols = [c for c in fish_colors if c == (67, 75, 91)]
+
+    def _find_fish_in_palette(palette, min_h, gap_px):
+        if not palette:
+            return -1
+        m_f = create_multi_color_mask(scan_fish_band, palette, fish_tol)
+        # Exclude stationary center lavender-star pixels so they never hijack the moving fish
+        m_f = np.where(core_in_band > 0, 0, m_f).astype(np.uint8)
+        if track_arrows_present and not bar_found:
+            m_f[:, :p_left] = 0
+            m_f[:, p_right:] = 0
+        return _select_best_fish_run(
+            np.sum(m_f > 0, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=min_h, gap=gap_px, max_run_w=max_fish_w
+        )
+
+    # 6a. Primary warm sepia capsule walls (bridges the ~7-9px dark capsule interior via gap=10)
+    fx_warm = _find_fish_in_palette(primary_fish_cols, max(min_fish_h, scan_fish_band.shape[0] // 4), gap_px=10)
+    if fx_warm >= 0:
+        fish_x = fx_warm
+        fish_found = True
+
+    # 6b. Overhead glowing yellow/orange fish orb above the minigame bar
+    if not fish_found and band_top_abs >= 6:
+        top_slice = frame_rgb[max(0, band_top_abs - 26):max(2, band_top_abs)]
+        tr = top_slice[:, :, 0].astype(np.int16)
+        tg = top_slice[:, :, 1].astype(np.int16)
+        tb = top_slice[:, :, 2].astype(np.int16)
+        m_orb = (tr >= 185) & (tg >= 95) & ((tr - tb) >= 55)
+        fx_orb = _select_best_fish_run(
+            np.sum(m_orb, axis=0), w, last_fish_x=last_fish_x,
+            min_col_h=max(2, top_slice.shape[0] // 5), gap=4, max_run_w=max(28, int(round(w * 0.05)))
+        )
+        if fx_orb >= 0:
+            fish_x = fx_orb
+            fish_found = True
+
+    # 6c. Dark-slate (0x434B5B) fallback (standard bar fallback & synthetic frames)
+    if not fish_found and slate_fish_cols:
+        fx_slate = _find_fish_in_palette(slate_fish_cols, min_fish_h, gap_px=6)
+        if fx_slate >= 0:
+            fish_x = fx_slate
+            fish_found = True
+
+    # 6d. Grey directional arrow inside bar
+    if not fish_found:
+        mask_arrow = create_multi_color_mask(scan_fish_band, arrow_colors, arrow_tol)
+        mask_arrow = np.where(core_in_band > 0, 0, mask_arrow).astype(np.uint8)
+        if track_arrows_present and not bar_found:
+            mask_arrow[:, :p_left] = 0
+            mask_arrow[:, p_right:] = 0
+        col_arrow = np.sum(mask_arrow > 0, axis=0)
+        fx_arrow = _select_best_fish_run(col_arrow, w, last_fish_x=last_fish_x, min_col_h=min_fish_h, gap=2, max_run_w=max_fish_w)
+        if fx_arrow >= 0:
+            fish_x = fx_arrow
+            fish_found = True
+
+    # 6e. Stationary center lavender star (only when fish sits dead-center occluded behind the star)
+    if not fish_found and has_real_core:
         core_cols = np.sum(core_mask > 0, axis=0)
         core_runs = find_row_runs(core_cols >= 2, gap=10)
         valid_core = [r for r in core_runs if (r[1] - r[0] + 1) <= 65]
@@ -289,41 +367,6 @@ def detect_astraeus(frame_rgb, bar_offset_y=18, bar_height=28,
             best_c = max(valid_core, key=lambda r: int(np.sum(core_cols[r[0]:r[1]+1])))
             fish_x = int((best_c[0] + best_c[1]) // 2)
             fish_found = True
-
-    if not fish_found:
-        mask_fish = create_multi_color_mask(bar_frame, fish_colors, fish_tol)
-        combined_fish = cv2.bitwise_or(mask_fish, (core_mask * 255).astype(np.uint8))
-        if track_arrows_present:
-            combined_fish[:, :p_left] = 0
-            combined_fish[:, p_right:] = 0
-        col_fish = np.sum(combined_fish > 0, axis=0)
-        fish_runs = find_row_runs(col_fish >= 2, gap=10)
-        valid_fish_runs = [r for r in fish_runs if (r[1] - r[0] + 1) <= 65]
-
-        if valid_fish_runs:
-            max_mass = max(int(np.sum(col_fish[r[0]:r[1]+1])) for r in valid_fish_runs)
-            significant_runs = [r for r in valid_fish_runs if int(np.sum(col_fish[r[0]:r[1]+1])) >= max(4, int(max_mass * 0.25))]
-            candidates = significant_runs if significant_runs else valid_fish_runs
-            if last_fish_x >= 0:
-                nearby_runs = [r for r in candidates if abs(((r[0] + r[1]) / 2.0) - last_fish_x) <= 55]
-                if nearby_runs:
-                    best_run = min(nearby_runs, key=lambda r: abs(((r[0] + r[1]) / 2.0) - last_fish_x))
-                else:
-                    best_run = max(candidates, key=lambda r: int(np.sum(col_fish[r[0]:r[1]+1])))
-            else:
-                best_run = max(candidates, key=lambda r: int(np.sum(col_fish[r[0]:r[1]+1])))
-            fish_x = int((best_run[0] + best_run[1]) // 2)
-            fish_found = True
-        else:
-            mask_arrow = create_multi_color_mask(bar_frame, arrow_colors, arrow_tol)
-            if track_arrows_present:
-                mask_arrow[:, :p_left] = 0
-                mask_arrow[:, p_right:] = 0
-            col_arrow = np.sum(mask_arrow > 0, axis=0)
-            fx_arrow = _select_best_fish_run(col_arrow, w, last_fish_x=last_fish_x, min_col_h=2, gap=2)
-            if fx_arrow >= 0:
-                fish_x = fx_arrow
-                fish_found = True
 
     active = (track_arrows_present or has_real_core or bar_found)
     return {

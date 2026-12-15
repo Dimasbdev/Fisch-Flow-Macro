@@ -8,7 +8,7 @@ import json
 import os
 import sys
 from fischflow.core import config
-from fischflow.core.controller import normalize_fairy_key
+from fischflow.core.controller import normalize_fairy_key, normalize_hotkey
 from fischflow.core.rods import resolve_rod_name
 
 
@@ -66,6 +66,9 @@ _SETTING_SCHEMA = {
     # Black Fairy
     "fairy_key": ("FAIRY_KEY", str, None, None),
     "fairy_key_ms": ("FAIRY_KEY_MS", int, -500, 500),
+    # Global Hotkeys
+    "hotkey_start_pause": ("HOTKEY_START_PAUSE", str, None, None),
+    "hotkey_exit": ("HOTKEY_EXIT", str, None, None),
     # Dreambreaker
     "dreambreaker_stopping_distance_multiplier": ("DREAMBREAKER_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
     "dreambreaker_invert_progress": ("DREAMBREAKER_INVERT_PROGRESS", float, 0.05, 0.95),
@@ -121,6 +124,10 @@ def apply_settings_dict(data: dict) -> dict:
             val = resolve_rod_name(val)
         elif key == "fairy_key":
             val = normalize_fairy_key(val)
+        elif key == "hotkey_start_pause":
+            val = normalize_hotkey(val, default="F5")
+        elif key == "hotkey_exit":
+            val = normalize_hotkey(val, default="F6")
 
         setattr(config, attr, val)
         applied[key] = val

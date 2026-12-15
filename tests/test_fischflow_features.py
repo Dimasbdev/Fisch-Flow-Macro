@@ -973,6 +973,124 @@ class TestAutoUpdater(unittest.TestCase):
             cli_mod.entry_point()
         mock_launch.assert_called_once_with("/tmp/FischFlow.exe.new")
 
+    def test_pause_clears_live_bar_and_async_request_toggle_starts_cleanly(self):
+        orig = settings_manager.snapshot_config()
+        win = MainWindow(persist_settings=False)
+        try:
+            win.worker.running = True
+            win.update_vision({
+                "active": True,
+                "bar_found": True,
+                "bar_left": 120,
+                "bar_right": 420,
+                "fish_x": 270,
+                "frame_width": 762,
+                "special_rod": "Astraeus Serenade",
+            })
+            self.assertEqual(win.vision_widget.bar_left, 120)
+
+            win.worker.running = False
+            win.update_status("PAUSED", "#f59e0b")
+            self.assertEqual(win.vision_widget.bar_left, -1)
+            self.assertEqual(win.vision_widget.fish_x, -1)
+
+            # Stale queued active vision packet arriving after pause must be ignored
+            win.update_vision({
+                "active": True,
+                "bar_found": True,
+                "bar_left": 150,
+                "bar_right": 450,
+                "fish_x": 300,
+                "frame_width": 762,
+            })
+            self.assertEqual(win.vision_widget.bar_left, -1)
+
+            # Async request_toggle queues start without blocking caller thread and cancels cleanly
+            win.worker.engine.request_toggle()
+            self.assertTrue(win.worker.engine._start_requested)
+            win.worker.engine.request_toggle()
+            self.assertFalse(win.worker.engine._start_requested)
+        finally:
+            win.close()
+            app.processEvents()
+            settings_manager.apply_settings_dict(orig)
+
+    def test_custom_start_pause_and_exit_hotkeys_gui_cli_and_settings(self):
+        from PyQt5.QtCore import Qt, QEvent
+        from PyQt5.QtGui import QKeyEvent
+        from pynput import keyboard as pk
+        from fischflow.core.controller import key_matches_binding, normalize_hotkey
+
+        self.assertEqual(normalize_hotkey("f8"), "F8")
+        self.assertEqual(normalize_hotkey("p"), "P")
+        self.assertTrue(key_matches_binding(pk.Key.f8, "F8"))
+        self.assertFalse(key_matches_binding(pk.Key.f5, "F8"))
+        self.assertTrue(key_matches_binding(pk.KeyCode.from_char("p"), "P"))
+
+        orig = settings_manager.snapshot_config()
+        win = MainWindow(persist_settings=False)
+        try:
+            self.assertTrue(win.hotkey_panel.isHidden())
+            self.assertEqual(win.btn_hotkey_toggle.text(), "▸ Change hotkeys (Start: F5 · Exit: F6)")
+            win.toggle_hotkey_panel()
+            self.assertFalse(win.hotkey_panel.isHidden())
+            self.assertEqual(win.btn_hotkey_toggle.text(), "▾ Change hotkeys (Start: F5 · Exit: F6)")
+            self.assertEqual(win.btn_bind_start_hotkey.text(), "Change (F5)")
+            self.assertEqual(win.btn_bind_exit_hotkey.text(), "Change (F6)")
+
+            # Bind Start/Pause to F8 via simulated interactive capture
+            win.toggle_key_capture("start_pause")
+            self.assertEqual(win.btn_bind_start_hotkey.text(), "Press any key...")
+            ev_f8 = QKeyEvent(QEvent.KeyPress, Qt.Key_F8, Qt.NoModifier)
+            self.assertTrue(win.eventFilter(win.btn_bind_start_hotkey, ev_f8))
+            self.assertEqual(config.HOTKEY_START_PAUSE, "F8")
+            self.assertEqual(win.btn_bind_start_hotkey.text(), "Change (F8)")
+            self.assertEqual(win.btn_hotkey_toggle.text(), "▾ Change hotkeys (Start: F8 · Exit: F6)")
+            self.assertEqual(win.btn_toggle.text(), "START (F8)")
+            win.update_status("RUNNING", "#10b981")
+            self.assertEqual(win.btn_toggle.text(), "PAUSE (F8)")
+
+            # Bind Exit to P
+            win.toggle_key_capture("exit")
+            ev_p = QKeyEvent(QEvent.KeyPress, Qt.Key_P, Qt.NoModifier, "p")
+            self.assertTrue(win.eventFilter(win.btn_bind_exit_hotkey, ev_p))
+            self.assertEqual(config.HOTKEY_EXIT, "P")
+            self.assertEqual(win.btn_bind_exit_hotkey.text(), "Change (P)")
+            self.assertEqual(win.btn_exit.text(), "Exit (P)")
+
+            # Duplicate collision is rejected safely
+            win.toggle_key_capture("exit")
+            ev_dup = QKeyEvent(QEvent.KeyPress, Qt.Key_F8, Qt.NoModifier)
+            self.assertTrue(win.eventFilter(win.btn_bind_exit_hotkey, ev_dup))
+            self.assertEqual(config.HOTKEY_EXIT, "P")
+
+            # Persist and reload via settings_manager
+            with tempfile.TemporaryDirectory() as tmpdir:
+                path = os.path.join(tmpdir, "settings.json")
+                self.assertTrue(settings_manager.save_settings(path=path))
+                settings_manager.reset_to_defaults(persist=False)
+                self.assertEqual(config.HOTKEY_START_PAUSE, "F5")
+                self.assertEqual(config.HOTKEY_EXIT, "F6")
+                settings_manager.load_settings(path=path)
+                self.assertEqual(config.HOTKEY_START_PAUSE, "F8")
+                self.assertEqual(config.HOTKEY_EXIT, "P")
+
+            # CLI respects custom hotkeys cleanly
+            cli = FischFlowCLI()
+            try:
+                with patch.object(cli, "toggle_run") as m_tog, patch.object(cli, "stop") as m_stop:
+                    cli.on_press(pk.Key.f8)
+                    m_tog.assert_called_once()
+                    ret = cli.on_press(pk.KeyCode.from_char("p"))
+                    m_stop.assert_called_once()
+                    self.assertFalse(ret)
+            finally:
+                cli.vision.close()
+        finally:
+            win.close()
+            app.processEvents()
+            settings_manager.apply_settings_dict(orig)
+
 
 if __name__ == "__main__":
     unittest.main()

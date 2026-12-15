@@ -37,6 +37,9 @@ class FishingEngine:
         self._on_display = on_display or (lambda env: None)
 
         self._lock = threading.RLock()
+        self._wake_event = threading.Event()
+        self._start_requested = False
+        self._cancel_start = False
         self._last_vision_emit = 0.0
         self._last_emitted_active = None
         self._last_focus_check = 0.0
@@ -59,6 +62,11 @@ class FishingEngine:
             time.sleep(min(0.03, rem))
 
     def _emit_vision_throttled(self, info):
+        if not getattr(self.host, "running", False):
+            if self._last_emitted_active:
+                self._last_emitted_active = False
+                self._on_vision({"active": False})
+            return
         now = time.perf_counter()
         cur_active = bool(info.get("active", False)) if info else False
         if cur_active != self._last_emitted_active or (now - self._last_vision_emit) >= 0.033:
@@ -203,15 +211,20 @@ class FishingEngine:
         return True
 
     def start_macro(self):
+        self._cancel_start = False
         with self._lock:
-            if self.host.running:
+            if self.host.running or self._cancel_start or self.host.stop_requested:
                 return
             env = self.check_display_environment()
             self._on_log(f"[*] Display check: {env['summary']}")
             for warn in env.get("warnings", []):
                 self._on_log(f"[!] {warn}")
 
+            if self._cancel_start or self.host.stop_requested:
+                return
             if not self.verify_rod_equipped_preflight():
+                return
+            if self._cancel_start or self.host.stop_requested:
                 return
 
             self.consecutive_fails = 0
@@ -240,16 +253,37 @@ class FishingEngine:
                 self.initial_equip_rod()
 
     def pause_macro(self, state_text="Idle / Paused"):
+        # Flip running flag immediately before acquiring locks so worker stops issuing inputs right away
+        was_running_fast = bool(getattr(self.host, "running", False))
+        self.host.running = False
+        self._start_requested = False
+        self._cancel_start = True
+        self._waiting_for_focus_until = 0.0
+        self._wake_event.set()
         with self._lock:
-            was_running = self.host.running
+            was_running = was_running_fast or bool(self.host.running)
             self.host.running = False
+            self._start_requested = False
             self._waiting_for_focus_until = 0.0
             self.release_all_inputs()
             if was_running or state_text != "Idle / Paused":
                 self._on_status("PAUSED", "#f59e0b")
                 self._on_state(state_text)
+                self._on_vision({"active": False})
                 if state_text == "Idle / Paused":
                     self._on_log("[||] FischFlow PAUSED.")
+
+    def request_start(self):
+        self._start_requested = True
+        self._wake_event.set()
+
+    def request_toggle(self):
+        if getattr(self.host, "running", False):
+            self.pause_macro()
+        elif self._start_requested:
+            self._start_requested = False
+        else:
+            self.request_start()
 
     def toggle_run(self):
         with self._lock:
@@ -259,13 +293,20 @@ class FishingEngine:
                 self.start_macro()
 
     def stop_macro(self):
+        self.host.running = False
+        self.host.stop_requested = True
+        self._start_requested = False
+        self._waiting_for_focus_until = 0.0
+        self._wake_event.set()
         with self._lock:
             self.host.running = False
             self.host.stop_requested = True
+            self._start_requested = False
             self._waiting_for_focus_until = 0.0
             self.release_all_inputs()
             self._on_status("STOPPED", "#ef4444")
             self._on_state("Idle / Paused")
+            self._on_vision({"active": False})
             self._on_log("[!] FischFlow STOPPED.")
 
     def auto_zoom_camera(self):
@@ -585,6 +626,11 @@ class FishingEngine:
         try:
             while not self.host.stop_requested:
                 if not self.host.running:
+                    if self._start_requested:
+                        self._start_requested = False
+                        self._wake_event.clear()
+                        self.start_macro()
+                        continue
                     now = time.perf_counter()
                     if (now - last_idle_sync_t) >= 1.2:
                         last_idle_sync_t = now
@@ -592,7 +638,8 @@ class FishingEngine:
                             self.sync_display_if_changed()
                         except Exception:
                             pass
-                    time.sleep(0.1)
+                    self._wake_event.wait(0.1)
+                    self._wake_event.clear()
                     continue
                 last_idle_sync_t = time.perf_counter()
 
@@ -668,15 +715,19 @@ class FishingEngine:
                     self._on_stats(self.host.cycle_count, self.host.catch_count, self.total_fails)
                     self._on_log(f"[-] Shake timeout / no bite (Fail #{self.total_fails}).")
 
+                    if not self.host.running or self.host.stop_requested:
+                        continue
                     if self.host.vision.is_pause_menu_open():
                         self.host.kb_ctrl.press(Key.esc)
                         time.sleep(0.04)
                         self.host.kb_ctrl.release(Key.esc)
                         time.sleep(0.12)
 
+                    if not self.host.running or self.host.stop_requested:
+                        continue
                     ensure_safe_cast_cursor(self.host.mouse_ctrl)
                     self.host.mouse_ctrl.click(mouse.Button.left)
-                    time.sleep(0.3)
+                    self._sleep_interruptible(0.3, require_running=True)
                     continue
 
                 self._on_state("Playing minigame")

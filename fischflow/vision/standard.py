@@ -38,7 +38,7 @@ def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None
         return None, col_bar
 
     max_bridge_gap = max(8, int(round(w * 0.05)))
-    max_bar_w = max(100, int(w * 0.72))
+    max_bar_w = max(100, int(w * 0.88))
 
     # Build candidates by bridging the dark fish notch only across plausible runs, never distant specks
     bridged = [list(raw_runs[0])]

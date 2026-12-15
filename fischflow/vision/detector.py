@@ -720,7 +720,7 @@ class GameVision:
         is_glorp = "glorp" in rod_l or "blade" in rod_l
         is_halibut = "halibut" in rod_l or "harpoon" in rod_l
         min_dark = (max(90, int(w * 0.12)) if is_oni else max(180, int(w * 0.28))) if is_ext_crop else 0
-        max_bar_frac = 0.88 if is_oni else 0.72
+        max_bar_frac = 0.88
         scene_bright = is_ext_crop and bool(np.percentile(sub_src[::4, ::8], 80) >= 115) if (is_fab or is_oni) and sub_src.size > 0 else False
 
         def _track_mask(bf_sub):

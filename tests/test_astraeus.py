@@ -285,11 +285,33 @@ class TestAstraeusEdgeCases(unittest.TestCase):
         self.assertAlmostEqual(res["bar_right"], 380, delta=2)
 
     def test_oversized_bar_rejection(self):
-        # RunWidth <= CaptureW * 0.75 (571 px at width 762)
-        frame = make_astraeus_frame(w=762, h=46, bar_l=50, bar_r=700, fish_x=300)
-        # Width 650 > 571
+        # Reject full-track borders exceeding 90% of capture width (685 px at width 762)
+        frame = make_astraeus_frame(w=762, h=46, bar_l=15, bar_r=735, fish_x=300)
         res = detect_astraeus(frame)
-        # Should reject bar exceeding 75% frame width
+        self.assertFalse(res["bar_found"])
+
+    def test_moving_fish_capsule_beats_stationary_center_star(self):
+        # Stationary lavender center star at x=380 must NOT hijack moving fish capsule at x=552
+        frame = np.full((90, 762, 3), (48, 42, 46), dtype=np.uint8)
+        frame[19:50, :] = (30, 23, 40)
+        frame[19:50, 69:73] = (216, 197, 91)
+        frame[19:50, 691:695] = (158, 89, 255)
+        # Stationary decorative star at center x=380
+        frame[24:44, 372:389] = (225, 189, 251)
+        # Real moving sepia fish capsule far to the right at x=552..555
+        frame[20:48, 551:556] = (142, 122, 86)
+
+        res = detect_astraeus(frame)
+        self.assertTrue(res["bar_found"])
+        self.assertTrue(res["fish_found"])
+        self.assertAlmostEqual(res["fish_x"], 553, delta=4)
+
+    def test_post_catch_white_bait_text_not_detected_as_bar(self):
+        # Thin white post-catch bait/speed tooltip text over dark night water must NOT stay active
+        frame = np.full((90, 762, 3), (22, 26, 34), dtype=np.uint8)
+        frame[28:35, 311:368] = (238, 238, 238)  # 7px-tall, 57px-wide tooltip text
+        res = detect_astraeus(frame)
+        self.assertFalse(res["active"])
         self.assertFalse(res["bar_found"])
 
     def test_partial_occlusion_left_edge_only_with_history(self):

@@ -19,7 +19,9 @@ from fischflow.core.controller import (
     ReelController,
     _FastKeyboardAdapter,
     _FastMouseAdapter,
+    key_matches_binding,
     normalize_fairy_key,
+    normalize_hotkey,
 )
 from fischflow.core.rods import list_rod_profiles, resolve_rod_name
 from fischflow.platform import enable_windows_dpi_awareness, inspect_display_environment
@@ -56,10 +58,12 @@ class FischFlowCLI:
         atexit.register(self.engine.release_all_inputs)
 
     def _print_status(self, status):
+        sk = normalize_hotkey(getattr(config, "HOTKEY_START_PAUSE", "F5"), "F5")
+        ek = normalize_hotkey(getattr(config, "HOTKEY_EXIT", "F6"), "F6")
         if status == "RUNNING":
-            print("\n>>> FischFlow ACTIVE [RUNNING] <<< (F5: Pause, F6: Exit)\n", flush=True)
+            print(f"\n>>> FischFlow ACTIVE [RUNNING] <<< ({sk}: Pause, {ek}: Exit)\n", flush=True)
         elif status == "PAUSED":
-            print("\n>>> FischFlow PAUSED <<< (F5: Resume)\n", flush=True)
+            print(f"\n>>> FischFlow PAUSED <<< ({sk}: Resume)\n", flush=True)
         elif status == "STOPPED":
             print("\n[!] Stopping FischFlow...", flush=True)
 
@@ -98,9 +102,9 @@ class FischFlowCLI:
 
     def on_press(self, key):
         try:
-            if key == keyboard.Key.f5:
+            if key_matches_binding(key, getattr(config, "HOTKEY_START_PAUSE", "F5")):
                 self.toggle_run()
-            elif key == keyboard.Key.f6:
+            elif key_matches_binding(key, getattr(config, "HOTKEY_EXIT", "F6")):
                 self.stop()
                 return False
         except Exception:
@@ -205,12 +209,14 @@ def run_cli():
     if env["warnings"]:
         for w in env["warnings"]:
             print(f"  [!] {w}")
-    print("  Pre-flight checklist before pressing F5:")
+    sk = normalize_hotkey(getattr(config, "HOTKEY_START_PAUSE", "F5"), "F5")
+    ek = normalize_hotkey(getattr(config, "HOTKEY_EXIT", "F6"), "F6")
+    print(f"  Pre-flight checklist before pressing {sk}:")
     print("  1. Hold / equip your fishing rod in hand first.")
     print("  2. Point your camera slightly downward toward the water.")
     print("  3. Enable Roblox UI Navigation (press '\\' once).")
     print("-" * 65)
-    print("  F5 : Start / Pause (Toggle)   |   F6 : Exit")
+    print(f"  {sk} : Start / Pause (Toggle)   |   {ek} : Exit")
     print("=" * 65)
 
     bot = FischFlowCLI(special_rod=selected_rod)

@@ -48,6 +48,9 @@ from fischflow.core.controller import (
     _FastKeyboardAdapter,
     _FastMouseAdapter,
     format_fairy_key,
+    key_matches_binding,
+    normalize_fairy_key,
+    normalize_hotkey,
     parse_fairy_key,
 )
 from fischflow.core.rods import list_rod_profiles, resolve_rod_name
@@ -143,6 +146,9 @@ class BotWorker(QThread):
     def toggle_run(self):
         self.engine.toggle_run()
 
+    def request_toggle(self):
+        self.engine.request_toggle()
+
     def start_macro(self):
         self.engine.start_macro()
 
@@ -204,7 +210,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._persist_settings = bool(persist_settings)
         self._last_f5_t = 0.0
-        self._binding_fairy_key = False
+        self._binding_target = None
         self._update_info = None
         self._manual_update_check = False
         self._update_check_thread = None
@@ -494,14 +500,17 @@ class MainWindow(QMainWindow):
         right_col = QVBoxLayout()
         right_col.setSpacing(10)
 
+        start_lbl = normalize_hotkey(getattr(config, "HOTKEY_START_PAUSE", "F5"), "F5")
+        exit_lbl = normalize_hotkey(getattr(config, "HOTKEY_EXIT", "F6"), "F6")
+
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.btn_toggle = QPushButton("START (F5)")
+        self.btn_toggle = QPushButton(f"START ({start_lbl})")
         self.btn_toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.btn_toggle.clicked.connect(self.worker.toggle_run)
+        self.btn_toggle.clicked.connect(self.worker.request_toggle)
         btn_row.addWidget(self.btn_toggle, 3)
 
-        self.btn_exit = QPushButton("Exit (F6)")
+        self.btn_exit = QPushButton(f"Exit ({exit_lbl})")
         self.btn_exit.setObjectName("btn_stop")
         self.btn_exit.clicked.connect(self.close)
         btn_row.addWidget(self.btn_exit, 1)
@@ -533,6 +542,49 @@ class MainWindow(QMainWindow):
         self.checklist_details.setWordWrap(True)
         self.checklist_details.setVisible(False)
         pre_lay.addWidget(self.checklist_details)
+
+        self.btn_hotkey_toggle = QPushButton(f"▸ Change hotkeys (Start: {start_lbl} · Exit: {exit_lbl})")
+        self.btn_hotkey_toggle.setObjectName("btn_accordion")
+        self.btn_hotkey_toggle.clicked.connect(self.toggle_hotkey_panel)
+        pre_lay.addWidget(self.btn_hotkey_toggle)
+
+        self.hotkey_panel = QWidget()
+        self.hotkey_panel.setStyleSheet("background:transparent;")
+        hk_lay = QVBoxLayout(self.hotkey_panel)
+        hk_lay.setContentsMargins(0, 4, 0, 2)
+        hk_lay.setSpacing(6)
+
+        lbl_hk_hint = QLabel("Click a button, then press any key (Esc cancels):")
+        lbl_hk_hint.setStyleSheet("color:#8a8a8a; font-size:11px;")
+        lbl_hk_hint.setWordWrap(True)
+        hk_lay.addWidget(lbl_hk_hint)
+
+        hotkey_row = QHBoxLayout()
+        hotkey_row.setSpacing(8)
+
+        lbl_hk_start = QLabel("Start/Pause:")
+        lbl_hk_start.setObjectName("muted")
+        hotkey_row.addWidget(lbl_hk_start)
+        self.btn_bind_start_hotkey = QPushButton(f"Change ({start_lbl})")
+        self.btn_bind_start_hotkey.setObjectName("btn_ghost")
+        self.btn_bind_start_hotkey.setToolTip("Click then press any key to change Start / Pause hotkey")
+        self.btn_bind_start_hotkey.clicked.connect(lambda: self.toggle_key_capture("start_pause"))
+        hotkey_row.addWidget(self.btn_bind_start_hotkey)
+
+        hotkey_row.addStretch()
+
+        lbl_hk_exit = QLabel("Exit:")
+        lbl_hk_exit.setObjectName("muted")
+        hotkey_row.addWidget(lbl_hk_exit)
+        self.btn_bind_exit_hotkey = QPushButton(f"Change ({exit_lbl})")
+        self.btn_bind_exit_hotkey.setObjectName("btn_ghost")
+        self.btn_bind_exit_hotkey.setToolTip("Click then press any key to change Exit / Close hotkey")
+        self.btn_bind_exit_hotkey.clicked.connect(lambda: self.toggle_key_capture("exit"))
+        hotkey_row.addWidget(self.btn_bind_exit_hotkey)
+
+        hk_lay.addLayout(hotkey_row)
+        self.hotkey_panel.setVisible(False)
+        pre_lay.addWidget(self.hotkey_panel)
         right_col.addWidget(pre_card)
 
         log_card = self._make_card()
@@ -560,7 +612,7 @@ class MainWindow(QMainWindow):
         root.addLayout(columns, 1)
 
         self.append_log(
-            f"[✓] FischFlow v{__version__} initialized ({get_os_label()}). Hold your rod first, then press F5 to start."
+            f"[✓] FischFlow v{__version__} initialized ({get_os_label()}). Hold your rod first, then press {start_lbl} to start."
         )
 
         initial_rod = resolve_rod_name(getattr(config, "SPECIAL_ROD", "None"))
@@ -577,6 +629,13 @@ class MainWindow(QMainWindow):
         self.checklist_details.setVisible(expanded)
         prefix = "▾" if expanded else "▸"
         self.btn_checklist_toggle.setText(f"{prefix} Setup checklist (camera, UI Nav \\, 100% scale)")
+
+    def toggle_hotkey_panel(self):
+        if not hasattr(self, "hotkey_panel"):
+            return
+        expanded = self.hotkey_panel.isHidden()
+        self.hotkey_panel.setVisible(expanded)
+        self._sync_hotkey_labels()
 
     def on_rod_profile_changed(self, _idx):
         rod_text = resolve_rod_name(self.combo_rod.currentText())
@@ -713,54 +772,126 @@ class MainWindow(QMainWindow):
             return txt.lower()
         return None
 
-    def _stop_fairy_key_capture(self):
+    @property
+    def _binding_fairy_key(self):
+        return self._binding_target is not None
+
+    @_binding_fairy_key.setter
+    def _binding_fairy_key(self, value):
+        self._binding_target = "fairy" if value else None
+
+    def _hotkey_labels(self):
+        return (
+            normalize_hotkey(getattr(config, "HOTKEY_START_PAUSE", "F5"), "F5"),
+            normalize_hotkey(getattr(config, "HOTKEY_EXIT", "F6"), "F6"),
+        )
+
+    def _sync_hotkey_labels(self):
+        start_lbl, exit_lbl = self._hotkey_labels()
+        if hasattr(self, "btn_toggle"):
+            is_running = (self.btn_toggle.objectName() == "btn_pause")
+            self.btn_toggle.setText(f"{'PAUSE' if is_running else 'START'} ({start_lbl})")
+        if hasattr(self, "btn_exit"):
+            self.btn_exit.setText(f"Exit ({exit_lbl})")
+        if hasattr(self, "btn_hotkey_toggle"):
+            expanded = hasattr(self, "hotkey_panel") and (not self.hotkey_panel.isHidden())
+            prefix = "▾" if expanded else "▸"
+            self.btn_hotkey_toggle.setText(f"{prefix} Change hotkeys (Start: {start_lbl} · Exit: {exit_lbl})")
+        if hasattr(self, "btn_bind_start_hotkey") and self._binding_target != "start_pause":
+            self.btn_bind_start_hotkey.setText(f"Change ({start_lbl})")
+        if hasattr(self, "btn_bind_exit_hotkey") and self._binding_target != "exit":
+            self.btn_bind_exit_hotkey.setText(f"Change ({exit_lbl})")
+
+    def _capture_button_for_target(self, target):
+        if target == "fairy":
+            return getattr(self, "btn_bind_fairy_key", None), "Bind Key"
+        if target == "start_pause":
+            return getattr(self, "btn_bind_start_hotkey", None), f"Change ({self._hotkey_labels()[0]})"
+        if target == "exit":
+            return getattr(self, "btn_bind_exit_hotkey", None), f"Change ({self._hotkey_labels()[1]})"
+        return None, ""
+
+    def _stop_key_capture(self):
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
-        self._binding_fairy_key = False
-        if hasattr(self, "btn_bind_fairy_key"):
-            self.btn_bind_fairy_key.setText("Bind Key")
-            self.btn_bind_fairy_key.setObjectName("btn_ghost")
-            self.btn_bind_fairy_key.style().unpolish(self.btn_bind_fairy_key)
-            self.btn_bind_fairy_key.style().polish(self.btn_bind_fairy_key)
+        prev_target = self._binding_target
+        self._binding_target = None
+        for tgt in (prev_target, "fairy", "start_pause", "exit"):
+            btn, default_text = self._capture_button_for_target(tgt)
+            if btn is not None:
+                btn.setText(default_text)
+                btn.setObjectName("btn_ghost")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
 
-    def toggle_fairy_key_capture(self):
-        if self._binding_fairy_key:
-            self._stop_fairy_key_capture()
+    _stop_fairy_key_capture = _stop_key_capture
+
+    def toggle_key_capture(self, target):
+        if self._binding_target == target:
+            self._stop_key_capture()
             return
-        self._binding_fairy_key = True
-        if hasattr(self, "btn_bind_fairy_key"):
-            self.btn_bind_fairy_key.setText("Press Key...")
-            self.btn_bind_fairy_key.setObjectName("btn_bind_active")
-            self.btn_bind_fairy_key.style().unpolish(self.btn_bind_fairy_key)
-            self.btn_bind_fairy_key.style().polish(self.btn_bind_fairy_key)
-            self.btn_bind_fairy_key.setFocus()
+        self._stop_key_capture()
+        self._binding_target = target
+        btn, _ = self._capture_button_for_target(target)
+        if btn is not None:
+            btn.setText("Press any key...")
+            btn.setObjectName("btn_bind_active")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            btn.setFocus()
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
 
+    def toggle_fairy_key_capture(self):
+        self.toggle_key_capture("fairy")
+
     def eventFilter(self, obj, event):
-        if self._binding_fairy_key:
+        if self._binding_target is not None:
+            active_target = self._binding_target
+            active_btn, _ = self._capture_button_for_target(active_target)
             et = event.type()
             if et == QEvent.ShortcutOverride:
                 event.accept()
                 return True
             if et == QEvent.KeyPress:
                 if event.key() == Qt.Key_Escape:
-                    self._stop_fairy_key_capture()
+                    self._stop_key_capture()
                     return True
                 mapped = self.qt_key_event_to_name(event)
                 if mapped:
-                    self._stop_fairy_key_capture()
-                    label = format_fairy_key(mapped)
-                    self._set_fairy_combo_text(label)
-                    self._apply_fairy_key_state(mapped, self.spin_fairy_key_ms.value())
-                    self.append_log(f"[*] Black Fairy Ability Key bound to: {label.upper()}")
-                    if mapped in ("f5", "f6"):
-                        self.append_log(f"[!] Note: {mapped.upper()} also triggers FischFlow Start/Exit hotkey.")
+                    self._stop_key_capture()
+                    if active_target == "fairy":
+                        label = format_fairy_key(mapped)
+                        self._set_fairy_combo_text(label)
+                        self._apply_fairy_key_state(mapped, self.spin_fairy_key_ms.value())
+                        self.append_log(f"[*] Black Fairy Ability Key bound to: {label.upper()}")
+                        s_canon = normalize_fairy_key(getattr(config, "HOTKEY_START_PAUSE", "F5"), "f5")
+                        e_canon = normalize_fairy_key(getattr(config, "HOTKEY_EXIT", "F6"), "f6")
+                        if mapped in (s_canon, e_canon):
+                            self.append_log(f"[!] Note: {label.upper()} also triggers FischFlow Start/Exit hotkey.")
+                    elif active_target == "start_pause":
+                        e_canon = normalize_fairy_key(getattr(config, "HOTKEY_EXIT", "F6"), "f6")
+                        if mapped == e_canon:
+                            self.append_log("[!] Start/Pause hotkey cannot match Exit hotkey.")
+                        else:
+                            lbl = normalize_hotkey(mapped, "F5")
+                            config.HOTKEY_START_PAUSE = lbl
+                            self._sync_hotkey_labels()
+                            self.append_log(f"[*] Start / Pause hotkey set to: {lbl}")
+                    elif active_target == "exit":
+                        s_canon = normalize_fairy_key(getattr(config, "HOTKEY_START_PAUSE", "F5"), "f5")
+                        if mapped == s_canon:
+                            self.append_log("[!] Exit hotkey cannot match Start/Pause hotkey.")
+                        else:
+                            lbl = normalize_hotkey(mapped, "F6")
+                            config.HOTKEY_EXIT = lbl
+                            self._sync_hotkey_labels()
+                            self.append_log(f"[*] Exit hotkey set to: {lbl}")
                 return True
-            if et == QEvent.MouseButtonPress and obj is not getattr(self, "btn_bind_fairy_key", None):
-                self._stop_fairy_key_capture()
+            if et == QEvent.MouseButtonPress and obj is not active_btn:
+                self._stop_key_capture()
                 return False
         return super().eventFilter(obj, event)
 
@@ -884,6 +1015,7 @@ class MainWindow(QMainWindow):
 
         self.update_astraeus_config()
         self.update_fairy_config()
+        self._sync_hotkey_labels()
         if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) != bool(config.ALWAYS_ON_TOP):
             self.toggle_always_on_top(Qt.Checked if config.ALWAYS_ON_TOP else Qt.Unchecked)
         self.overlay_manager.set_enabled(config.ENABLE_SCREEN_OVERLAY)
@@ -936,12 +1068,15 @@ class MainWindow(QMainWindow):
 
     def update_status(self, text, color):
         if hasattr(self, "btn_toggle"):
+            start_lbl, _ = self._hotkey_labels()
             if text == "RUNNING":
-                self.btn_toggle.setText("PAUSE (F5)")
+                self.btn_toggle.setText(f"PAUSE ({start_lbl})")
                 self.btn_toggle.setObjectName("btn_pause")
             else:
-                self.btn_toggle.setText("START (F5)")
+                self.btn_toggle.setText(f"START ({start_lbl})")
                 self.btn_toggle.setObjectName("")
+                if hasattr(self, "vision_widget"):
+                    self.vision_widget.update_vision({"active": False})
             self.btn_toggle.style().unpolish(self.btn_toggle)
             self.btn_toggle.style().polish(self.btn_toggle)
 
@@ -984,6 +1119,8 @@ class MainWindow(QMainWindow):
     def update_vision(self, info):
         if self.isMinimized():
             return
+        if info.get("active", False) and not getattr(self.worker, "running", False):
+            return
         now = time.perf_counter()
         last = getattr(self, "_last_gui_vision_t", 0.0)
         min_dt = 0.066 if getattr(config, "ENABLE_SCREEN_OVERLAY", True) else 0.033
@@ -998,16 +1135,16 @@ class MainWindow(QMainWindow):
         if (now - self._last_f5_t) < 0.25:
             return
         self._last_f5_t = now
-        self.worker.toggle_run()
+        self.worker.request_toggle()
 
     def init_global_hotkeys(self):
         def on_press(key):
             try:
-                if self._binding_fairy_key:
+                if self._binding_target is not None:
                     return
-                if key == Key.f5:
+                if key_matches_binding(key, getattr(config, "HOTKEY_START_PAUSE", "F5")):
                     self.sig_hotkey_toggle.emit()
-                elif key == Key.f6:
+                elif key_matches_binding(key, getattr(config, "HOTKEY_EXIT", "F6")):
                     self.sig_hotkey_exit.emit()
             except Exception:
                 pass
