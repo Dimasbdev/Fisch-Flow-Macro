@@ -535,47 +535,70 @@ class BarOverlay(QWidget):
 
 
 class ScreenOverlayManager(QObject):
-    """Unified controller for MiniHudOverlay and BarOverlay."""
+    """Unified controller for independent MiniHudOverlay and BarOverlay widgets."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.hud = MiniHudOverlay()
         self.bar = BarOverlay()
-        self.is_enabled = getattr(config, "ENABLE_SCREEN_OVERLAY", True)
+        self.hud_enabled = bool(getattr(config, "ENABLE_SCREEN_OVERLAY", True))
+        self.bar_enabled = bool(getattr(config, "ENABLE_BAR_OVERLAY", True))
         self._accept_vision = True
 
-        if self.is_enabled:
-            self.show_overlays()
+        self.show_overlays()
+
+    @property
+    def is_enabled(self):
+        return self.hud_enabled
+
+    def set_hud_enabled(self, enabled):
+        self.hud_enabled = bool(enabled)
+        config.ENABLE_SCREEN_OVERLAY = self.hud_enabled
+        if self.hud_enabled:
+            self.hud.recalculate_geometry()
+            self.hud.show()
         else:
-            self.hide_overlays()
+            self.hud.hide()
 
     def set_enabled(self, enabled):
-        self.is_enabled = enabled
-        config.ENABLE_SCREEN_OVERLAY = enabled
-        if enabled:
-            self.show_overlays()
+        self.set_hud_enabled(enabled)
+
+    def set_bar_enabled(self, enabled):
+        self.bar_enabled = bool(enabled)
+        config.ENABLE_BAR_OVERLAY = self.bar_enabled
+        if self.bar_enabled:
+            self.bar.recalculate_geometry()
+            self.bar.show()
         else:
-            self.hide_overlays()
+            self.bar.clear()
+            self.bar.hide()
 
     def show_overlays(self):
-        self.hud.show()
-        self.bar.show()
+        if self.hud_enabled:
+            self.hud.show()
+        else:
+            self.hud.hide()
+        if self.bar_enabled:
+            self.bar.show()
+        else:
+            self.bar.hide()
 
     def hide_overlays(self):
         self.hud.hide()
         self.bar.hide()
 
     def update_state(self, state_text):
-        if self.is_enabled:
+        if self.hud_enabled:
             self.hud.update_state(state_text)
-            if state_text != "Playing minigame":
-                self.bar.clear()
+        if state_text != "Playing minigame":
+            self.bar.clear()
 
     def update_status(self, status_text, color_hex):
         if status_text == "RUNNING":
             self._accept_vision = True
-            if self.is_enabled:
-                self.bar.recalculate_geometry()
+            if self.hud_enabled:
                 self.hud.recalculate_geometry()
+            if self.bar_enabled:
+                self.bar.recalculate_geometry()
             self.hud.set_running(True)
         elif status_text in ("PAUSED", "STOPPED"):
             self._accept_vision = False
@@ -585,7 +608,7 @@ class ScreenOverlayManager(QObject):
             self.bar.clear()
 
     def update_stats(self, cycles, caught, lost):
-        if self.is_enabled:
+        if self.hud_enabled:
             self.hud.update_stats(cycles, caught, lost)
 
     def set_special_rod(self, rod_name):
@@ -597,7 +620,7 @@ class ScreenOverlayManager(QObject):
         self.hud.set_update_available(version_str)
 
     def update_vision(self, info):
-        if self.is_enabled and self._accept_vision:
+        if self.bar_enabled and self._accept_vision:
             self.bar.update_vision(info)
 
     def recalculate_geometry(self):

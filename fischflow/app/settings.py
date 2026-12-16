@@ -36,6 +36,7 @@ _SETTING_SCHEMA = {
     "minigame_timeout": ("MINIGAME_TIMEOUT", float, 5.0, 300.0),
     "no_shake": ("NO_SHAKE", bool, None, None),
     "enable_screen_overlay": ("ENABLE_SCREEN_OVERLAY", bool, None, None),
+    "enable_bar_overlay": ("ENABLE_BAR_OVERLAY", bool, None, None),
     "always_on_top": ("ALWAYS_ON_TOP", bool, None, None),
     "auto_check_updates": ("AUTO_CHECK_UPDATES", bool, None, None),
     "focus_guard_enabled": ("FOCUS_GUARD_ENABLED", bool, None, None),

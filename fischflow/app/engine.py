@@ -40,6 +40,9 @@ class FishingEngine:
         self._wake_event = threading.Event()
         self._start_requested = False
         self._cancel_start = False
+        self._run_generation = 0
+        self._bobber_out = False
+        self._paused_state_text = "Idle / Paused"
         self._last_vision_emit = 0.0
         self._last_emitted_active = None
         self._last_focus_check = 0.0
@@ -227,6 +230,9 @@ class FishingEngine:
             if self._cancel_start or self.host.stop_requested:
                 return
 
+            self._run_generation += 1
+            self._bobber_out = False
+            self._paused_state_text = "Idle / Paused"
             self.consecutive_fails = 0
             self.safety_retries = 0
             self.host.running = True
@@ -256,6 +262,8 @@ class FishingEngine:
         # Flip running flag immediately before acquiring locks so worker stops issuing inputs right away
         was_running_fast = bool(getattr(self.host, "running", False))
         self.host.running = False
+        self._run_generation += 1
+        self._paused_state_text = state_text
         self._start_requested = False
         self._cancel_start = True
         self._waiting_for_focus_until = 0.0
@@ -263,6 +271,7 @@ class FishingEngine:
         with self._lock:
             was_running = was_running_fast or bool(self.host.running)
             self.host.running = False
+            self._paused_state_text = state_text
             self._start_requested = False
             self._waiting_for_focus_until = 0.0
             self.release_all_inputs()
@@ -295,12 +304,15 @@ class FishingEngine:
     def stop_macro(self):
         self.host.running = False
         self.host.stop_requested = True
+        self._run_generation += 1
+        self._bobber_out = False
         self._start_requested = False
         self._waiting_for_focus_until = 0.0
         self._wake_event.set()
         with self._lock:
             self.host.running = False
             self.host.stop_requested = True
+            self._bobber_out = False
             self._start_requested = False
             self._waiting_for_focus_until = 0.0
             self.release_all_inputs()
@@ -318,6 +330,32 @@ class FishingEngine:
         self.host.mouse_ctrl.scroll(0, -1)
         time.sleep(0.2)
 
+    def _recall_bobber_on_pause(self, settle_delay=0.0):
+        """
+        Retract an active cast if the user paused mid-cast/mid-wait while Roblox still has focus,
+        so resuming with Start later casts cleanly instead of reeling in the old bobber and failing.
+        """
+        if not self._bobber_out:
+            return
+        try:
+            if self.host.stop_requested or self._paused_state_text != "Idle / Paused":
+                return
+            if self._roblox_window_present and is_roblox_focused() is False:
+                return
+            if settle_delay > 0.0:
+                self._sleep_interruptible(settle_delay, require_running=False)
+            if self.host.stop_requested or self.host.running:
+                return
+            if self._roblox_window_present and is_roblox_focused() is False:
+                return
+            if self.host.vision.is_pause_menu_open():
+                return
+            ensure_safe_cast_cursor(self.host.mouse_ctrl)
+            self.host.mouse_ctrl.click(mouse.Button.left)
+            time.sleep(0.20)
+        finally:
+            self._bobber_out = False
+
     def force_unstick_recovery(self):
         self._on_state("Unsticking")
         fails = self._get_fail_count()
@@ -332,7 +370,22 @@ class FishingEngine:
             self.host.kb_ctrl.release(Key.esc)
             time.sleep(0.15)
 
-        detected_slot = str(self._last_equipped_slot).strip() if self._last_equipped_slot else ""
+        detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
+        hb = None
+        if callable(detect_fn):
+            try:
+                hb = detect_fn()
+            except Exception:
+                hb = None
+
+        live_slot = ""
+        hotbar_visible = isinstance(hb, dict) and bool(hb.get("hotbar_visible"))
+        any_equipped = isinstance(hb, dict) and bool(hb.get("any_equipped"))
+        if any_equipped and hb.get("equipped_slot"):
+            live_slot = str(hb["equipped_slot"]).strip()
+            self._last_equipped_slot = live_slot
+
+        detected_slot = live_slot or (str(self._last_equipped_slot).strip() if self._last_equipped_slot else "")
         if detected_slot:
             slot_key = detected_slot
         elif getattr(config, "AUTO_EQUIP_ON_START", False):
@@ -340,44 +393,40 @@ class FishingEngine:
         else:
             slot_key = ""
 
-        if slot_key:
-            swapped_to_bag = False
-            bag_key = str(getattr(config, "BAG_SLOT_KEY", "") or "").strip()
-            if bag_key and bag_key != slot_key:
-                self.host.kb_ctrl.press(bag_key)
-                time.sleep(0.05)
-                self.host.kb_ctrl.release(bag_key)
-                time.sleep(config.SLOT_SWAP_DELAY_1)
-                swapped_to_bag = True
+        did_equip_action = False
+        bag_key = str(getattr(config, "BAG_SLOT_KEY", "") or "").strip()
 
-            is_equipped_now = False
-            if not swapped_to_bag:
-                detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
-                hb = None
-                if callable(detect_fn):
-                    try:
-                        hb = detect_fn()
-                    except Exception:
-                        hb = None
-                if isinstance(hb, dict) and hb.get("hotbar_visible"):
-                    is_equipped_now = str(hb.get("equipped_slot") or "").strip() == slot_key
-                elif slot_key.isdigit():
-                    is_equipped_now = bool(self.host.vision.is_hotbar_slot_equipped(int(slot_key)))
-
-            if is_equipped_now:
+        if hotbar_visible and not any_equipped:
+            # Rod actually became unequipped: re-equip it once if we know its slot.
+            if slot_key:
                 self.host.kb_ctrl.press(slot_key)
                 time.sleep(0.05)
                 self.host.kb_ctrl.release(slot_key)
-                time.sleep(0.18)
-
+                time.sleep(config.SLOT_SWAP_DELAY_2)
+                did_equip_action = True
+                self._bobber_out = False
+            else:
+                self._on_log("[!] Hotbar shows no item equipped — equip your rod before casting.")
+        elif slot_key and bag_key and bag_key != slot_key:
+            # Explicit bag swap configured by user: swap to bag then back to rod once.
+            self.host.kb_ctrl.press(bag_key)
+            time.sleep(0.05)
+            self.host.kb_ctrl.release(bag_key)
+            time.sleep(config.SLOT_SWAP_DELAY_1)
             self.host.kb_ctrl.press(slot_key)
             time.sleep(0.05)
             self.host.kb_ctrl.release(slot_key)
             time.sleep(config.SLOT_SWAP_DELAY_2)
+            did_equip_action = True
+            self._bobber_out = False
 
+        # Never left-click blindly after re-equipping or when idle: a stray click drops a 0% cast
+        # and flips the next cast_rod() into reeling instead of casting. Only recall if _bobber_out.
         ensure_safe_cast_cursor(self.host.mouse_ctrl)
-        self.host.mouse_ctrl.click(mouse.Button.left)
-        time.sleep(0.3)
+        if self._bobber_out and not did_equip_action:
+            self.host.mouse_ctrl.click(mouse.Button.left)
+            self._bobber_out = False
+            time.sleep(0.3)
 
         self._set_fail_count(0)
 
@@ -433,6 +482,8 @@ class FishingEngine:
             time.sleep(0.05)
 
         was_running = bool(self.host.running)
+        if was_running:
+            self._bobber_out = True
         self.host.mouse_ctrl.press(mouse.Button.left)
         try:
             self._sleep_interruptible(config.CAST_HOLD_DURATION, require_running=was_running)
@@ -465,6 +516,7 @@ class FishingEngine:
             if info["active"]:
                 active_streak += 1
                 if active_streak >= (1 if no_shake else 2):
+                    self._bobber_out = False
                     return True
             else:
                 active_streak = 0
@@ -686,6 +738,7 @@ class FishingEngine:
                     if not self.host.running:
                         continue
 
+                cycle_gen = self._run_generation
                 self.host.cycle_count += 1
                 self._on_stats(self.host.cycle_count, self.host.catch_count, self.total_fails)
                 self._on_log(f"\n--- Cycle #{self.host.cycle_count} started ---")
@@ -693,7 +746,8 @@ class FishingEngine:
                 self._on_state("Casting")
                 self._on_log("[*] Casting rod...")
                 self.cast_rod()
-                if not self.host.running:
+                if not self.host.running or self._run_generation != cycle_gen:
+                    self._recall_bobber_on_pause(settle_delay=0.25)
                     continue
 
                 if getattr(config, "NO_SHAKE", False):
@@ -704,7 +758,8 @@ class FishingEngine:
                     self._on_log("[*] Shaking (Enter spam)...")
 
                 hit = self.shake_loop()
-                if not self.host.running:
+                if not self.host.running or self._run_generation != cycle_gen:
+                    self._recall_bobber_on_pause()
                     continue
 
                 if not hit:
@@ -715,7 +770,8 @@ class FishingEngine:
                     self._on_stats(self.host.cycle_count, self.host.catch_count, self.total_fails)
                     self._on_log(f"[-] Shake timeout / no bite (Fail #{self.total_fails}).")
 
-                    if not self.host.running or self.host.stop_requested:
+                    if not self.host.running or self.host.stop_requested or self._run_generation != cycle_gen:
+                        self._recall_bobber_on_pause()
                         continue
                     if self.host.vision.is_pause_menu_open():
                         self.host.kb_ctrl.press(Key.esc)
@@ -723,19 +779,24 @@ class FishingEngine:
                         self.host.kb_ctrl.release(Key.esc)
                         time.sleep(0.12)
 
-                    if not self.host.running or self.host.stop_requested:
+                    if not self.host.running or self.host.stop_requested or self._run_generation != cycle_gen:
+                        self._recall_bobber_on_pause()
                         continue
-                    ensure_safe_cast_cursor(self.host.mouse_ctrl)
-                    self.host.mouse_ctrl.click(mouse.Button.left)
-                    self._sleep_interruptible(0.3, require_running=True)
+                    if self._bobber_out:
+                        ensure_safe_cast_cursor(self.host.mouse_ctrl)
+                        self.host.mouse_ctrl.click(mouse.Button.left)
+                        self._bobber_out = False
+                        self._sleep_interruptible(0.3, require_running=True)
                     continue
 
+                self._bobber_out = False
                 self._on_state("Playing minigame")
                 self._on_log("[!] Strike! Minigame active...")
                 self._set_fail_count(0)
 
                 success = self.minigame_loop()
-                if not self.host.running:
+                self._bobber_out = False
+                if not self.host.running or self._run_generation != cycle_gen:
                     continue
 
                 if success:

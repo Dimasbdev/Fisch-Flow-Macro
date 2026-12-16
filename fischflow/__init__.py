@@ -3,4 +3,4 @@ FischFlow — Cross-platform computer-vision fishing automation utility for Robl
 """
 
 __app_name__ = "FischFlow"
-__version__ = "1.1.4"
+__version__ = "1.1.5"

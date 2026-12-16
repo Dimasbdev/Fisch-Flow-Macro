@@ -222,8 +222,8 @@ class MainWindow(QMainWindow):
             cleanup_stale_update_files()
 
         self.setWindowTitle(f"FischFlow v{__version__}")
-        self.resize(900, 665)
-        self.setMinimumSize(850, 640)
+        self.resize(910, 705)
+        self.setMinimumSize(895, 695)
 
         if getattr(config, "ALWAYS_ON_TOP", True):
             self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
@@ -454,10 +454,17 @@ class MainWindow(QMainWindow):
         self.chk_no_shake.stateChanged.connect(self.update_config_settings)
         cfg_lay.addWidget(self.chk_no_shake)
 
-        self.chk_overlay = QCheckBox("On-Screen Minimal HUD && Overlay")
+        self.chk_overlay = QCheckBox("Mini HUD (On-screen status)")
         self.chk_overlay.setChecked(getattr(config, "ENABLE_SCREEN_OVERLAY", True))
+        self.chk_overlay.setToolTip("Show or hide the top-left Mini HUD status & stats overlay")
         self.chk_overlay.stateChanged.connect(self.toggle_overlay)
         cfg_lay.addWidget(self.chk_overlay)
+
+        self.chk_bar_overlay = QCheckBox("Floating Bar (Under minigame bar)")
+        self.chk_bar_overlay.setChecked(getattr(config, "ENABLE_BAR_OVERLAY", True))
+        self.chk_bar_overlay.setToolTip("Show or hide the floating tracking bar under the in-game minigame bar")
+        self.chk_bar_overlay.stateChanged.connect(self.toggle_bar_overlay)
+        cfg_lay.addWidget(self.chk_bar_overlay)
 
         self.chk_focus_guard = QCheckBox("Focus Guard (Auto-pause if Roblox loses focus)")
         self.chk_focus_guard.setChecked(getattr(config, "FOCUS_GUARD_ENABLED", True))
@@ -907,7 +914,12 @@ class MainWindow(QMainWindow):
     def toggle_overlay(self, state):
         enabled = (state == Qt.Checked)
         config.ENABLE_SCREEN_OVERLAY = enabled
-        self.overlay_manager.set_enabled(enabled)
+        self.overlay_manager.set_hud_enabled(enabled)
+
+    def toggle_bar_overlay(self, state):
+        enabled = (state == Qt.Checked)
+        config.ENABLE_BAR_OVERLAY = enabled
+        self.overlay_manager.set_bar_enabled(enabled)
 
     def _sync_safety_retry_widgets(self):
         enabled = self.chk_safety_auto_retry.isChecked() if hasattr(self, "chk_safety_auto_retry") else True
@@ -930,6 +942,10 @@ class MainWindow(QMainWindow):
             config.SAFETY_MAX_RETRIES = self.spin_safety_retries.value()
         if hasattr(self, "chk_no_shake"):
             config.NO_SHAKE = self.chk_no_shake.isChecked()
+        if hasattr(self, "chk_overlay"):
+            config.ENABLE_SCREEN_OVERLAY = self.chk_overlay.isChecked()
+        if hasattr(self, "chk_bar_overlay"):
+            config.ENABLE_BAR_OVERLAY = self.chk_bar_overlay.isChecked()
         if hasattr(self, "chk_focus_guard"):
             config.FOCUS_GUARD_ENABLED = self.chk_focus_guard.isChecked()
         if hasattr(self, "chk_safety_auto_retry"):
@@ -957,6 +973,7 @@ class MainWindow(QMainWindow):
             self.spin_safety_retries,
             self.chk_no_shake,
             self.chk_overlay,
+            self.chk_bar_overlay,
             self.chk_focus_guard,
             self.chk_safety_auto_retry,
             self.chk_ontop,
@@ -987,6 +1004,7 @@ class MainWindow(QMainWindow):
             self.spin_safety_retries.setValue(config.SAFETY_MAX_RETRIES)
             self.chk_no_shake.setChecked(config.NO_SHAKE)
             self.chk_overlay.setChecked(config.ENABLE_SCREEN_OVERLAY)
+            self.chk_bar_overlay.setChecked(config.ENABLE_BAR_OVERLAY)
             self.chk_focus_guard.setChecked(config.FOCUS_GUARD_ENABLED)
             self.chk_safety_auto_retry.setChecked(config.SAFETY_AUTO_RETRY)
             self.chk_ontop.setChecked(config.ALWAYS_ON_TOP)
@@ -1018,7 +1036,8 @@ class MainWindow(QMainWindow):
         self._sync_hotkey_labels()
         if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) != bool(config.ALWAYS_ON_TOP):
             self.toggle_always_on_top(Qt.Checked if config.ALWAYS_ON_TOP else Qt.Unchecked)
-        self.overlay_manager.set_enabled(config.ENABLE_SCREEN_OVERLAY)
+        self.overlay_manager.set_hud_enabled(config.ENABLE_SCREEN_OVERLAY)
+        self.overlay_manager.set_bar_enabled(config.ENABLE_BAR_OVERLAY)
         self.on_rod_profile_changed(0)
         if self._persist_settings:
             settings_manager.save_settings()
@@ -1123,7 +1142,11 @@ class MainWindow(QMainWindow):
             return
         now = time.perf_counter()
         last = getattr(self, "_last_gui_vision_t", 0.0)
-        min_dt = 0.066 if getattr(config, "ENABLE_SCREEN_OVERLAY", True) else 0.033
+        min_dt = (
+            0.066
+            if (getattr(config, "ENABLE_SCREEN_OVERLAY", True) or getattr(config, "ENABLE_BAR_OVERLAY", True))
+            else 0.033
+        )
         if not info.get("active", False) or (now - last) >= min_dt:
             self._last_gui_vision_t = now
             self.vision_widget.update_vision(info)

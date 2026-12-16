@@ -296,13 +296,14 @@ class TestScreenOverlayManager(unittest.TestCase):
         self.assertIsInstance(self.manager.is_enabled, bool)
 
     def test_toggle_enabled(self):
-        self.manager.set_enabled(False)
+        self.manager.set_hud_enabled(False)
         self.assertFalse(self.manager.is_enabled)
         self.assertFalse(config.ENABLE_SCREEN_OVERLAY)
         self.assertFalse(self.manager.hud.isVisible())
-        self.assertFalse(self.manager.bar.isVisible())
+        # Bar remains independent of Mini HUD
+        self.assertTrue(self.manager.bar.isVisible())
 
-        self.manager.set_enabled(True)
+        self.manager.set_hud_enabled(True)
         self.assertTrue(self.manager.is_enabled)
         self.assertTrue(config.ENABLE_SCREEN_OVERLAY)
         self.assertTrue(self.manager.hud.isVisible())
@@ -402,26 +403,97 @@ class TestGuiIntegration(unittest.TestCase):
         self.assertEqual(worker.state, "Casting")
         self.assertIn("Casting", state_recorder)
 
+    def test_toggle_hud_and_bar_overlay_independently(self):
+        orig_screen = config.ENABLE_SCREEN_OVERLAY
+        orig_bar = config.ENABLE_BAR_OVERLAY
+        manager = ScreenOverlayManager()
+        try:
+            # 1. Mini HUD ON, Floating Bar OFF
+            manager.set_hud_enabled(True)
+            manager.set_bar_enabled(False)
+            self.assertTrue(config.ENABLE_SCREEN_OVERLAY)
+            self.assertFalse(config.ENABLE_BAR_OVERLAY)
+            self.assertTrue(manager.hud.isVisible())
+            self.assertFalse(manager.bar.isVisible())
+
+            # 2. Mini HUD OFF, Floating Bar ON -> Bar must still display & update vision!
+            manager.set_hud_enabled(False)
+            manager.set_bar_enabled(True)
+            self.assertFalse(config.ENABLE_SCREEN_OVERLAY)
+            self.assertTrue(config.ENABLE_BAR_OVERLAY)
+            self.assertFalse(manager.hud.isVisible())
+            self.assertTrue(manager.bar.isVisible())
+            manager.update_status("RUNNING", "#10b981")
+            manager.update_vision({
+                "active": True,
+                "bar_found": True,
+                "bar_left": 100,
+                "bar_right": 250,
+                "bar_center": 175,
+                "fish_found": True,
+                "fish_x": 160,
+                "fps": 60.0,
+            })
+            self.assertTrue(manager.bar.info.get("active", False))
+        finally:
+            manager.set_hud_enabled(orig_screen)
+            manager.set_bar_enabled(orig_bar)
+            manager.close()
+
     def test_main_window_has_overlay_controls(self):
+        import os
+        import tempfile
+        from fischflow.app import settings as settings_manager
         from fischflow.ui.main_window import MainWindow
-        win = MainWindow()
+
+        orig = settings_manager.snapshot_config()
+        win = MainWindow(persist_settings=False)
         try:
             self.assertTrue(hasattr(win, 'overlay_manager'))
             self.assertTrue(hasattr(win, 'chk_overlay'))
-            self.assertEqual(win.chk_overlay.text(), "On-Screen Minimal HUD && Overlay")
+            self.assertTrue(hasattr(win, 'chk_bar_overlay'))
+            self.assertEqual(win.chk_overlay.text(), "Mini HUD (On-screen status)")
+            self.assertEqual(win.chk_bar_overlay.text(), "Floating Bar (Under minigame bar)")
             self.assertTrue(win.chk_overlay.shortcut().isEmpty())
+            self.assertTrue(win.chk_bar_overlay.shortcut().isEmpty())
 
-            # Verify checkbox toggle
-            orig_enabled = config.ENABLE_SCREEN_OVERLAY
+            # Toggle Floating Bar OFF while Mini HUD stays ON
+            win.chk_bar_overlay.setChecked(False)
+            self.assertFalse(config.ENABLE_BAR_OVERLAY)
+            self.assertFalse(win.overlay_manager.bar_enabled)
+            self.assertTrue(win.overlay_manager.hud_enabled)
+
+            # Toggle Mini HUD OFF while Floating Bar turns back ON (must stay enabled!)
             win.chk_overlay.setChecked(False)
+            win.chk_bar_overlay.setChecked(True)
+            self.assertTrue(win.chk_bar_overlay.isEnabled())
             self.assertFalse(config.ENABLE_SCREEN_OVERLAY)
-            self.assertFalse(win.overlay_manager.is_enabled)
+            self.assertFalse(win.overlay_manager.hud_enabled)
+            self.assertTrue(config.ENABLE_BAR_OVERLAY)
+            self.assertTrue(win.overlay_manager.bar_enabled)
 
-            win.chk_overlay.setChecked(True)
+            # Save / Load persistence check
+            with tempfile.TemporaryDirectory() as tmpdir:
+                path = os.path.join(tmpdir, "settings.json")
+                self.assertTrue(settings_manager.save_settings(path=path))
+                settings_manager.reset_to_defaults(persist=False)
+                self.assertTrue(config.ENABLE_SCREEN_OVERLAY)
+                self.assertTrue(config.ENABLE_BAR_OVERLAY)
+                settings_manager.load_settings(path=path)
+                self.assertFalse(config.ENABLE_SCREEN_OVERLAY)
+                self.assertTrue(config.ENABLE_BAR_OVERLAY)
+
+            # Reset Defaults restores both to True and updates checkboxes
+            win.reset_user_settings()
             self.assertTrue(config.ENABLE_SCREEN_OVERLAY)
-            self.assertTrue(win.overlay_manager.is_enabled)
+            self.assertTrue(config.ENABLE_BAR_OVERLAY)
+            self.assertTrue(win.chk_overlay.isChecked())
+            self.assertTrue(win.chk_bar_overlay.isChecked())
+            self.assertTrue(win.overlay_manager.hud_enabled)
+            self.assertTrue(win.overlay_manager.bar_enabled)
         finally:
             win.close()
+            settings_manager.apply_settings_dict(orig)
 
 
 if __name__ == "__main__":

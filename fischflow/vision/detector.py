@@ -1253,6 +1253,67 @@ class GameVision:
         panel_dark = float(np.mean((panel[:, :, 0] < 65) & (panel[:, :, 1] < 65) & (panel[:, :, 2] < 65)))
         return blue_px >= min_blue and top_w >= min_top_w and panel_dark >= 0.80
 
+    def _hotbar_slot_border_score(self, frame_rgb, slot_idx):
+        """
+        Score how strongly hotbar slot `slot_idx` (1..9) exhibits Roblox's white
+        active selection border without triggering on snow or HUD prompts above the bar.
+        Returns a float score > 0 when equipped, else 0.0.
+        """
+        try:
+            idx = int(slot_idx)
+        except (TypeError, ValueError):
+            return 0.0
+        if idx < 1 or idx > 9:
+            return 0.0
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.ndim < 3:
+            return 0.0
+        h, w = frame_rgb.shape[:2]
+        if w < 300 or h < 300:
+            return 0.0
+
+        x0 = int(w * (0.338 + (idx - 1) * 0.036))
+        x1 = int(w * (0.338 + (idx - 1) * 0.036 + (0.037 if idx == 1 else 0.034)))
+
+        top_band = frame_rgb[int(h * 0.9345):int(h * 0.9410), x0:x1]
+        if top_band.size == 0:
+            return 0.0
+
+        def _row_max_white_frac(band):
+            if band.size == 0:
+                return 0.0
+            r = band[:, :, 0].astype(np.int16)
+            g = band[:, :, 1].astype(np.int16)
+            b = band[:, :, 2].astype(np.int16)
+            spread = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+            is_white = (r > 205) & (g > 205) & (b > 205) & (spread < 45)
+            return float(np.max(np.mean(is_white, axis=1)))
+
+        top_frac = _row_max_white_frac(top_band)
+        if top_frac < 0.70:
+            return 0.0
+
+        bot_band = frame_rgb[int(h * 0.9920):h, x0:x1]
+        bot_frac = _row_max_white_frac(bot_band)
+        if bot_frac >= 0.55:
+            return top_frac + bot_frac
+
+        # Support headless/cropped synthetic frames where only the top border + dark slot box are drawn
+        above_band = frame_rgb[max(0, int(h * 0.9280)):int(h * 0.9333), x0:x1]
+        above_frac = _row_max_white_frac(above_band)
+        inner_band = frame_rgb[int(h * 0.9425):int(h * 0.9600), x0:x1]
+        if inner_band.size > 0 and above_frac < 0.55:
+            dark_inner = float(
+                np.mean(
+                    (inner_band[:, :, 0] < 95)
+                    & (inner_band[:, :, 1] < 95)
+                    & (inner_band[:, :, 2] < 95)
+                )
+            )
+            if dark_inner >= 0.45:
+                return top_frac
+
+        return 0.0
+
     def is_hotbar_slot_equipped(self, slot_idx=1, frame_rgb=None):
         """Check whether a hotbar slot (1..9) has the bright active selection border."""
         try:
@@ -1263,18 +1324,7 @@ class GameVision:
             return False
         if frame_rgb is None:
             frame_rgb = self._grab_full_window_rgb()
-        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.ndim < 3:
-            return False
-        h, w = frame_rgb.shape[:2]
-        if w < 300 or h < 300:
-            return False
-        x0 = int(w * (0.338 + (idx - 1) * 0.036))
-        x1 = int(w * (0.338 + (idx - 1) * 0.036 + (0.037 if idx == 1 else 0.034)))
-        strip = frame_rgb[int(h * 0.933):int(h * 0.941), x0:x1]
-        if strip.size == 0:
-            return False
-        white_cnt = int(np.sum((strip[:, :, 0] > 200) & (strip[:, :, 1] > 200) & (strip[:, :, 2] > 200)))
-        return white_cnt >= max(16, int(strip.shape[1] * 0.45))
+        return self._hotbar_slot_border_score(frame_rgb, idx) > 0.0
 
     def detect_hotbar_state(self, frame_rgb=None):
         """
@@ -1293,16 +1343,15 @@ class GameVision:
         if self.is_pause_menu_open(frame_rgb):
             return {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}
 
-        # Check up to 9 standard Roblox hotbar slots across bottom-center (0.338..0.662)
-        slot_w = 0.036
-        for idx in range(9):
-            x0 = int(w * (0.338 + idx * slot_w))
-            x1 = int(w * (0.338 + idx * slot_w + 0.034))
-            strip = frame_rgb[int(h * 0.933):int(h * 0.941), x0:x1]
-            if strip.size > 0:
-                white_cnt = int(np.sum((strip[:, :, 0] > 200) & (strip[:, :, 1] > 200) & (strip[:, :, 2] > 200)))
-                if white_cnt >= max(16, int(strip.shape[1] * 0.45)):
-                    return {"hotbar_visible": True, "any_equipped": True, "equipped_slot": idx + 1}
+        best_slot = None
+        best_score = 0.0
+        for slot in range(1, 10):
+            score = self._hotbar_slot_border_score(frame_rgb, slot)
+            if score > best_score:
+                best_score = score
+                best_slot = slot
+        if best_slot is not None:
+            return {"hotbar_visible": True, "any_equipped": True, "equipped_slot": best_slot}
 
         # Check if dark hotbar boxes exist at bottom center even though nothing is equipped
         hb_region = frame_rgb[int(h * 0.945):int(h * 0.980), int(w * 0.340):int(w * 0.660)]
