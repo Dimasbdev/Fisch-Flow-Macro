@@ -17,6 +17,7 @@ from fischflow.core.controller import (
     BellonaController,
     FairyController,
     ReelController,
+    StellarwaveController,
     _FastKeyboardAdapter,
     _FastMouseAdapter,
     key_matches_binding,
@@ -35,6 +36,7 @@ class FischFlowCLI:
         self.reel_ctrl = ReelController()
         self.mouse_ctrl = _FastMouseAdapter()
         self.bellona_ctrl = BellonaController(mouse_controller=self.mouse_ctrl)
+        self.stellar_ctrl = StellarwaveController(mouse_controller=self.mouse_ctrl)
         self.kb_ctrl = _FastKeyboardAdapter()
         self.fairy_ctrl = FairyController(
             keyboard_controller=self.kb_ctrl,

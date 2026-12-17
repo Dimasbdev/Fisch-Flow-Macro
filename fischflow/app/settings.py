@@ -75,6 +75,9 @@ _SETTING_SCHEMA = {
     "dreambreaker_invert_progress": ("DREAMBREAKER_INVERT_PROGRESS", float, 0.05, 0.95),
     # Igneous Rupturer
     "igneous_stopping_distance_multiplier": ("IGNEOUS_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
+    # Stellarwave Melody
+    "stellarwave_click_signs": ("STELLARWAVE_CLICK_SIGNS", bool, None, None),
+    "stellarwave_stopping_distance_multiplier": ("STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
 }
 
 # Capture clean defaults at import time before any user file is loaded

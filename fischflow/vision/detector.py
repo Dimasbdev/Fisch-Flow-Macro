@@ -71,6 +71,7 @@ from .black_fairy import (
     fairy_lines,
     detect_black_fairy,
 )
+from .stellarwave import StellarwaveState, detect_stellarwave
 
 # Declarative table of themed bar+fish detectors handled by GameVision._detect_themed_bar_rod
 _THEMED_ROD_SPECS = {
@@ -103,6 +104,7 @@ class GameVision:
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
+        self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         self.last_fish_x = -1
@@ -113,6 +115,7 @@ class GameVision:
         self.standard_bar_widths = []
         self.dreambreaker_tracker = DreambreakerTracker()
         self.bellona_scanner = BellonaScanner()
+        self.stellarwave_state = StellarwaveState()
         self.fairy_scanner = FairyScanner(
             getattr(config, "SCREEN_WIDTH", 1920),
             getattr(config, "SCREEN_HEIGHT", 1080),
@@ -150,12 +153,15 @@ class GameVision:
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
+        self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         if hasattr(self, "fairy_scanner") and self.fairy_scanner:
             self.fairy_scanner.screen_width = width
             self.fairy_scanner.screen_height = height
             self.fairy_scanner.reset()
+        if hasattr(self, "stellarwave_state") and self.stellarwave_state:
+            self.stellarwave_state.reset()
         return res
 
     def auto_detect_resolution(self):
@@ -176,8 +182,10 @@ class GameVision:
         self.dreambreaker_tracker.reset()
         self.bellona_scanner.reset()
         self.fairy_scanner.reset()
+        self.stellarwave_state.reset()
         fairy_lw_clear()
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
+        self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
@@ -282,6 +290,8 @@ class GameVision:
             mon = getattr(self, "monitor_ruinous", getattr(config, "MONITOR_BAR_RUINOUS", self.monitor))
         elif canonical == "Dreambreaker":
             mon = self.monitor_dreambreaker
+        elif canonical == "Stellarwave Melody":
+            mon = getattr(self, "monitor_stellarwave", getattr(config, "MONITOR_STELLARWAVE", self.monitor))
         elif canonical != "Black Fairy":
             mon = getattr(config, "MONITOR_BAR_STANDARD", self.monitor)
         else:
@@ -654,8 +664,9 @@ class GameVision:
                 bar_frame, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False
             )
             if not fish_found or (self.last_fish_x >= 0 and abs(fish_x - self.last_fish_x) > max_fish_jump):
+                scan_ruin = frame_rgb[:min(h, bar_top_extra + config_bar_h + 12)] if h > config_bar_h + bar_top_extra + 14 else frame_rgb
                 full_ff, full_fx = _detect_standard_fish(
-                    frame_rgb, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False
+                    scan_ruin, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False, require_contrast=True
                 )
                 if full_ff and (self.last_fish_x < 0 or abs(full_fx - self.last_fish_x) <= max_fish_jump):
                     fish_found, fish_x = full_ff, full_fx
@@ -1119,13 +1130,15 @@ class GameVision:
                 else bar_frame
             )
             fish_found, fish_x = _detect_standard_fish(
-                fish_bar_frame, w, last_fish_x=self.last_fish_x,
-                allow_arrow_fallback=(self.last_fish_x is None or self.last_fish_x < 0),
+                fish_bar_frame, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False
             )
             if not fish_found or (self.last_fish_x >= 0 and abs(fish_x - self.last_fish_x) > max_fish_jump):
-                scan_full = frame_rgb[:max(config_bar_h + bar_top_extra, h - 10)] if h > config_bar_h + bar_top_extra + 10 else frame_rgb
+                band_y0 = (bar_top_extra + self._std_band[0]) if (is_ext_crop and self._std_band is not None) else (bar_top_extra if h >= config_bar_h + bar_top_extra - 2 else 0)
+                scan_top = max(0, band_y0 - 18)
+                scan_bot = min(h, band_y0 + fish_bar_frame.shape[0] + 4) if is_ext_crop else h
+                scan_full = frame_rgb[scan_top:scan_bot] if scan_bot - scan_top >= 8 else frame_rgb
                 full_ff, full_fx = _detect_standard_fish(
-                    scan_full, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False
+                    scan_full, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False, require_contrast=True
                 )
                 if full_ff and (self.last_fish_x < 0 or abs(full_fx - self.last_fish_x) <= max_fish_jump):
                     fish_found, fish_x = full_ff, full_fx
@@ -1188,6 +1201,10 @@ class GameVision:
         res["special_rod"] = "Dreambreaker"
         return res
 
+    def detect_stellarwave(self, frame_rgb):
+        """Detect Stellarwave Melody catching bar, needle/note fish, and Zodiac Wheel slots."""
+        return detect_stellarwave(frame_rgb, state=self.stellarwave_state)
+
     def detect_bar_and_fish(self, frame_rgb, special_rod=None, note_frame_rgb=None):
         """
         Dispatch minigame bar & fish detection based on the active rod profile.
@@ -1214,6 +1231,8 @@ class GameVision:
             return self.detect_astraeus(frame_rgb)
         if canonical == "Black Fairy":
             return self.detect_black_fairy(frame_rgb, note_frame_rgb=note_frame_rgb)
+        if canonical == "Stellarwave Melody":
+            return self.detect_stellarwave(frame_rgb)
 
         return self._detect_standard(frame_rgb, special_rod)
 

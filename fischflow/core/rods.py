@@ -27,6 +27,7 @@ class RodProfile:
     is_tryhard: bool = False
     is_ruinous: bool = False
     is_dreambreaker: bool = False
+    is_stellarwave: bool = False
 
 
 ROD_PROFILES: Tuple[RodProfile, ...] = (
@@ -225,6 +226,23 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         accent_hex="#7c6cf0",
         fill_rgba=(81, 66, 150, 90),
         status_label="Halibut Harpoon: Indigo Harpoon",
+    ),
+    RodProfile(
+        name="Stellarwave Melody",
+        gui_label="Stellarwave Melody",
+        cli_flags=("--stellarwave", "--stellar", "--melody"),
+        match_tokens=("stellar", "melody"),
+        stop_mult_attr="STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#a78bfa",
+        fill_rgba=(186, 148, 224, 85),
+        gradient_stops=(
+            (0.0, (165, 220, 239, 95)),
+            (0.5, (216, 155, 208, 95)),
+            (1.0, (134, 100, 168, 95)),
+        ),
+        status_label="Stellarwave: Zodiac Wheel",
+        has_tuning_panel="stellarwave",
+        is_stellarwave=True,
     ),
 )
 

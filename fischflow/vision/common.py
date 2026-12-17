@@ -144,18 +144,26 @@ def _select_best_fish_run(col_mask, frame_width, last_fish_x=-1, min_col_h=2, ga
     if not valid_runs:
         return -1
 
+    peaks = [int(np.max(col_mask[r[0]:r[1] + 1])) for r in valid_runs]
     masses = [int(np.sum(col_mask[r[0]:r[1] + 1])) for r in valid_runs]
+    max_peak = max(peaks) if peaks else 0
     max_mass = max(masses) if masses else 0
     min_mass = max(2, int(max_mass * 0.25))
-    candidates = [r for r, m in zip(valid_runs, masses) if m >= min_mass]
+    min_peak = max(min_col_h, int(max_peak * 0.45)) if max_peak >= max(min_col_h * 2, 10) else min_col_h
+    candidates = [r for r, p, m in zip(valid_runs, peaks, masses) if m >= min_mass and p >= min_peak]
     if not candidates:
-        candidates = valid_runs
+        candidates = [r for r, m in zip(valid_runs, masses) if m >= min_mass] or valid_runs
 
     if last_fish_x is not None and last_fish_x >= 0:
         jump_gate = max(120, int(frame_width * 0.22))
         nearby = [r for r in candidates if abs(((r[0] + r[1]) / 2.0) - last_fish_x) <= jump_gate]
         if nearby:
-            best = min(nearby, key=lambda r: abs(((r[0] + r[1]) / 2.0) - last_fish_x))
+            nearby_peak = max(int(np.max(col_mask[r[0]:r[1] + 1])) for r in nearby)
+            strong_nearby = [
+                r for r in nearby
+                if int(np.max(col_mask[r[0]:r[1] + 1])) >= max(min_col_h, int(nearby_peak * 0.55))
+            ] or nearby
+            best = min(strong_nearby, key=lambda r: abs(((r[0] + r[1]) / 2.0) - last_fish_x))
         else:
             # Only allow large jumps when the candidate has strong vertical support
             strong = [

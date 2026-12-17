@@ -319,7 +319,7 @@ class BarOverlay(QWidget):
         self.last_paint_time = now
         self._was_drawn = is_visible_state
         profile = get_rod_profile(self.special_rod)
-        if profile.is_bellona or not is_visible_state:
+        if profile.is_bellona or profile.is_stellarwave or not is_visible_state:
             self.update()
         else:
             win_x = getattr(config, "WINDOW_X", 0)
@@ -346,6 +346,9 @@ class BarOverlay(QWidget):
         if profile.is_bellona:
             track_left = getattr(config, "BELLONA_BAR_LEFT", 96) - window_x
             track_right = getattr(config, "BELLONA_BAR_RIGHT", 1824) - window_x
+        elif profile.is_stellarwave:
+            track_left = getattr(config, "STELLARWAVE_BAR_LEFT", 422) - window_x
+            track_right = getattr(config, "STELLARWAVE_BAR_RIGHT", 1498) - window_x
         else:
             track_left = getattr(config, "BAR_LEFT", 579) - window_x
             track_right = getattr(config, "BAR_RIGHT", 1341) - window_x
@@ -357,6 +360,10 @@ class BarOverlay(QWidget):
         # Draw uniformly below the Roblox minigame & progress UI (and strictly outside CV capture strips)
         if profile.is_dreambreaker:
             extra_bottom = getattr(config, "BAR_BOTTOM_EXTRA", 65)
+        elif profile.is_stellarwave:
+            bar_top_val = getattr(config, "BAR_TOP", 910)
+            cap_bot = getattr(config, "STELLARWAVE_CAPTURE_BOTTOM", bar_top_val + self.bar_height + 44)
+            extra_bottom = max(getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44), cap_bot - (bar_top_val + self.bar_height))
         else:
             extra_bottom = getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44)
         capture_bottom_y = self.bar_y_offset + self.bar_height + extra_bottom
@@ -520,6 +527,14 @@ class BarOverlay(QWidget):
             else:
                 ability_str = f"Normal{prog_txt}"
                 ability_col = QColor("#a78bfa")
+        elif profile.is_stellarwave:
+            if self.info.get("zodiac_active", False):
+                lit = int(self.info.get("lit_count", 0))
+                sign = self.info.get("target_sign", "")
+                ability_str = f"Zodiac {lit}/12 -> {sign}" if sign else f"Zodiac {lit}/12"
+                ability_col = QColor("#c4b5fd")
+            else:
+                ability_str = profile.status_label
         elif profile.name != "None":
             ability_str = profile.status_label
 

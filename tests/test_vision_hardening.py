@@ -221,6 +221,36 @@ class TestStandardRodHardening(unittest.TestCase):
         self.assertAlmostEqual(r2["bar_left"], 207, delta=3)
         self.assertAlmostEqual(r2["bar_right"], 554, delta=3)
 
+    def test_rejects_background_rocks_and_bar_arrows_across_standard_and_siblings(self):
+        """Gray background rocks [63,63,75] above/below bar & white-bar arrows must never hijack fish_x."""
+        frame = np.full((90, 762, 3), (63, 63, 75), dtype=np.uint8)
+        frame[18:50, :] = (20, 20, 26)
+        frame[18:50, 183:578] = (241, 241, 241)
+        frame[28:42, 212:226] = config.COLOR_ARROW
+        frame[28:42, 536:550] = config.COLOR_ARROW
+        frame[18:50, 377:384] = (67, 75, 91)
+
+        for rod in ("None", "Dreambreaker", "Igneous Rupturer", "Ruinous Oath", "Toxinburst"):
+            gv = GameVision()
+            gv.last_fish_x = 540  # simulate previous right-side position forcing >122px snap test
+            res = None
+            n_frames = 13 if rod == "Ruinous Oath" else 6
+            for _ in range(n_frames):
+                res = gv.detect_bar_and_fish(frame, special_rod=rod)
+                self.assertTrue(res["bar_found"], f"{rod} lost bar")
+                # Must NEVER lock onto background rocks at x=440..600 or arrows at 219/543
+                if res["fish_found"] and res["fish_x"] != 540:
+                    self.assertAlmostEqual(res["fish_x"], 380, delta=3, msg=f"{rod} latched wrong X: {res['fish_x']}")
+            self.assertAlmostEqual(res["fish_x"], 380, delta=3, msg=f"{rod} did not settle on real fish")
+
+        # Also verify white-bar arrows alone never falsely register as a fish when fish is absent
+        frame_no_fish = frame.copy()
+        frame_no_fish[18:50, 377:384] = (241, 241, 241)
+        gv_nf = GameVision()
+        r_nf = gv_nf.detect_bar_and_fish(frame_no_fish, special_rod="None")
+        self.assertTrue(r_nf["bar_found"])
+        self.assertFalse(r_nf["fish_found"])
+
 
 class TestAstraeusAndFairyHardening(unittest.TestCase):
     def test_astraeus_anti_shrink_and_inactive_reset(self):

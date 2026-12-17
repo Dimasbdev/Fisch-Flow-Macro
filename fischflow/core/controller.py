@@ -818,3 +818,101 @@ class FairyController:
 
         self.tick(now=time.perf_counter() if now is None else curr)
 
+
+class StellarwaveController:
+    """
+    Coordinates clicking the 12 Zodiac sign buttons in chronological Aries->Pisces order
+    during Stellarwave Melody's Zodiac Wheel phase without breaking reeling stability.
+    """
+
+    def __init__(self, mouse_controller=None):
+        self.mouse = mouse_controller if mouse_controller is not None else _FastMouseAdapter()
+        self.click_count = 0
+        self.last_click_t = 0.0
+        self.last_clicked_lit = -1
+        self.last_clicked_slot = -1
+        self.slot_attempts = {}
+
+    def reset(self):
+        self.click_count = 0
+        self.last_click_t = 0.0
+        self.last_clicked_lit = -1
+        self.last_clicked_slot = -1
+        self.slot_attempts.clear()
+
+    def _hover_and_click(self, sx: int, sy: int):
+        """Move cursor onto Roblox UI slot with a tiny hover+nudge so HitTest registers, then click & park."""
+        self.mouse.position = (int(sx), int(sy))
+        time.sleep(0.032)
+        self.mouse.position = (int(sx) + 1, int(sy))
+        time.sleep(0.032)
+        self.mouse.press(Button.left)
+        try:
+            time.sleep(0.055)
+        finally:
+            self.mouse.release(Button.left)
+        ensure_safe_cast_cursor(self.mouse)
+
+    def update(self, info, reel_ctrl=None, vision_state=None, now=None):
+        """
+        Evaluate Zodiac Wheel detection output and click the next sign when safe.
+        Returns the clicked target sign name (str) if a click occurred, else None.
+        """
+        if not getattr(config, "STELLARWAVE_CLICK_SIGNS", True):
+            return None
+        if not isinstance(info, dict) or not info.get("zodiac_active", False):
+            return None
+
+        slot = int(info.get("click_slot", -1))
+        sx = int(info.get("click_screen_x", -1))
+        sy = int(info.get("click_screen_y", -1))
+        lit = int(info.get("lit_count", 0))
+        if slot < 0 or sx < 0 or sy < 0 or lit >= 12:
+            return None
+
+        curr = time.perf_counter() if now is None else float(now)
+
+        # If star count advanced since our previous click, finalize that slot and unlock immediately
+        if self.last_clicked_lit >= 0 and lit > self.last_clicked_lit:
+            if vision_state is not None and self.last_clicked_slot >= 0:
+                vision_state.clicked_slots.add(self.last_clicked_slot)
+            self.last_clicked_lit = -1
+            self.last_clicked_slot = -1
+        elif self.last_clicked_lit == lit and (curr - self.last_click_t) < 0.85:
+            return None
+
+        # Only interrupt reeling momentarily when fish is comfortably covered by the catching bar
+        bar_found = bool(info.get("bar_found", False))
+        fish_found = bool(info.get("fish_found", False))
+        if not bar_found or not fish_found:
+            return None
+        win_h = int(getattr(config, "SCREEN_HEIGHT", 1080) or 1080)
+        sb = min(win_h / 1440.0, float(getattr(config, "SCREEN_WIDTH", 1920) or 1920) / 2560.0)
+        pad = 12.0 * sb
+        fx = float(info.get("fish_x", -1))
+        bl = float(info.get("bar_left", -1))
+        br = float(info.get("bar_right", -1))
+        if fx < (bl - pad) or fx > (br + pad):
+            return None
+
+        if (curr - self.last_click_t) < 0.22:
+            return None
+
+        attempts = self.slot_attempts.get((lit, slot), 0)
+        if attempts >= 2:
+            if vision_state is not None:
+                vision_state.clicked_slots.add(slot)
+            return None
+
+        if reel_ctrl is not None and getattr(reel_ctrl, "is_holding", False):
+            reel_ctrl.release()
+            time.sleep(0.015)
+
+        self._hover_and_click(sx, sy)
+        self.last_click_t = time.perf_counter() if now is None else float(now)
+        self.last_clicked_lit = lit
+        self.last_clicked_slot = slot
+        self.slot_attempts[(lit, slot)] = attempts + 1
+        self.click_count += 1
+        return info.get("target_sign") or f"Sign #{lit + 1}"
+

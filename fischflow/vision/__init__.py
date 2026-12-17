@@ -58,6 +58,7 @@ from .black_fairy import (
     fairy_lines,
     detect_black_fairy,
 )
+from .stellarwave import StellarwaveState, ZODIAC_NAMES, detect_stellarwave
 from .detector import GameVision
 
 __all__ = [
@@ -113,4 +114,7 @@ __all__ = [
     "fairy_lw_clear",
     "fairy_lines",
     "detect_black_fairy",
+    "StellarwaveState",
+    "ZODIAC_NAMES",
+    "detect_stellarwave",
 ]

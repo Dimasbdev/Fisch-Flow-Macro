@@ -378,12 +378,17 @@ def _detect_rainbow_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish
 
 
 def _detect_toxinburst_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
-    """Detect Toxinburst fish slider (COLOR_FISH in bar/track + upper scan when obscured by slash effects)."""
+    """Detect Toxinburst fish slider (COLOR_FISH in bar/track + bounded upper scan when obscured by slash effects)."""
     ff, fx = _detect_standard_fish(bar_frame, w, last_fish_x=last_fish_x, allow_arrow_fallback=False)
     if not ff:
         h_f = frame_rgb.shape[0]
-        scan = frame_rgb[:max(28, h_f - 12)] if h_f > 56 else frame_rgb
-        ff, fx = _detect_standard_fish(scan, w, last_fish_x=last_fish_x, allow_arrow_fallback=False)
+        if band_top_abs > 0 and h_f > 56:
+            y0 = max(0, band_top_abs - 18)
+            y1 = min(h_f, band_top_abs + bar_frame.shape[0] + 4)
+            scan = frame_rgb[y0:y1] if (y1 - y0) >= 8 else frame_rgb[:max(28, h_f - 12)]
+        else:
+            scan = frame_rgb[:max(28, h_f - 12)] if h_f > 56 else frame_rgb
+        ff, fx = _detect_standard_fish(scan, w, last_fish_x=last_fish_x, allow_arrow_fallback=False, require_contrast=True)
     return ff, fx
 
 

@@ -95,22 +95,45 @@ def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None
     return (best[0], best[1]), col_bar
 
 
-def _detect_standard_fish(bar_frame, w, last_fish_x=-1, allow_arrow_fallback=True):
+def _contrast_filter_mask(scan_frame, mask, min_diff=20):
+    """Reject flat background regions (e.g. rocks matching COLOR_FISH) lacking sharp left/right edges."""
+    sh, sw = scan_frame.shape[:2]
+    dx = max(10, min(18, int(round(sw * 0.018))))
+    if sw <= dx * 2 + 2:
+        return mask
+    sf = scan_frame.astype(np.int16)
+    diff_l = np.max(np.abs(sf[:, dx:] - sf[:, :-dx]), axis=2) >= min_diff
+    diff_r = np.max(np.abs(sf[:, :-dx] - sf[:, dx:]), axis=2) >= min_diff
+    contrast = np.zeros((sh, sw), dtype=bool)
+    contrast[:, dx:sw - dx] = diff_l[:, :sw - 2 * dx] & diff_r[:, dx:sw - dx]
+    contrast[:, :dx] = diff_r[:, :dx]
+    contrast[:, sw - dx:] = diff_l[:, sw - 2 * dx:]
+    return np.where(contrast, mask, 0).astype(np.uint8)
+
+
+def _detect_standard_fish(bar_frame, w, last_fish_x=-1, allow_arrow_fallback=True, require_contrast=False):
     """
     Detect standard fish line X position (COLOR_FISH) or arrow fallback (COLOR_ARROW)
     using narrow vertical runs & last_fish_x continuity (rejecting wide track border lines).
     Returns (fish_found: bool, fish_x: int).
     """
     bar_h = bar_frame.shape[0]
-    # Trim 2px top/bottom edges when strip height allows so horizontal track lines are ignored
-    scan_frame = bar_frame[2:-2] if bar_h >= 18 else bar_frame
+    # Trim top/bottom edges when strip height allows so horizontal track/rock lines are ignored
+    if bar_h >= 24:
+        scan_frame = bar_frame[3:-3]
+    elif bar_h >= 18:
+        scan_frame = bar_frame[2:-2]
+    else:
+        scan_frame = bar_frame
     scan_h = scan_frame.shape[0]
-    min_col_h = max(3, min(7, int(round(scan_h * 0.20)))) if scan_h >= 12 else max(2, scan_h // 4)
+    min_col_h = max(3, min(8, int(round(scan_h * 0.24)))) if scan_h >= 12 else max(2, scan_h // 4)
     max_fish_w = max(24, int(round(w * 0.035)))
 
     lower_fish = np.clip(np.array(config.COLOR_FISH) - config.COLOR_FISH_TOLERANCE, 0, 255)
     upper_fish = np.clip(np.array(config.COLOR_FISH) + config.COLOR_FISH_TOLERANCE, 0, 255)
     mask_fish = cv2.inRange(scan_frame, lower_fish, upper_fish)
+    if require_contrast:
+        mask_fish = _contrast_filter_mask(scan_frame, mask_fish, min_diff=20)
     col_fish = np.sum(mask_fish > 0, axis=0)
 
     fx = _select_best_fish_run(col_fish, w, last_fish_x=last_fish_x, min_col_h=min_col_h, gap=2, max_run_w=max_fish_w)

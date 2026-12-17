@@ -57,7 +57,7 @@ FischFlow/
   - Save and restore timings (`Cast Hold`, `Bobber Wait`, `Restart Delay`, `Cooldown`, `Max Retries`), safety toggles, rod profiles, and per-rod tuning (including custom **Black Fairy** keybind) in `fischflow_settings.json`.
 - **Supported Rod Profiles**
   - **Standard Rod (Default)**: Use this for **any rod with a normal white minigame bar** (Carbon, Steady, Rapid, Depths, Trident, Seraphic, Heaven's, No-Life, etc.).
-  - **Special Rods** *(select only if you are using one of these specific rods)*: **Black Fairy** (customizable ability keybind via preset/Bind Key), **Bellona's Waraxe**, **Astraeus Serenade**, **Tryhard Rod**, **Ruinous Oath**, **Sanguine Spire**, **Rainbow Cluster**, **Toxinburst**, **Fabulous Rod**, **Dreambreaker**, **Igneous Rupturer**, **Evil Pitchfork**, **Toxic Spire**, **Onirifalx**, **Verdant Oath**, **Blade of Glorp**, and **Halibut Harpoon**.
+  - **Special Rods** *(select only if you are using one of these specific rods)*: **Stellarwave Melody** (Zodiac Wheel sign auto-click), **Black Fairy** (customizable ability keybind via preset/Bind Key), **Bellona's Waraxe**, **Astraeus Serenade**, **Tryhard Rod**, **Ruinous Oath**, **Sanguine Spire**, **Rainbow Cluster**, **Toxinburst**, **Fabulous Rod**, **Dreambreaker**, **Igneous Rupturer**, **Evil Pitchfork**, **Toxic Spire**, **Onirifalx**, **Verdant Oath**, **Blade of Glorp**, and **Halibut Harpoon**.
 
 ---
 

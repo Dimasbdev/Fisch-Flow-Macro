@@ -41,7 +41,11 @@ class LiveBarWidget(QWidget):
         self.frame_width = config.BAR_WIDTH
         self.is_bellona = False
         self.is_fairy = False
+        self.is_stellarwave = False
         self.fairy_active = False
+        self.stellar_zodiac = False
+        self.stellar_lit = 0
+        self.stellar_sign = ""
         self.needle_x = None
         self.star_x = None
         self.star_y = None
@@ -68,6 +72,10 @@ class LiveBarWidget(QWidget):
 
         profile = get_rod_profile(self.special_rod)
         self.is_fairy = profile.is_fairy
+        self.is_stellarwave = profile.is_stellarwave
+        self.stellar_zodiac = bool(info.get("zodiac_active", False))
+        self.stellar_lit = int(info.get("lit_count", 0))
+        self.stellar_sign = str(info.get("target_sign", ""))
         self.fairy_active = info.get("fairy_active", False)
         self.needle_x = info.get("needle_x", None)
         self.star_x = info.get("star_x", None)
@@ -219,6 +227,14 @@ class LiveBarWidget(QWidget):
             mode_str = "INVERTED" if self.db_inverted else "Normal"
             painter.setPen(QColor("#f43f5e" if self.db_inverted else "#c4b5fd"))
             painter.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, f"Dreambreaker · {mode_str} · {prog_str}")
+        elif self.is_stellarwave and self.stellar_zodiac:
+            sign_txt = f" -> {self.stellar_sign}" if self.stellar_sign else ""
+            painter.setPen(QColor("#c4b5fd"))
+            painter.drawText(
+                QRectF(0, 0, w, h),
+                Qt.AlignCenter,
+                f"Stellarwave · Zodiac {self.stellar_lit}/12{sign_txt}",
+            )
 
 
 def build_stat_item(parent_layout, title: str, value: str, value_color: str = "#e6e6e6") -> QLabel:
@@ -441,6 +457,41 @@ def attach_rod_tuning_panels(owner, parent_layout):
     fairy_wrap.addStretch()
     stack.addWidget(owner.fairy_group)
 
+    # 5. Stellarwave Melody
+    owner.stellarwave_group = _make_box()
+    stellar_wrap = QVBoxLayout(owner.stellarwave_group)
+    stellar_wrap.setContentsMargins(2, 6, 2, 0)
+    stellar_wrap.setSpacing(6)
+
+    stellar_row = QHBoxLayout()
+    stellar_row.setSpacing(12)
+    owner.chk_stellar_click_signs = QCheckBox("Auto-Click Zodiac Signs")
+    owner.chk_stellar_click_signs.setChecked(getattr(config, "STELLARWAVE_CLICK_SIGNS", True))
+    owner.chk_stellar_click_signs.setToolTip("Automatically click the 12 overhead Zodiac signs during the Zodiac Wheel minigame")
+    owner.chk_stellar_click_signs.stateChanged.connect(owner.update_stellarwave_config)
+    stellar_row.addWidget(owner.chk_stellar_click_signs)
+
+    stellar_row.addStretch()
+    stellar_row.addWidget(QLabel("Stop Mult:"))
+    owner.spin_stellar_stopping = QDoubleSpinBox()
+    owner.spin_stellar_stopping.setRange(1.0, 10.0)
+    owner.spin_stellar_stopping.setSingleStep(0.2)
+    owner.spin_stellar_stopping.setMaximumWidth(68)
+    owner.spin_stellar_stopping.setValue(getattr(config, "STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER", 3.0))
+    owner.spin_stellar_stopping.valueChanged.connect(owner.update_stellarwave_config)
+    stellar_row.addWidget(owner.spin_stellar_stopping)
+    stellar_wrap.addLayout(stellar_row)
+
+    lbl_stellar_info = QLabel(
+        "<span style='color:#8a8a8a; font-size:11px;'>"
+        "Tracks the icy needle &amp; orange note head, and clicks the 12 Zodiac signs in chronological order during Zodiac Wheel."
+        "</span>"
+    )
+    lbl_stellar_info.setWordWrap(True)
+    stellar_wrap.addWidget(lbl_stellar_info)
+    stellar_wrap.addStretch()
+    stack.addWidget(owner.stellarwave_group)
+
     owner.rod_tuning_slot = stack
     parent_layout.addWidget(stack)
 
@@ -449,5 +500,6 @@ def attach_rod_tuning_panels(owner, parent_layout):
         "Astraeus Serenade": owner.astraeus_group,
         "Bellona's Waraxe": owner.bellona_group,
         "Black Fairy": owner.fairy_group,
+        "Stellarwave Melody": owner.stellarwave_group,
     }
     stack.setCurrentWidget(rod_page_map.get(resolve_rod_name(owner.worker.special_rod), owner.rod_tuning_placeholder))

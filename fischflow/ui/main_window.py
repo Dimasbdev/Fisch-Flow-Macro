@@ -45,6 +45,7 @@ from fischflow.core.controller import (
     BellonaController,
     FairyController,
     ReelController,
+    StellarwaveController,
     _FastKeyboardAdapter,
     _FastMouseAdapter,
     format_fairy_key,
@@ -103,6 +104,7 @@ class BotWorker(QThread):
         self.reel_ctrl = ReelController()
         self.mouse_ctrl = _FastMouseAdapter()
         self.bellona_ctrl = BellonaController(mouse_controller=self.mouse_ctrl)
+        self.stellar_ctrl = StellarwaveController(mouse_controller=self.mouse_ctrl)
         self.kb_ctrl = _FastKeyboardAdapter()
         self.fairy_ctrl = FairyController(
             keyboard_controller=self.kb_ctrl,
@@ -655,6 +657,7 @@ class MainWindow(QMainWindow):
                 "Astraeus Serenade": self.astraeus_group,
                 "Bellona's Waraxe": self.bellona_group,
                 "Black Fairy": self.fairy_group,
+                "Stellarwave Melody": self.stellarwave_group,
             }
             self.rod_tuning_slot.setCurrentWidget(rod_page_map.get(rod_text, self.rod_tuning_placeholder))
 
@@ -745,6 +748,12 @@ class MainWindow(QMainWindow):
         parsed = parse_fairy_key(raw_text)
         key_str = parsed[1] if parsed is not None else getattr(config, "FAIRY_KEY", "shift")
         self._apply_fairy_key_state(key_str, val)
+
+    def update_stellarwave_config(self):
+        if hasattr(self, "chk_stellar_click_signs"):
+            config.STELLARWAVE_CLICK_SIGNS = self.chk_stellar_click_signs.isChecked()
+        if hasattr(self, "spin_stellar_stopping"):
+            config.STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER = self.spin_stellar_stopping.value()
 
     def on_fairy_key_text_changed(self, text):
         if not hasattr(self, "combo_fairy_key"):
@@ -951,6 +960,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "chk_safety_auto_retry"):
             config.SAFETY_AUTO_RETRY = self.chk_safety_auto_retry.isChecked()
             self._sync_safety_retry_widgets()
+        self.update_stellarwave_config()
 
     def save_user_settings(self):
         self.update_config_settings()
@@ -991,6 +1001,8 @@ class MainWindow(QMainWindow):
             self.spin_ast_fish_tol,
             self.spin_fairy_key_ms,
             self.combo_fairy_key,
+            self.chk_stellar_click_signs,
+            self.spin_stellar_stopping,
             self.combo_rod,
         ]
         for w in widgets_to_sync:
@@ -1026,6 +1038,8 @@ class MainWindow(QMainWindow):
 
             self.spin_fairy_key_ms.setValue(config.FAIRY_KEY_MS)
             self._set_fairy_combo_text(format_fairy_key(config.FAIRY_KEY))
+            self.chk_stellar_click_signs.setChecked(config.STELLARWAVE_CLICK_SIGNS)
+            self.spin_stellar_stopping.setValue(config.STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER)
             self.combo_rod.setCurrentIndex(0)
         finally:
             for w in widgets_to_sync:
@@ -1033,6 +1047,7 @@ class MainWindow(QMainWindow):
 
         self.update_astraeus_config()
         self.update_fairy_config()
+        self.update_stellarwave_config()
         self._sync_hotkey_labels()
         if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) != bool(config.ALWAYS_ON_TOP):
             self.toggle_always_on_top(Qt.Checked if config.ALWAYS_ON_TOP else Qt.Unchecked)

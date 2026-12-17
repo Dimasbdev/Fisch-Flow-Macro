@@ -539,6 +539,7 @@ class FishingEngine:
         canonical_rod = resolve_rod_name(self.host.special_rod)
         is_bellona = (canonical_rod == "Bellona's Waraxe")
         is_fairy = (canonical_rod == "Black Fairy")
+        is_stellar = (canonical_rod == "Stellarwave Melody")
 
         if is_bellona:
             self.host.bellona_ctrl.reset()
@@ -546,6 +547,8 @@ class FishingEngine:
             minigame_lost = 0
         if is_fairy:
             self.host.fairy_ctrl.reset()
+        if is_stellar and getattr(self.host, "stellar_ctrl", None) is not None:
+            self.host.stellar_ctrl.reset()
 
         bar_lost_time = None
         no_bar_time = None
@@ -650,6 +653,18 @@ class FishingEngine:
                     target = info.get("fish_x", -1)
 
                 if info["bar_found"] and target >= 0:
+                    if is_stellar and getattr(self.host, "stellar_ctrl", None) is not None:
+                        clicked_sign = self.host.stellar_ctrl.update(
+                            info,
+                            reel_ctrl=self.host.reel_ctrl,
+                            vision_state=getattr(self.host.vision, "stellarwave_state", None),
+                        )
+                        if clicked_sign:
+                            self._on_log(
+                                f"[!] Stellarwave: Clicked Zodiac '{clicked_sign}' "
+                                f"({int(info.get('lit_count', 0)) + 1}/12)"
+                            )
+                            continue
                     self.host.reel_ctrl.update(
                         info["bar_center"],
                         target,
