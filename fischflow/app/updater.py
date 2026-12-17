@@ -214,12 +214,17 @@ def build_windows_replace_script(
     target_exe_path: str,
     pid: int,
     log_path: Optional[str] = None,
+    include_path_vars: bool = True,
 ) -> str:
     """
     Build the Windows batch script that waits for `pid` + bootloader cleanup,
     renames the running `.exe` aside (`*.old`) so the target path unlocks cleanly,
     moves `.new` into place (waiting for antivirus/Defender scans up to 30s),
     and relaunches inside the application folder.
+
+    When `include_path_vars` is False, the script stays pure 7-bit ASCII and reads
+    all path variables from the UTF-16 CreateProcessW environment block, avoiding
+    cmd.exe OEM codepage corruption (mojibake) on emoji or non-ASCII folder names.
     """
     target = _resolve_windows_path(target_exe_path)
     use_nt = (len(target) >= 2 and target[1] == ":") or target.startswith("\\\\")
@@ -230,15 +235,27 @@ def build_windows_replace_script(
     old_full = p_mod.join(target_dir, target_old_name)
     new_bin = _resolve_windows_path(new_exe_path)
     upd_log = _resolve_windows_path(log_path or p_mod.join(tempfile.gettempdir(), "fischflow_update.log"))
+
+    if include_path_vars:
+        env_block = (
+            f'set "TARGET={target}"\r\n'
+            f'set "TARGETDIR={target_dir}"\r\n'
+            f'set "TARGETNAME={target_name}"\r\n'
+            f'set "TARGETOLDNAME={target_old_name}"\r\n'
+            f'set "NEWFILE={new_bin}"\r\n'
+            f'set "OLDFILE={old_full}"\r\n'
+            f'set "UPDLOG={upd_log}"\r\n'
+        )
+        ren_old_stmt = f'    if exist "%TARGET%" ren "%TARGET%" "{target_old_name}" >> "%UPDLOG%" 2>&1\r\n'
+    else:
+        env_block = ""
+        ren_old_stmt = '    if exist "%TARGET%" ren "%TARGET%" "%TARGETOLDNAME%" >> "%UPDLOG%" 2>&1\r\n'
+
     return (
         "@echo off\r\n"
+        "chcp 65001 >NUL\r\n"
         "setlocal\r\n"
-        f'set "TARGET={target}"\r\n'
-        f'set "TARGETDIR={target_dir}"\r\n'
-        f'set "TARGETNAME={target_name}"\r\n'
-        f'set "NEWFILE={new_bin}"\r\n'
-        f'set "OLDFILE={old_full}"\r\n'
-        f'set "UPDLOG={upd_log}"\r\n'
+        f"{env_block}"
         'set "_MEIPASS2="\r\n'
         'echo [FischFlow Updater] Starting swap for "%TARGET%" > "%UPDLOG%" 2>&1\r\n'
         "for /L %%i in (1,1,20) do (\r\n"
@@ -250,7 +267,7 @@ def build_windows_replace_script(
         "ping -n 3 127.0.0.1 >NUL\r\n"
         'if exist "%OLDFILE%" del /F /Q "%OLDFILE%" >NUL 2>&1\r\n'
         "for /L %%r in (1,1,30) do (\r\n"
-        f'    if exist "%TARGET%" ren "%TARGET%" "{target_old_name}" >> "%UPDLOG%" 2>&1\r\n'
+        f"{ren_old_stmt}"
         '    if not exist "%TARGET%" (\r\n'
         '        move /Y "%NEWFILE%" "%TARGET%" >> "%UPDLOG%" 2>&1\r\n'
         "        if not errorlevel 1 goto launch\r\n"
@@ -273,14 +290,40 @@ def launch_windows_self_replace(
     pid: Optional[int] = None,
 ) -> str:
     """Write and spawn a hidden helper batch script to replace the running `.exe` and restart it."""
-    target = os.path.abspath(target_exe_path or sys.executable)
+    target = _resolve_windows_path(target_exe_path or os.path.abspath(sys.executable))
+    use_nt = (len(target) >= 2 and target[1] == ":") or target.startswith("\\\\")
+    p_mod = ntpath if use_nt else os.path
+    target_dir = p_mod.dirname(target)
+    target_name = p_mod.basename(target)
+    target_old_name = f"{target_name}.old"
+    old_full = p_mod.join(target_dir, target_old_name)
+    new_bin = _resolve_windows_path(new_exe_path)
     cur_pid = int(os.getpid() if pid is None else pid)
     temp_dir = tempfile.gettempdir()
-    log_path = os.path.join(temp_dir, "fischflow_update.log")
-    script_text = build_windows_replace_script(new_exe_path, target, cur_pid, log_path=log_path)
+    log_path = _resolve_windows_path(p_mod.join(temp_dir, "fischflow_update.log"))
+
+    # Pass all paths in the UTF-16 CreateProcessW environment block and emit a pure-ASCII
+    # batch script so cmd.exe never corrupts emoji or Unicode folder names (e.g. CP437 mojibake).
+    script_text = build_windows_replace_script(
+        new_bin,
+        target,
+        cur_pid,
+        log_path=log_path,
+        include_path_vars=False,
+    )
+    proc_env = build_clean_subprocess_env()
+    proc_env.update({
+        "TARGET": target,
+        "TARGETDIR": target_dir,
+        "TARGETNAME": target_name,
+        "TARGETOLDNAME": target_old_name,
+        "NEWFILE": new_bin,
+        "OLDFILE": old_full,
+        "UPDLOG": log_path,
+    })
 
     bat_path = os.path.join(temp_dir, f"fischflow_update_{cur_pid}.bat")
-    with open(bat_path, "w", encoding="utf-8", newline="") as f:
+    with open(bat_path, "w", encoding="ascii", errors="strict", newline="") as f:
         f.write(script_text)
 
     # Use CREATE_NO_WINDOW alone (combining with DETACHED_PROCESS is invalid in Win32)
@@ -290,7 +333,7 @@ def launch_windows_self_replace(
     subprocess.Popen(
         [comspec, "/c", bat_path],
         cwd=temp_dir,
-        env=build_clean_subprocess_env(),
+        env=proc_env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

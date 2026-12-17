@@ -73,8 +73,8 @@ jobs:
             throw "Unexpected fischflow_crash.log generated"
           }
 
-          # Real end-to-end test of PyInstaller --onefile self-replace + relaunch on Windows
-          $updDir = Join-Path $env:RUNNER_TEMP "ff_self_update_test"
+          # Real end-to-end test of PyInstaller --onefile self-replace + relaunch on Windows (including emoji folder path)
+          $updDir = Join-Path $env:RUNNER_TEMP ("ff_self_update_" + [char]::ConvertFromUtf32(0x1FABC))
           New-Item -ItemType Directory -Force -Path $updDir | Out-Null
           $targetExe = Join-Path $updDir "FischFlow.exe"
           $newExe = Join-Path $updDir "FischFlow.exe.new"

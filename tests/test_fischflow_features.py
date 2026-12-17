@@ -910,6 +910,7 @@ class TestAutoUpdater(unittest.TestCase):
             log_path=r"C:\Temp\fischflow_update.log",
         )
         self.assertIn("PID eq 4321", script)
+        self.assertIn("chcp 65001 >NUL", script)
         self.assertIn('set "_MEIPASS2="', script)
         self.assertIn("ping -n 2 127.0.0.1", script)
         self.assertIn('ren "%TARGET%" "FischFlow.exe.old"', script)
@@ -920,21 +921,30 @@ class TestAutoUpdater(unittest.TestCase):
 
         import subprocess
 
+        emoji_target = "C:\\Users\\Hype\\Documents\\Fisch Tools\U0001fabc\\FischFlow.exe"
+        emoji_new = "C:\\Users\\Hype\\Documents\\Fisch Tools\U0001fabc\\FischFlow.exe.new"
         with tempfile.TemporaryDirectory() as tmpdir, patch("subprocess.Popen") as popen_mock, patch(
             "tempfile.gettempdir", return_value=tmpdir
         ):
             bat = updater.launch_windows_self_replace(
-                os.path.join(tmpdir, "FischFlow.exe.new"),
-                target_exe_path=os.path.join(tmpdir, "FischFlow.exe"),
+                emoji_new,
+                target_exe_path=emoji_target,
                 pid=9999,
             )
             self.assertTrue(os.path.exists(bat))
+            with open(bat, "rb") as bf:
+                bat_text = bf.read().decode("ascii")
+            self.assertIn("chcp 65001 >NUL", bat_text)
+            self.assertIn('ren "%TARGET%" "%TARGETOLDNAME%"', bat_text)
             popen_mock.assert_called_once()
             kwargs = popen_mock.call_args.kwargs
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
             self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
             self.assertEqual(kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+            self.assertEqual(kwargs["env"]["TARGET"], emoji_target)
+            self.assertEqual(kwargs["env"]["NEWFILE"], emoji_new)
+            self.assertEqual(kwargs["env"]["TARGETOLDNAME"], "FischFlow.exe.old")
 
     def test_clean_subprocess_env_and_stale_update_cleanup(self):
         clean = updater.build_clean_subprocess_env({
