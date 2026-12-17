@@ -176,7 +176,25 @@ class BotWorker(QThread):
         return self.engine.minigame_loop()
 
     def run(self):
-        self.engine.run_loop()
+        while not self.stop_requested:
+            try:
+                self.engine.run_loop()
+                break
+            except Exception as exc:
+                try:
+                    self.engine.release_all_inputs()
+                except Exception:
+                    pass
+                try:
+                    from fischflow.app.cli import write_crash_log
+                    write_crash_log(exc)
+                except Exception:
+                    pass
+                self.running = False
+                self.sig_status.emit("PAUSED", "#f59e0b")
+                self.sig_state.emit("Paused (Error)")
+                self.sig_log.emit(f"[!] Worker recovered from error ({type(exc).__name__}: {exc}). Details saved to fischflow_crash.log.")
+                time.sleep(0.5)
 
 
 class MainWindow(QMainWindow):
@@ -213,6 +231,9 @@ class MainWindow(QMainWindow):
         self._persist_settings = bool(persist_settings)
         self._last_f5_t = 0.0
         self._binding_target = None
+        self._hotkey_suppress_until = 0.0
+        self._suppress_bind_key = None
+        self._suppress_bind_until = 0.0
         self._update_info = None
         self._manual_update_check = False
         self._update_check_thread = None
@@ -248,7 +269,7 @@ class MainWindow(QMainWindow):
         self.overlay_manager.set_special_rod(self.worker.special_rod)
 
         self.sig_hotkey_toggle.connect(self._on_hotkey_toggle, Qt.QueuedConnection)
-        self.sig_hotkey_exit.connect(self.close, Qt.QueuedConnection)
+        self.sig_hotkey_exit.connect(self._on_hotkey_exit, Qt.QueuedConnection)
 
         self.init_ui()
         self.init_global_hotkeys()
@@ -827,7 +848,13 @@ class MainWindow(QMainWindow):
             return getattr(self, "btn_bind_exit_hotkey", None), f"Change ({self._hotkey_labels()[1]})"
         return None, ""
 
-    def _stop_key_capture(self):
+    def _stop_key_capture(self, suppress_sec=0.0, captured_key=None):
+        now = time.monotonic()
+        if suppress_sec > 0.0:
+            self._hotkey_suppress_until = max(getattr(self, "_hotkey_suppress_until", 0.0), now + float(suppress_sec))
+        if captured_key:
+            self._suppress_bind_key = captured_key
+            self._suppress_bind_until = max(getattr(self, "_suppress_bind_until", 0.0), now + 2.0)
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
@@ -872,12 +899,15 @@ class MainWindow(QMainWindow):
                 event.accept()
                 return True
             if et == QEvent.KeyPress:
+                if hasattr(event, "isAutoRepeat") and event.isAutoRepeat():
+                    return True
                 if event.key() == Qt.Key_Escape:
-                    self._stop_key_capture()
+                    self._stop_key_capture(suppress_sec=0.35)
                     return True
                 mapped = self.qt_key_event_to_name(event)
                 if mapped:
-                    self._stop_key_capture()
+                    # Suppress global hook before clearing _binding_target so Windows pynput races/repeats cannot fire immediately
+                    self._stop_key_capture(suppress_sec=0.65, captured_key=mapped)
                     if active_target == "fairy":
                         label = format_fairy_key(mapped)
                         self._set_fairy_combo_text(label)
@@ -896,6 +926,8 @@ class MainWindow(QMainWindow):
                             config.HOTKEY_START_PAUSE = lbl
                             self._sync_hotkey_labels()
                             self.append_log(f"[*] Start / Pause hotkey set to: {lbl}")
+                            if lbl == "F4":
+                                self.append_log("[!] Tip: Don't hold Alt when pressing F4 while FischFlow is focused (Alt+F4 closes Windows apps).")
                     elif active_target == "exit":
                         s_canon = normalize_fairy_key(getattr(config, "HOTKEY_START_PAUSE", "F5"), "f5")
                         if mapped == s_canon:
@@ -1175,21 +1207,47 @@ class MainWindow(QMainWindow):
         self._last_f5_t = now
         self.worker.request_toggle()
 
-    def init_global_hotkeys(self):
-        def on_press(key):
-            try:
-                if self._binding_target is not None:
-                    return
-                if key_matches_binding(key, getattr(config, "HOTKEY_START_PAUSE", "F5")):
-                    self.sig_hotkey_toggle.emit()
-                elif key_matches_binding(key, getattr(config, "HOTKEY_EXIT", "F6")):
-                    self.sig_hotkey_exit.emit()
-            except Exception:
-                pass
+    def _on_hotkey_exit(self):
+        if self._binding_target is not None or time.monotonic() < getattr(self, "_hotkey_suppress_until", 0.0):
+            return
+        _, exit_lbl = self._hotkey_labels()
+        self.append_log(f"[!] Exit hotkey ({exit_lbl}) triggered — closing FischFlow...")
+        self.close()
 
+    def _handle_global_key_press(self, key):
+        try:
+            if self._binding_target is not None:
+                return
+            now = time.monotonic()
+            if now < getattr(self, "_hotkey_suppress_until", 0.0):
+                return
+            suppress_key = getattr(self, "_suppress_bind_key", None)
+            if suppress_key is not None and now < getattr(self, "_suppress_bind_until", 0.0):
+                if key_matches_binding(key, suppress_key):
+                    return
+            if key_matches_binding(key, getattr(config, "HOTKEY_START_PAUSE", "F5")):
+                self.sig_hotkey_toggle.emit()
+            elif key_matches_binding(key, getattr(config, "HOTKEY_EXIT", "F6")):
+                self.sig_hotkey_exit.emit()
+        except Exception:
+            pass
+
+    def _handle_global_key_release(self, key):
+        try:
+            suppress_key = getattr(self, "_suppress_bind_key", None)
+            if suppress_key is not None and key_matches_binding(key, suppress_key):
+                self._suppress_bind_key = None
+                self._suppress_bind_until = 0.0
+        except Exception:
+            pass
+
+    def init_global_hotkeys(self):
         self.listener = None
         try:
-            self.listener = keyboard.Listener(on_press=on_press)
+            self.listener = keyboard.Listener(
+                on_press=self._handle_global_key_press,
+                on_release=self._handle_global_key_release,
+            )
             self.listener.start()
         except Exception as exc:
             self.append_log(f"[!] Global hotkey listener unavailable: {exc}")

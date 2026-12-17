@@ -296,7 +296,10 @@ class GameVision:
             mon = getattr(config, "MONITOR_BAR_STANDARD", self.monitor)
         else:
             mon = self.monitor
-        raw = self.sct.grab(mon)
+        try:
+            raw = self.sct.grab(mon)
+        except Exception:
+            return None
         return self._raw_to_rgb(raw)
 
     def grab_fairy_frame(self):
@@ -306,7 +309,10 @@ class GameVision:
             mon = getattr(config, "get_fairy_monitor", lambda: None)()
         if mon is None:
             return None
-        raw = self.sct.grab(mon)
+        try:
+            raw = self.sct.grab(mon)
+        except Exception:
+            return None
         return self._raw_to_rgb(raw)
 
     def grab_fairy_combined(self):
@@ -320,7 +326,10 @@ class GameVision:
         if mon_comb is None or mon_fairy is None:
             return self.grab_frame(special_rod="Black Fairy"), self.grab_fairy_frame()
 
-        raw = self.sct.grab(mon_comb)
+        try:
+            raw = self.sct.grab(mon_comb)
+        except Exception:
+            return None, None
         comb_rgb = self._raw_to_rgb(raw)
         comb_top = mon_comb["top"]
         comb_h = comb_rgb.shape[0]

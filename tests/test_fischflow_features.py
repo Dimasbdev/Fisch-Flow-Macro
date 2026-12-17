@@ -1129,6 +1129,34 @@ class TestAutoUpdater(unittest.TestCase):
                     self.assertFalse(ret)
             finally:
                 cli.vision.close()
+
+            # Rebind Start->F4 and Exit->F5: immediate global hook event / repeat right after bind must NOT close app
+            win.toggle_key_capture("start_pause")
+            self.assertTrue(win.eventFilter(win.btn_bind_start_hotkey, QKeyEvent(QEvent.KeyPress, Qt.Key_F4, Qt.NoModifier)))
+            self.assertEqual(config.HOTKEY_START_PAUSE, "F4")
+            win.toggle_key_capture("exit")
+            self.assertTrue(win.eventFilter(win.btn_bind_exit_hotkey, QKeyEvent(QEvent.KeyPress, Qt.Key_F5, Qt.NoModifier)))
+            self.assertEqual(config.HOTKEY_EXIT, "F5")
+
+            exit_emitted = []
+            win.sig_hotkey_exit.connect(lambda: exit_emitted.append(True))
+            win._handle_global_key_press(pk.Key.f5)
+            QApplication.processEvents()
+            self.assertEqual(exit_emitted, [], "Post-bind race/repeat on F5 must not trigger immediate Exit")
+
+            # Auto-repeat KeyPress while capturing stays ignored
+            win.toggle_key_capture("exit")
+            ev_rep = QKeyEvent(QEvent.KeyPress, Qt.Key_F9, Qt.NoModifier, "", True)
+            self.assertTrue(win.eventFilter(win.btn_bind_exit_hotkey, ev_rep))
+            self.assertEqual(config.HOTKEY_EXIT, "F5")
+            win._stop_key_capture()
+
+            # After key release + suppression cooldown expires, pressing Exit (F5) fires cleanly
+            win._handle_global_key_release(pk.Key.f5)
+            win._hotkey_suppress_until = 0.0
+            win._handle_global_key_press(pk.Key.f5)
+            QApplication.processEvents()
+            self.assertEqual(len(exit_emitted), 1)
         finally:
             win.close()
             app.processEvents()

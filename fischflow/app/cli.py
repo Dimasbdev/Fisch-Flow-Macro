@@ -243,7 +243,28 @@ def write_crash_log(exc: BaseException, log_dir: str = None) -> str:
     return log_path
 
 
+def _install_frozen_crash_hooks():
+    """Record unhandled Qt/thread tracebacks into fischflow_crash.log when running without a console."""
+    if not getattr(sys, "frozen", False):
+        return
+
+    def _excepthook(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            return
+        try:
+            err = exc_value if isinstance(exc_value, BaseException) else exc_type(exc_value)
+            err.__traceback__ = exc_tb
+            write_crash_log(err)
+        except Exception:
+            pass
+
+    sys.excepthook = _excepthook
+    if hasattr(threading, "excepthook"):
+        threading.excepthook = lambda args: _excepthook(args.exc_type, args.exc_value, args.exc_traceback)
+
+
 def entry_point():
+    _install_frozen_crash_hooks()
     try:
         enable_windows_dpi_awareness()
         if "--check" in sys.argv or "--diag" in sys.argv:
