@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QStackedWidget,
     QStyle,
     QSystemTrayIcon,
     QTextEdit,
@@ -31,7 +32,9 @@ from PyQt5.QtWidgets import (
 
 from fischflow import __version__
 from fischflow.app import settings as settings_manager
+from fischflow.app.appraiser import AutoAppraiseEngine
 from fischflow.app.engine import FishingEngine
+from fischflow.app.shake import AutoShakeEngine
 from fischflow.app.updater import (
     GITHUB_RELEASES_URL,
     can_self_update_exe,
@@ -56,6 +59,16 @@ from fischflow.core.controller import (
 )
 from fischflow.core.rods import list_rod_profiles, resolve_rod_name
 from fischflow.platform import enable_windows_dpi_awareness, get_os_label
+from fischflow.ui.appraise_panel import (
+    build_appraise_panel,
+    on_appraise_config_changed,
+    sync_appraise_widgets_from_config,
+)
+from fischflow.ui.shake_panel import (
+    build_shake_panel,
+    on_shake_config_changed,
+    sync_shake_widgets_from_config,
+)
 from fischflow.ui.overlay import ScreenOverlayManager
 from fischflow.ui.styles import build_main_stylesheet
 from fischflow.ui.widgets import LiveBarWidget, attach_rod_tuning_panels, build_stat_item
@@ -96,6 +109,8 @@ class BotWorker(QThread):
     sig_log = pyqtSignal(str)
     sig_vision = pyqtSignal(dict)
     sig_display = pyqtSignal(dict)
+    sig_appraise_progress = pyqtSignal(dict)
+    sig_shake_progress = pyqtSignal(dict)
 
     def __init__(self):
         super().__init__()
@@ -115,6 +130,8 @@ class BotWorker(QThread):
         self.running = False
         self.stop_requested = False
         self.state = "Idle / Paused"
+        raw_mode = str(getattr(config, "APP_MODE", "fishing")).lower()
+        self.app_mode = raw_mode if raw_mode in ("fishing", "appraise", "shake") else "fishing"
         self.cycle_count = 0
         self.catch_count = 0
         self.fail_count = 0
@@ -130,6 +147,40 @@ class BotWorker(QThread):
             on_vision=lambda info: self.sig_vision.emit(info),
             on_display=lambda env: self.sig_display.emit(env),
         )
+        self.appraise_engine = AutoAppraiseEngine(
+            self,
+            on_status=lambda s, c: self.sig_status.emit(s, c),
+            on_state=self.set_state,
+            on_log=lambda m: self.sig_log.emit(m),
+            on_display=lambda env: self.sig_display.emit(env),
+            on_progress=lambda p: self.sig_appraise_progress.emit(p),
+        )
+        self.shake_engine = AutoShakeEngine(
+            self,
+            on_status=lambda s, c: self.sig_status.emit(s, c),
+            on_state=self.set_state,
+            on_log=lambda m: self.sig_log.emit(m),
+            on_progress=lambda p: self.sig_shake_progress.emit(p),
+        )
+
+    def active_engine(self):
+        if self.app_mode == "appraise":
+            return self.appraise_engine
+        if self.app_mode == "shake":
+            return self.shake_engine
+        return self.engine
+
+    def set_app_mode(self, mode: str) -> bool:
+        raw = str(mode).lower()
+        target = raw if raw in ("fishing", "appraise", "shake") else "fishing"
+        if self.running:
+            return False
+        self.app_mode = target
+        config.APP_MODE = target
+        self.engine._wake_event.set()
+        self.appraise_engine._wake_event.set()
+        self.shake_engine._wake_event.set()
+        return True
 
     def set_state(self, state_text):
         self.state = state_text
@@ -146,19 +197,21 @@ class BotWorker(QThread):
         return self.engine.check_display_environment()
 
     def toggle_run(self):
-        self.engine.toggle_run()
+        self.active_engine().toggle_run()
 
     def request_toggle(self):
-        self.engine.request_toggle()
+        self.active_engine().request_toggle()
 
     def start_macro(self):
-        self.engine.start_macro()
+        self.active_engine().start_macro()
 
     def pause_macro(self):
-        self.engine.pause_macro()
+        self.active_engine().pause_macro()
 
     def stop_macro(self):
         self.engine.stop_macro()
+        self.appraise_engine.stop_macro()
+        self.shake_engine.stop_macro()
 
     def initial_equip_rod(self):
         self.engine.initial_equip_rod()
@@ -178,8 +231,7 @@ class BotWorker(QThread):
     def run(self):
         while not self.stop_requested:
             try:
-                self.engine.run_loop()
-                break
+                self.active_engine().run_loop()
             except Exception as exc:
                 try:
                     self.engine.release_all_inputs()
@@ -260,6 +312,8 @@ class MainWindow(QMainWindow):
         self.worker.sig_log.connect(self.append_log)
         self.worker.sig_vision.connect(self.update_vision)
         self.worker.sig_display.connect(self.update_display_badge)
+        self.worker.sig_appraise_progress.connect(self.update_appraise_progress)
+        self.worker.sig_shake_progress.connect(self.update_shake_progress)
 
         self.overlay_manager = ScreenOverlayManager()
         self.worker.sig_state.connect(self.overlay_manager.update_state)
@@ -307,6 +361,18 @@ class MainWindow(QMainWindow):
         self.btn_resync.clicked.connect(lambda: self.refresh_display_check(log_result=True))
         header.addWidget(self.btn_resync)
 
+        self.btn_mode_fishing = QPushButton("Fishing")
+        self.btn_mode_fishing.clicked.connect(lambda: self.set_app_mode("fishing"))
+        header.addWidget(self.btn_mode_fishing)
+
+        self.btn_mode_appraise = QPushButton("Auto Appraise")
+        self.btn_mode_appraise.clicked.connect(lambda: self.set_app_mode("appraise"))
+        header.addWidget(self.btn_mode_appraise)
+
+        self.btn_mode_shake = QPushButton("Auto Shake")
+        self.btn_mode_shake.clicked.connect(lambda: self.set_app_mode("shake"))
+        header.addWidget(self.btn_mode_shake)
+
         header.addStretch()
 
         self.chk_ontop = QCheckBox("Always on Top")
@@ -348,8 +414,8 @@ class MainWindow(QMainWindow):
         root.addWidget(self.update_banner)
 
         # ── 2. Live Monitor & KPI Row ────────────────────────────────────────
-        monitor_card = self._make_card()
-        m_lay = QVBoxLayout(monitor_card)
+        self.monitor_card = self._make_card()
+        m_lay = QVBoxLayout(self.monitor_card)
         m_lay.setContentsMargins(12, 10, 12, 10)
         m_lay.setSpacing(8)
 
@@ -376,13 +442,17 @@ class MainWindow(QMainWindow):
         stat_row.addStretch()
         m_lay.addLayout(stat_row)
 
-        root.addWidget(monitor_card)
+        root.addWidget(self.monitor_card)
 
         # ── 3. Main Two-Column Content ───────────────────────────────────────
         columns = QHBoxLayout()
         columns.setSpacing(10)
 
-        left_col = QVBoxLayout()
+        self.left_mode_stack = QStackedWidget()
+
+        fishing_page = QWidget()
+        left_col = QVBoxLayout(fishing_page)
+        left_col.setContentsMargins(0, 0, 0, 0)
         left_col.setSpacing(10)
 
         # 3a. Rod Profile & Tuning Card
@@ -525,7 +595,13 @@ class MainWindow(QMainWindow):
 
         left_col.addWidget(cfg_card)
         left_col.addStretch()
-        columns.addLayout(left_col, 11)
+
+        self.appraise_page = build_appraise_panel(self)
+        self.shake_page = build_shake_panel(self)
+        self.left_mode_stack.addWidget(fishing_page)
+        self.left_mode_stack.addWidget(self.appraise_page)
+        self.left_mode_stack.addWidget(self.shake_page)
+        columns.addWidget(self.left_mode_stack, 11)
 
         right_col = QVBoxLayout()
         right_col.setSpacing(10)
@@ -551,11 +627,12 @@ class MainWindow(QMainWindow):
         pre_lay.setContentsMargins(12, 9, 12, 9)
         pre_lay.setSpacing(4)
 
-        lbl_hold_reminder = QLabel(
+        self.lbl_hold_reminder = QLabel(
             "<span style='color:#e0a030; font-weight:700;'>!</span> "
             "<span style='color:#e6e6e6; font-size:11px;'><b>Hold / equip your fishing rod first</b> before starting.</span>"
         )
-        pre_lay.addWidget(lbl_hold_reminder)
+        self.lbl_hold_reminder.setWordWrap(True)
+        pre_lay.addWidget(self.lbl_hold_reminder)
 
         self.btn_checklist_toggle = QPushButton("▸ Setup checklist (camera, UI Nav \\, 100% scale)")
         self.btn_checklist_toggle.setObjectName("btn_accordion")
@@ -579,7 +656,6 @@ class MainWindow(QMainWindow):
         pre_lay.addWidget(self.btn_hotkey_toggle)
 
         self.hotkey_panel = QWidget()
-        self.hotkey_panel.setStyleSheet("background:transparent;")
         hk_lay = QVBoxLayout(self.hotkey_panel)
         hk_lay.setContentsMargins(0, 4, 0, 2)
         hk_lay.setSpacing(6)
@@ -652,6 +728,8 @@ class MainWindow(QMainWindow):
                 self.combo_rod.setCurrentIndex(i)
                 break
 
+        self.set_app_mode(getattr(config, "APP_MODE", "fishing"))
+
     def toggle_checklist_details(self):
         if not hasattr(self, "checklist_details"):
             return
@@ -671,6 +749,8 @@ class MainWindow(QMainWindow):
         rod_text = resolve_rod_name(self.combo_rod.currentText())
         self.worker.set_special_rod(rod_text)
         self.overlay_manager.set_special_rod(rod_text)
+        if hasattr(self, "lbl_shake_rod"):
+            self.lbl_shake_rod.setText(rod_text)
 
         if hasattr(self, "rod_tuning_slot"):
             rod_page_map = {
@@ -993,6 +1073,8 @@ class MainWindow(QMainWindow):
             config.SAFETY_AUTO_RETRY = self.chk_safety_auto_retry.isChecked()
             self._sync_safety_retry_widgets()
         self.update_stellarwave_config()
+        on_appraise_config_changed(self)
+        on_shake_config_changed(self)
 
     def save_user_settings(self):
         self.update_config_settings()
@@ -1080,6 +1162,9 @@ class MainWindow(QMainWindow):
         self.update_astraeus_config()
         self.update_fairy_config()
         self.update_stellarwave_config()
+        sync_appraise_widgets_from_config(self)
+        sync_shake_widgets_from_config(self)
+        self.set_app_mode(getattr(config, "APP_MODE", "fishing"))
         self._sync_hotkey_labels()
         if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) != bool(config.ALWAYS_ON_TOP):
             self.toggle_always_on_top(Qt.Checked if config.ALWAYS_ON_TOP else Qt.Unchecked)
@@ -1146,19 +1231,106 @@ class MainWindow(QMainWindow):
             self.btn_toggle.style().unpolish(self.btn_toggle)
             self.btn_toggle.style().polish(self.btn_toggle)
 
+    def set_app_mode(self, mode: str):
+        raw = str(mode).lower()
+        target = raw if raw in ("fishing", "appraise", "shake") else "fishing"
+        if getattr(self.worker, "running", False) and self.worker.app_mode != target:
+            self.append_log("[!] Pause first before switching modes.")
+            return
+        self.worker.set_app_mode(target)
+        is_fishing = (target == "fishing")
+        is_appraise = (target == "appraise")
+        is_shake = (target == "shake")
+
+        if hasattr(self, "monitor_card"):
+            self.monitor_card.setVisible(is_fishing)
+        if hasattr(self, "left_mode_stack"):
+            page_idx = 0 if is_fishing else (1 if is_appraise else 2)
+            self.left_mode_stack.setCurrentIndex(page_idx)
+
+        for btn, active in (
+            (getattr(self, "btn_mode_fishing", None), is_fishing),
+            (getattr(self, "btn_mode_appraise", None), is_appraise),
+            (getattr(self, "btn_mode_shake", None), is_shake),
+        ):
+            if btn is not None:
+                btn.setObjectName("btn_mode_active" if active else "btn_ghost")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+
+        if hasattr(self, "lbl_hold_reminder"):
+            if is_appraise:
+                self.lbl_hold_reminder.setText(
+                    "<span style='color:#e0a030; font-weight:700;'>!</span> "
+                    "<span style='color:#e6e6e6; font-size:11px;'><b>Hold your fish &amp; stand near Appraiser</b> (<code>[E] Talk</code>) before starting.</span>"
+                )
+            elif is_shake:
+                self.lbl_hold_reminder.setText(
+                    "<span style='color:#e0a030; font-weight:700;'>!</span> "
+                    "<span style='color:#e6e6e6; font-size:11px;'><b>Enable UI Navigation (<code>\\</code>) in Roblox</b> before casting &amp; pressing start.</span>"
+                )
+            else:
+                self.lbl_hold_reminder.setText(
+                    "<span style='color:#e0a030; font-weight:700;'>!</span> "
+                    "<span style='color:#e6e6e6; font-size:11px;'><b>Hold / equip your fishing rod first</b> before starting.</span>"
+                )
+        if hasattr(self, "btn_checklist_toggle"):
+            self.btn_checklist_toggle.setVisible(is_fishing)
+        if hasattr(self, "checklist_details") and not is_fishing:
+            self.checklist_details.setVisible(False)
+
+    def update_shake_progress(self, info: dict):
+        if not isinstance(info, dict):
+            return
+        if hasattr(self, "lbl_shake_bites"):
+            self.lbl_shake_bites.setText(str(info.get("bites", 0)))
+        if hasattr(self, "lbl_shake_presses"):
+            self.lbl_shake_presses.setText(str(info.get("presses", 0)))
+        if hasattr(self, "lbl_shake_status"):
+            st = info.get("status") or ""
+            if st:
+                self.lbl_shake_status.setText(st)
+
+    def update_appraise_progress(self, info: dict):
+        if not isinstance(info, dict):
+            return
+        if hasattr(self, "lbl_app_rolls"):
+            self.lbl_app_rolls.setText(str(info.get("rolls", 0)))
+        if hasattr(self, "lbl_app_spent"):
+            spent = int(info.get("spent", 0) or 0)
+            self.lbl_app_spent.setText(f"{spent:,} C$")
+        if hasattr(self, "lbl_app_next"):
+            nxt = info.get("next_cost")
+            self.lbl_app_next.setText(f"{int(nxt):,} C$" if nxt is not None else "--")
+        if hasattr(self, "lbl_appraise_last"):
+            last_s = info.get("last") or "--"
+            self.lbl_appraise_last.setText(last_s)
+
     def update_state_label(self, state_text):
         low = str(state_text).strip().lower()
         if low in ("", "idle", "idle / paused"):
             self.lbl_state.setText("")
+            if hasattr(self, "lbl_appraise_state"):
+                self.lbl_appraise_state.setText("")
+            if hasattr(self, "lbl_shake_state"):
+                self.lbl_shake_state.setText("")
             return
-        if "safety" in low or "lost" in low or "closed" in low or "equip" in low:
+        if "target hit" in low or "bite" in low:
+            col = "#3fb950"
+        elif "safety" in low or "lost" in low or "closed" in low or "equip" in low or "not found" in low or "select target" in low:
             col = "#e5534b"
-        elif "cooldown" in low or "unstick" in low:
+        elif "cooldown" in low or "unstick" in low or "budget" in low or "max rolls" in low:
             col = "#e0a030"
         else:
             col = "#8a8a8a"
         self.lbl_state.setStyleSheet(f"color:{col}; font-family:'Monospace'; font-size:11px;")
         self.lbl_state.setText(state_text)
+        if hasattr(self, "lbl_appraise_state"):
+            self.lbl_appraise_state.setStyleSheet(f"color:{col}; font-family:'Monospace'; font-size:11px;")
+            self.lbl_appraise_state.setText(state_text)
+        if hasattr(self, "lbl_shake_state"):
+            self.lbl_shake_state.setStyleSheet(f"color:{col}; font-family:'Monospace'; font-size:11px;")
+            self.lbl_shake_state.setText(state_text)
 
     def update_stats(self, cycles, catches, fails):
         self.lbl_cycles.setText(str(cycles))

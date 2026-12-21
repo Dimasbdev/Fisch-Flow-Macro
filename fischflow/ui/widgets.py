@@ -2,8 +2,10 @@
 Custom reusable PyQt5 widgets and rod-tuning sub-panels for FischFlow GUI.
 """
 
+import re
+
 from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF
+from PyQt5.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF, QValidator
 from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -235,6 +237,36 @@ class LiveBarWidget(QWidget):
                 Qt.AlignCenter,
                 f"Stellarwave · Zodiac {self.stellar_lit}/12{sign_txt}",
             )
+
+
+class GroupedSpinBox(QSpinBox):
+    """QSpinBox displaying thousands separators while accepting '.', ',', or plain digits."""
+
+    def validate(self, text: str, pos: int):
+        stripped = (text or "").strip()
+        special = self.specialValueText()
+        if not stripped or (special and stripped == special):
+            return (QValidator.Acceptable, text, pos)
+        if not re.fullmatch(r"[\d.,\s]+", stripped):
+            return (QValidator.Invalid, text, pos)
+        digits = re.sub(r"\D", "", stripped)
+        if not digits:
+            return (QValidator.Intermediate, text, pos)
+        val = int(digits)
+        if val > self.maximum():
+            return (QValidator.Invalid, text, pos)
+        if val < self.minimum():
+            return (QValidator.Intermediate, text, pos)
+        return (QValidator.Acceptable, text, pos)
+
+    def valueFromText(self, text: str) -> int:
+        digits = re.sub(r"\D", "", text or "")
+        if not digits:
+            return self.minimum()
+        return max(self.minimum(), min(self.maximum(), int(digits)))
+
+    def textFromValue(self, value: int) -> str:
+        return f"{int(value):,}"
 
 
 def build_stat_item(parent_layout, title: str, value: str, value_color: str = "#e6e6e6") -> QLabel:

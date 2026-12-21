@@ -78,6 +78,23 @@ _SETTING_SCHEMA = {
     # Stellarwave Melody
     "stellarwave_click_signs": ("STELLARWAVE_CLICK_SIGNS", bool, None, None),
     "stellarwave_stopping_distance_multiplier": ("STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
+    # Auto Appraise
+    "app_mode": ("APP_MODE", str, None, None),
+    "appraise_target_mutations": ("APPRAISE_TARGET_MUTATIONS", str, None, None),
+    "appraise_require_alpha": ("APPRAISE_REQUIRE_ALPHA", bool, None, None),
+    "appraise_require_shiny": ("APPRAISE_REQUIRE_SHINY", bool, None, None),
+    "appraise_require_sparkling": ("APPRAISE_REQUIRE_SPARKLING", bool, None, None),
+    "appraise_size_mode": ("APPRAISE_SIZE_MODE", str, None, None),
+    "appraise_min_weight_kg": ("APPRAISE_MIN_WEIGHT_KG", float, 0.0, 1000000.0),
+    "appraise_match_mode": ("APPRAISE_MATCH_MODE", str, None, None),
+    "appraise_max_rolls": ("APPRAISE_MAX_ROLLS", int, 0, 100000),
+    "appraise_max_budget": ("APPRAISE_MAX_BUDGET", int, 0, 1000000000),
+    "appraise_roll_delay": ("APPRAISE_ROLL_DELAY", float, 0.25, 5.0),
+    # Auto Shake
+    "shake_only_interval_ms": ("SHAKE_ONLY_INTERVAL_MS", int, 5, 500),
+    "shake_only_pause_on_bite": ("SHAKE_ONLY_PAUSE_ON_BITE", bool, None, None),
+    "shake_only_resume_delay": ("SHAKE_ONLY_RESUME_DELAY", float, 0.0, 10.0),
+    "shake_only_send_backslash": ("SHAKE_ONLY_SEND_BACKSLASH", bool, None, None),
 }
 
 # Capture clean defaults at import time before any user file is loaded
@@ -132,6 +149,13 @@ def apply_settings_dict(data: dict) -> dict:
             val = normalize_hotkey(val, default="F5")
         elif key == "hotkey_exit":
             val = normalize_hotkey(val, default="F6")
+        elif key == "app_mode":
+            val = "appraise" if val.lower() == "appraise" else "fishing"
+        elif key == "appraise_match_mode":
+            val = "all" if val.lower() == "all" else "any"
+        elif key == "appraise_size_mode":
+            if val not in ("Any", "Big or Giant", "Giant Only"):
+                val = "Any"
 
         setattr(config, attr, val)
         applied[key] = val

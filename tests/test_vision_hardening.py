@@ -154,6 +154,23 @@ class TestStandardRodHardening(unittest.TestCase):
         res = gv.detect_bar_and_fish(f_bait, special_rod="None")
         self.assertFalse(res["bar_found"], "Thin <=15px post-catch tooltip text must not be detected as bar")
 
+    def test_standard_rod_rejects_multiline_colored_bait_tooltip_over_black_water(self):
+        """Post-catch colorful bait tooltip lines over dark water must not keep warm standard bar locked active."""
+        gv = GameVision()
+        gv.standard_bar_widths = [440] * 6
+        gv.last_std_bar_l = 100
+        gv.last_std_bar_r = 540
+        gv._std_band = (0, 30)
+
+        f_tip = np.zeros((90, 762, 3), dtype=np.uint8)
+        # Simulated multi-line colored bait tooltip text with dark horizontal gaps
+        f_tip[22:28, 120:520] = (180, 120, 150)
+        f_tip[34:40, 160:470] = (200, 120, 60)
+        f_tip[46:52, 110:560] = (80, 150, 210)
+        for _ in range(7):
+            res = gv.detect_bar_and_fish(f_tip, special_rod="None")
+        self.assertFalse(res["active"], "Multi-line colored bait tooltip must not trap standard rod in REELING")
+
     def test_standard_rod_reacquires_brown_bar_after_blink(self):
         """If bar blinks >5 frames then reappears brown (heavy fish outside bar), vision must reacquire the brown bar."""
         gv = GameVision()

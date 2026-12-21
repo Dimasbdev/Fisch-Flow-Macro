@@ -49,7 +49,11 @@ def _detect_standard_bar(bar_frame, w, med_w=0, last_bar_l=None, last_bar_r=None
         prev_w = prev_e - prev_s + 1
         cur_w = e - s + 1
         span_matches_med = (med_w >= min_bar_w and abs(span - med_w) <= max(18, int(round(med_w * 0.22))))
-        if gap_len <= max_bridge_gap and span <= max_bar_w and (span_matches_med or (prev_w >= 6 and cur_w >= 6)):
+        edge_notch = (
+            gap_len <= max(14, int(round(w * 0.02)))
+            and ((prev_w >= 2 and cur_w >= 20) or (prev_w >= 20 and cur_w >= 2))
+        )
+        if gap_len <= max_bridge_gap and span <= max_bar_w and (span_matches_med or (prev_w >= 6 and cur_w >= 6) or edge_notch):
             bridged[-1][1] = e
         else:
             bridged.append([s, e])
@@ -139,6 +143,25 @@ def _detect_standard_fish(bar_frame, w, last_fish_x=-1, allow_arrow_fallback=Tru
     fx = _select_best_fish_run(col_fish, w, last_fish_x=last_fish_x, min_col_h=min_col_h, gap=2, max_run_w=max_fish_w)
     if fx >= 0:
         return True, fx
+
+    # Contrast-guarded fallback for tinted/shadowed/bloomed standard fish pills (e.g. underwater/sand/night)
+    if bar_mask_is_wide := (scan_h >= 10):
+        tol_wide = max(28, int(config.COLOR_FISH_TOLERANCE) + 13)
+        lf_w = np.clip(np.array(config.COLOR_FISH) - tol_wide, 0, 255)
+        uf_w = np.clip(np.array(config.COLOR_FISH) + tol_wide, 0, 255)
+        mask_wide = cv2.inRange(scan_frame, lf_w, uf_w)
+        # Keep only cool/slate pixels matching the standard fish marker (reject warm sand/rocks)
+        sr = scan_frame[:, :, 0].astype(np.int16)
+        sg = scan_frame[:, :, 1].astype(np.int16)
+        sb = scan_frame[:, :, 2].astype(np.int16)
+        spread = np.maximum(np.maximum(sr, sg), sb) - np.minimum(np.minimum(sr, sg), sb)
+        slate_ok = (spread <= 42) & (sb >= sr - 4)
+        mask_wide = np.where(slate_ok, mask_wide, 0).astype(np.uint8)
+        mask_wide = _contrast_filter_mask(scan_frame, mask_wide, min_diff=25)
+        col_wide = np.sum(mask_wide > 0, axis=0)
+        fx_w = _select_best_fish_run(col_wide, w, last_fish_x=last_fish_x, min_col_h=min_col_h, gap=2, max_run_w=max_fish_w)
+        if fx_w >= 0:
+            return True, fx_w
 
     if not allow_arrow_fallback:
         return False, -1

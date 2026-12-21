@@ -1080,10 +1080,27 @@ class GameVision:
                 alt_run, _ = _detect_ruinous_bar(
                     bar_frame, w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r, min_bar_w=20, include_white=False
                 )
+            if alt_run is None and bar_mask_fn is None:
+                def _dim_white_mask(bf):
+                    lb_d = np.clip(np.array(config.COLOR_BAR) - 58, 0, 255)
+                    ub_d = np.clip(np.array(config.COLOR_BAR) + 25, 0, 255)
+                    return _neutral_white_mask(bf, cv2.inRange(bf, lb_d, ub_d), 22)
+                alt_run, _ = _detect_standard_bar(
+                    bar_frame, w, med_w=med_w, last_bar_l=self.last_std_bar_l, last_bar_r=self.last_std_bar_r,
+                    min_bar_w=20, bar_mask_fn=_dim_white_mask,
+                )
             if alt_run is not None:
                 alt_w = alt_run[1] - alt_run[0] + 1
                 w_ok = (med_w < 20) or (abs(alt_w - med_w) <= max(40, int(med_w * 0.28)))
-                if w_ok and (best_run is None or (med_w >= 20 and alt_w >= med_w * 0.65)):
+                # Reject multi-line colored post-catch bait tooltip text over dark water
+                patch = bar_frame[:, alt_run[0]:alt_run[1] + 1]
+                solid_ok = False
+                if patch.size > 0 and patch.shape[0] >= 6:
+                    p_bright = np.max(patch, axis=2) > 40
+                    v_solid = float(np.mean(np.sum(p_bright, axis=0) >= patch.shape[0] * 0.60))
+                    dark_gap_rows = float(np.mean(np.mean(p_bright, axis=1) < 0.25))
+                    solid_ok = (v_solid >= 0.72) and (dark_gap_rows <= 0.15)
+                if w_ok and solid_ok and (best_run is None or (med_w >= 20 and alt_w >= med_w * 0.65)):
                     best_run = alt_run
                     if self._std_band is None and reacquired_dark_band is not None:
                         self._std_band = reacquired_dark_band
@@ -1139,7 +1156,7 @@ class GameVision:
                 else bar_frame
             )
             fish_found, fish_x = _detect_standard_fish(
-                fish_bar_frame, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False
+                fish_bar_frame, w, last_fish_x=self.last_fish_x, allow_arrow_fallback=False, require_contrast=True
             )
             if not fish_found or (self.last_fish_x >= 0 and abs(fish_x - self.last_fish_x) > max_fish_jump):
                 band_y0 = (bar_top_extra + self._std_band[0]) if (is_ext_crop and self._std_band is not None) else (bar_top_extra if h >= config_bar_h + bar_top_extra - 2 else 0)

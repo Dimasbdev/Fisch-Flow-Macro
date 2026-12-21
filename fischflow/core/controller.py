@@ -888,7 +888,7 @@ class StellarwaveController:
             return None
         win_h = int(getattr(config, "SCREEN_HEIGHT", 1080) or 1080)
         sb = min(win_h / 1440.0, float(getattr(config, "SCREEN_WIDTH", 1920) or 1920) / 2560.0)
-        pad = 12.0 * sb
+        pad = 2.0 * sb
         fx = float(info.get("fish_x", -1))
         bl = float(info.get("bar_left", -1))
         br = float(info.get("bar_right", -1))

@@ -188,6 +188,14 @@ class TestStellarwaveSupport(unittest.TestCase):
         self.assertGreater(res_z["click_screen_x"], config.STELLARWAVE_BAR_LEFT)
         self.assertLess(res_z["click_screen_x"], config.STELLARWAVE_BAR_RIGHT)
 
+        # Idle blue/white snow strip without pastel->pink->purple bar must NEVER report active=True
+        snow_frame = np.full((216, 1076, 3), (205, 220, 242), dtype=np.uint8)
+        snow_frame[10:25, 130:136] = (210, 225, 245)  # snow highlight matching needle RGB
+        gv_idle = GameVision(1920, 1080)
+        res_idle = gv_idle.detect_bar_and_fish(snow_frame, special_rod="Stellarwave Melody")
+        self.assertFalse(res_idle["bar_found"])
+        self.assertFalse(res_idle["active"])
+
     def test_real_stellarwave_screenshots_when_present(self):
         import cv2
 

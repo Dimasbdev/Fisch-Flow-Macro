@@ -4,12 +4,17 @@ PyInstaller specification for building the standalone Windows executable (FischF
 Run on Windows via: pyinstaller FischFlow.spec --noconfirm
 """
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 block_cipher = None
 
+rapidocr_datas, rapidocr_bins, rapidocr_hidden = collect_all("rapidocr_onnxruntime")
+ort_datas, ort_bins, ort_hidden = collect_all("onnxruntime")
+
 hidden_imports = (
     collect_submodules("fischflow")
+    + rapidocr_hidden
+    + ort_hidden
     + [
         "pynput.keyboard._win32",
         "pynput.mouse._win32",
@@ -20,19 +25,22 @@ hidden_imports = (
         "cv2",
         "numpy",
         "PyQt5.sip",
+        "shapely",
+        "pyclipper",
+        "yaml",
     ]
 )
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
-    binaries=[],
+    binaries=[] + rapidocr_bins + ort_bins,
     datas=[
         ("fischflow/ui/assets/check.png", "fischflow/ui/assets"),
         ("fischflow/ui/assets/check_dark.png", "fischflow/ui/assets"),
         ("fischflow/ui/assets/arrow_up.png", "fischflow/ui/assets"),
         ("fischflow/ui/assets/arrow_down.png", "fischflow/ui/assets"),
-    ],
+    ] + rapidocr_datas + ort_datas,
     hiddenimports=hidden_imports,
     hookspath=[],
     hooksconfig={},

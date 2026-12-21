@@ -307,19 +307,41 @@ def detect_stellarwave(frame_rgb, state=None):
     yb1 = max(yb0 + 2, min(h_in, int(round(0.892 * win_h - off_y))))
     roi_bar = frame_rgb[yb0:yb1, track_x0:track_x1].astype(np.int16)
     br, bg, bb = roi_bar[:, :, 0], roi_bar[:, :, 1], roi_bar[:, :, 2]
-    bar_fill = (bb >= 128) & (br >= 92) & (bg >= 80) & ((bb + br) >= 228)
+    chroma = np.maximum(np.maximum(br, bg), bb) - np.minimum(np.minimum(br, bg), bb)
+    # Require pastel chroma >= 22 and exclude super-bright white Zodiac click halos
+    is_flash_halo = (br >= 218) & (bg >= 205) & (bb >= 225) & ((bb - bg) <= 26)
+    bar_fill = (bb >= 128) & (br >= 92) & (bg >= 80) & ((bb + br) >= 228) & (chroma >= 22) & (~is_flash_halo)
     col_cov = np.mean(bar_fill, axis=0)
 
-    gap_bridge = max(12, int(round(48 * sb)))
-    raw_runs = find_row_runs(col_cov >= 0.45, gap=gap_bridge)
-    shifted_runs = [(r[0] + track_x0, r[1] + track_x0) for r in raw_runs]
+    # Bridge across the ~28px center piano icon without jumping dark gaps onto outer Zodiac glyphs
+    raw_runs = find_row_runs(col_cov >= 0.62, gap=4)
+    gap_bridge = max(14, int(round(40 * sb)))
+    max_bar_span = int(round(0.50 * win_w))
+    bridged_runs = []
+    for s, e in raw_runs:
+        if bridged_runs and (s - bridged_runs[-1][1] - 1) <= gap_bridge and (e - bridged_runs[-1][0] + 1) <= max_bar_span:
+            bridged_runs[-1][1] = e
+        else:
+            bridged_runs.append([s, e])
+
+    # Every genuine Stellarwave bar transitions cyan -> pink -> purple, rejecting solid blue snow/water
+    pink_mask = (br >= 165) & ((br - bg) >= 24) & (bb >= 150)
+    col_pink = np.mean(pink_mask, axis=0) >= 0.50
+    shifted_runs = []
+    for s, e in bridged_runs:
+        rw = e - s + 1
+        if rw >= max(60, int(round(0.08 * win_w))):
+            min_pink = max(8, min(24, int(round(rw * 0.14))))
+            if int(np.sum(col_pink[s : e + 1])) >= min_pink:
+                shifted_runs.append((s + track_x0, e + track_x0))
+
     best_bar = _select_best_bar_run(
         shifted_runs,
         w_in,
         last_bar_l=state.last_bar_l,
         last_bar_w=state.last_bar_w,
         min_w=max(60, int(round(0.08 * win_w))),
-        max_w=int(round(0.50 * win_w)),
+        max_w=max_bar_span,
     )
 
     if best_bar is not None:
@@ -391,11 +413,10 @@ def detect_stellarwave(frame_rgb, state=None):
     if fish_x < 0 and orange_x >= 0:
         fish_x = max(track_x0, orange_x - int(round(3 * sb)))
 
-    if fish_x >= 0:
+    if fish_x >= 0 and res["bar_found"]:
         res["fish_found"] = True
         res["fish_x"] = int(fish_x)
         res["target_x"] = int(fish_x)
-        res["active"] = True
         state.last_fish_x = int(fish_x)
         state.fish_lost_age = 0
     elif res["bar_found"] and state.last_fish_x >= 0 and state.fish_lost_age < 6:
@@ -404,7 +425,11 @@ def detect_stellarwave(frame_rgb, state=None):
         res["fish_x"] = state.last_fish_x
         res["target_x"] = state.last_fish_x
     else:
-        state.fish_lost_age += 1
+        if not res["bar_found"]:
+            state.last_fish_x = -1
+            state.fish_lost_age = 0
+        else:
+            state.fish_lost_age += 1
 
     # 3. Zodiac Wheel phase detection (dark screen + 12 stars above bar)
     dark_y = max(0, min(h_in - 1, bar_frame_top - max(6, int(round(12 * sb)))))
@@ -415,10 +440,10 @@ def detect_stellarwave(frame_rgb, state=None):
     zodiac_active = bool(stars_valid and is_dark and res["bar_found"])
 
     if zodiac_active:
-        if not state.zodiac_active or lit_count < state.lit_count:
+        if not state.zodiac_active or (lit_count == 0 and state.lit_count > 0) or (lit_count + 1 < state.lit_count):
             state.reset_zodiac_phase(now=now)
-        elif lit_count > state.lit_count:
-            pass
+        elif lit_count < state.lit_count:
+            lit_count = state.lit_count
         state.zodiac_active = True
         state.lit_count = lit_count
         res["zodiac_active"] = True
@@ -446,7 +471,7 @@ def detect_stellarwave(frame_rgb, state=None):
                 )
 
                 fg_mean = float(mask_16[known_16].mean()) if known_16.any() else 0.0
-                is_empty = fg_mean < 0.08
+                is_empty = fg_mean < 0.11
                 if not is_empty and state.slot_first_t[k] == 0.0:
                     state.slot_first_t[k] = now
 
@@ -466,7 +491,7 @@ def detect_stellarwave(frame_rgb, state=None):
             if slot_scores:
                 slot_scores.sort(reverse=True)
                 best_adj, best_raw, _, best_k, best_cx = slot_scores[0]
-                if best_raw >= 0.22:
+                if best_adj >= 0.15 and best_raw >= 0.30:
                     click_cx_scr = win_x + off_x + best_cx
                     fish_scr = (win_x + off_x + fx) if fx >= 0 else -9999.0
                     if abs(fish_scr - click_cx_scr) < 20.0 * sb:

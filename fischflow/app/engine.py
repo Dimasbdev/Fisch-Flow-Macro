@@ -693,6 +693,8 @@ class FishingEngine:
         try:
             while not self.host.stop_requested:
                 if not self.host.running:
+                    if getattr(self.host, "app_mode", "fishing") != "fishing":
+                        break
                     if self._start_requested:
                         self._start_requested = False
                         self._wake_event.clear()

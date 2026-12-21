@@ -119,6 +119,14 @@ def build_main_stylesheet() -> str:
             border-color: #e0a030;
             color: #ffffff;
         }}
+        QPushButton#btn_mode_active {{
+            background-color: #2c2210;
+            color: #e0a030;
+            border: 1px solid #e0a030;
+            padding: 4px 10px;
+            font-size: 11px;
+            font-weight: 700;
+        }}
         QPushButton#btn_bind_active {{
             background-color: #2c2210;
             color: #e0a030;
@@ -189,6 +197,9 @@ def build_main_stylesheet() -> str:
         QDoubleSpinBox:focus, QSpinBox:focus, QLineEdit:focus, QComboBox:focus {{
             border-color: #e0a030;
         }}
+        QComboBox {{
+            combobox-popup: 0;
+        }}
         QComboBox QLineEdit {{
             border: none;
             background: transparent;
@@ -200,5 +211,35 @@ def build_main_stylesheet() -> str:
             selection-background-color: #e0a030;
             selection-color: #141414;
             border: 1px solid #343434;
+            outline: 0;
+        }}
+        QComboBox QAbstractItemView::item {{
+            background-color: #1d1d1d;
+            color: #e6e6e6;
+            padding: 4px 8px;
+            min-height: 20px;
+        }}
+        QComboBox QAbstractItemView::item:selected,
+        QComboBox QAbstractItemView::item:hover {{
+            background-color: #e0a030;
+            color: #141414;
+        }}
+        QScrollBar:vertical {{
+            background: #141414;
+            width: 8px;
+            margin: 0px;
+        }}
+        QScrollBar::handle:vertical {{
+            background: #3a3a3a;
+            border-radius: 4px;
+            min-height: 24px;
+        }}
+        QScrollBar::handle:vertical:hover {{
+            background: #555555;
+        }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+            background: none;
+            height: 0px;
         }}
     """
