@@ -74,8 +74,10 @@ class AutoShakeTests(unittest.TestCase):
 
     def test_shake_mode_ui_switch_and_settings_roundtrip(self):
         app = QApplication.instance() or QApplication([])
+        orig_geom = (config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y)
         with patch.object(MainWindow, "init_global_hotkeys", lambda self: None), \
-             patch.object(MainWindow, "refresh_display_check", lambda self, log_result=False: None):
+             patch.object(MainWindow, "refresh_display_check", lambda self, log_result=False: None), \
+             patch("fischflow.vision.GameVision.auto_detect_resolution", lambda self: None):
             win = MainWindow(persist_settings=False)
             try:
                 win.set_app_mode("shake")
@@ -94,6 +96,7 @@ class AutoShakeTests(unittest.TestCase):
             finally:
                 win.close()
                 app.processEvents()
+                config.update_screen_resolution(*orig_geom)
 
 
 if __name__ == "__main__":

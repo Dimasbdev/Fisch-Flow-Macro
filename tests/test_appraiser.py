@@ -480,8 +480,10 @@ class AutoAppraiseEngineTests(unittest.TestCase):
 
     def test_main_window_mode_switch_and_preset_add(self):
         app = QApplication.instance() or QApplication([])
+        orig_geom = (config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y)
         with patch.object(MainWindow, "init_global_hotkeys", lambda self: None), \
-             patch.object(MainWindow, "refresh_display_check", lambda self, log_result=False: None):
+             patch.object(MainWindow, "refresh_display_check", lambda self, log_result=False: None), \
+             patch("fischflow.vision.GameVision.auto_detect_resolution", lambda self: None):
             win = MainWindow(persist_settings=False)
             try:
                 self.assertEqual(win.worker.app_mode, "fishing")
@@ -570,6 +572,7 @@ class AutoAppraiseEngineTests(unittest.TestCase):
             finally:
                 win.close()
                 app.processEvents()
+                config.update_screen_resolution(*orig_geom)
 
 
 if __name__ == "__main__":
