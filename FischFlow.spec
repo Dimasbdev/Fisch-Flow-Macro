@@ -4,12 +4,29 @@ PyInstaller specification for building the standalone Windows executable (FischF
 Run on Windows via: pyinstaller FischFlow.spec --noconfirm
 """
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
 
 block_cipher = None
 
 rapidocr_datas, rapidocr_bins, rapidocr_hidden = collect_all("rapidocr_onnxruntime")
-ort_datas, ort_bins, ort_hidden = collect_all("onnxruntime")
+# Avoid collect_all("onnxruntime"): onnxruntime.quantization crashes PyInstaller's
+# isolated subprocess on Windows. RapidOCR only needs onnxruntime + onnxruntime.capi.
+ort_datas = collect_data_files("onnxruntime", includes=["capi/*"])
+ort_bins = collect_dynamic_libs("onnxruntime")
+ort_hidden = [
+    "onnxruntime",
+    "onnxruntime.capi",
+    "onnxruntime.capi._pybind_state",
+    "onnxruntime.capi.build_and_package_info",
+    "onnxruntime.capi.onnxruntime_inference_collection",
+    "onnxruntime.capi.onnxruntime_pybind11_state",
+    "onnxruntime.capi.onnxruntime_validation",
+]
 
 hidden_imports = (
     collect_submodules("fischflow")
@@ -52,6 +69,10 @@ a = Analysis(
         "PyQt5.QtWebEngine",
         "PyQt5.QtWebEngineCore",
         "PyQt5.QtWebEngineWidgets",
+        "onnxruntime.quantization",
+        "onnxruntime.transformers",
+        "onnxruntime.tools",
+        "onnxruntime.datasets",
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
