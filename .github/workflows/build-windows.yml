@@ -59,6 +59,11 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_*.py"
 
+      - name: Verify Windows OCR & Qt import compatibility
+        run: |
+          python -c "import onnxruntime as ort, PyQt5.QtWidgets, cv2; from rapidocr_onnxruntime import RapidOCR; print('ORT:', ort.__version__); RapidOCR()"
+          python -c "import PyQt5.QtWidgets, cv2, onnxruntime as ort; print('Qt-first ORT:', ort.__version__)"
+
       - name: Build standalone FischFlow.exe
         run: |
           pyinstaller FischFlow.spec --noconfirm
