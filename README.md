@@ -1,8 +1,8 @@
 <h1 align="center">FischFlow — Roblox Fisch Macro (Windows & Linux)</h1>
 
 <p align="center">
-  <a href="https://github.com/Dimasbdev/FischFlow/releases/latest"><img src="https://img.shields.io/github/v/release/Dimasbdev/FischFlow?style=flat-square&color=f59e0b" alt="Latest Release" /></a>
-  <a href="https://github.com/Dimasbdev/FischFlow/actions"><img src="https://img.shields.io/github/actions/workflow/status/Dimasbdev/FischFlow/build-windows.yml?branch=main&style=flat-square&label=CI%20%26%20Build" alt="Build & Tests" /></a>
+  <a href="https://github.com/Dimasbdev/Fisch-Flow-Macro/releases/latest"><img src="https://img.shields.io/github/v/release/Dimasbdev/Fisch-Flow-Macro?style=flat-square&color=f59e0b" alt="Latest Release" /></a>
+  <a href="https://github.com/Dimasbdev/Fisch-Flow-Macro/actions"><img src="https://img.shields.io/github/actions/workflow/status/Dimasbdev/Fisch-Flow-Macro/build-windows.yml?branch=main&style=flat-square&label=CI%20%26%20Build" alt="Build & Tests" /></a>
   <a href="#-key-features"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(X11%20%2F%20Sober)-2563eb?style=flat-square" alt="Platform" /></a>
   <a href="#-installation--usage-from-source"><img src="https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square" alt="Python" /></a>
 </p>
@@ -22,8 +22,8 @@
 
 For Windows users who want to run the **Fisch macro** without installing Python:
 
-- **Direct Download:** [**FischFlow.exe (Latest Release)**](https://github.com/Dimasbdev/FischFlow/releases/latest/download/FischFlow.exe)
-- **All Releases & Changelogs:** [**GitHub Releases**](https://github.com/Dimasbdev/FischFlow/releases)
+- **Direct Download:** [**FischFlow.exe (Latest Release)**](https://github.com/Dimasbdev/Fisch-Flow-Macro/releases/latest/download/FischFlow.exe)
+- **All Releases & Changelogs:** [**GitHub Releases**](https://github.com/Dimasbdev/Fisch-Flow-Macro/releases)
 
 Quick start with `FischFlow.exe`:
 1. Place `FischFlow.exe` in its own normal folder (avoid protected system folders like `C:\Program Files\` so `fischflow_settings.json` and built-in auto-updates can write cleanly without Admin permissions).
@@ -146,7 +146,7 @@ If something isn't detecting properly or crashes:
    - Run `python3 main.py --check` (or check the top-left pill in the GUI) to verify Roblox window detection and display scaling (**100%** recommended; works across fullscreen and windowed resolutions).
    - For bar-tracking issues, capture a live diagnostic frame with `python3 tools/screen_diag.py`.
    - For **Auto Appraise**, ensure the Roblox window is focused and the Appraiser dialog isn't covered by chat/inventory UI.
-2. **Open a GitHub Issue:** [**Report a Bug**](https://github.com/Dimasbdev/FischFlow/issues/new) and include:
+2. **Open a GitHub Issue:** [**Report a Bug**](https://github.com/Dimasbdev/Fisch-Flow-Macro/issues/new) and include:
    - **OS & Environment:** Windows 10/11 or Linux (distro, X11/Wayland/Sober) + `.exe` or Python source.
    - **Display & Mode:** Screen resolution, display scaling (`100%`), mode (`Auto Fishing` / `Auto Appraise` / `Auto Shake`), and active **Rod Profile** or **Appraiser NPC**.
    - **Logs & Screenshot:** Output of `python3 main.py --check`, `fischflow_crash.log` (if generated alongside `FischFlow.exe`), and a screenshot of the issue (plus `tools/screen_diag.py` output if bar-related).

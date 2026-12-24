@@ -19,7 +19,7 @@ from typing import Callable, Optional
 from fischflow import __app_name__, __version__
 
 GITHUB_OWNER = "Dimasbdev"
-GITHUB_REPO = "FischFlow"
+GITHUB_REPO = "Fisch-Flow-Macro"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
 

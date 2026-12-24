@@ -852,7 +852,7 @@ class TestAutoUpdater(unittest.TestCase):
 
         payload = json.dumps({
             "tag_name": "v1.2.0",
-            "html_url": "https://github.com/Dimasbdev/FischFlow/releases/tag/v1.2.0",
+            "html_url": "https://github.com/Dimasbdev/Fisch-Flow-Macro/releases/tag/v1.2.0",
             "body": "Bugfixes & updater",
             "assets": [
                 {
@@ -983,7 +983,7 @@ class TestAutoUpdater(unittest.TestCase):
                 "update_available": True,
                 "latest_version": "9.9.9",
                 "tag_name": "v9.9.9",
-                "release_url": "https://github.com/Dimasbdev/FischFlow/releases/tag/v9.9.9",
+                "release_url": "https://github.com/Dimasbdev/Fisch-Flow-Macro/releases/tag/v9.9.9",
                 "download_url": "https://example.com/FischFlow.exe",
             })
             self.assertTrue(win.update_banner.isVisible())
