@@ -456,6 +456,7 @@ OVERLAY_HUD_HEIGHT = 56
 
 # Auto Appraise (Visual OCR Mode)
 APP_MODE = "fishing"  # "fishing" | "appraise" | "shake"
+APPRAISE_NPC_MODE = "auto"  # "auto" | "standard" | "shady"
 APPRAISE_TARGET_MUTATIONS = ""
 APPRAISE_REQUIRE_ALPHA = False
 APPRAISE_REQUIRE_SHINY = False
@@ -464,7 +465,7 @@ APPRAISE_SIZE_MODE = "Any"  # "Any" | "Big or Giant" | "Giant Only"
 APPRAISE_MIN_WEIGHT_KG = 0.0
 APPRAISE_MATCH_MODE = "any"  # "any" | "all"
 APPRAISE_MAX_ROLLS = 100
-APPRAISE_MAX_BUDGET = 0  # 0 = unlimited C$
+APPRAISE_MAX_BUDGET = 0  # 0 = unlimited C$ / S$
 APPRAISE_ROLL_DELAY = 0.75
 
 # Auto Shake (Manual Fishing Helper — Enter Spam)

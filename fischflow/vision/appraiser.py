@@ -81,7 +81,7 @@ _CONCRETE_MUTATIONS = tuple(m for m in APPRAISABLE_MUTATIONS if m != "Any Mutati
 _MUTATION_LOWER_MAP = {m.lower(): m for m in _CONCRETE_MUTATIONS}
 
 _DIALOG_NOISE_RE = re.compile(
-    r"(nevermind|appraise|appraisal|who are you|price of this|how can i help|anything else|that'?ll cost|ready\?)",
+    r"(nevermind|forget it|not happening|we got a deal|that'?ll run ya|done here|lemme get a look|same as normal|appraise|appraisal|who are you|price of this|how can i help|anything else|that'?ll cost|ready\?)",
     re.IGNORECASE,
 )
 
@@ -106,6 +106,7 @@ class DialogState:
     nevermind_x: int = -1
     nevermind_y: int = -1
     next_cost: Optional[int] = None
+    currency: str = ""  # "" | "C$" | "S$"
     npc_name: str = ""
     raw_lines: list[str] = field(default_factory=list)
 
@@ -124,7 +125,9 @@ class AppraisalSnapshot:
     weight_delta_dir: str = ""  # "", "up", or "down"
     weight_delta_kg: Optional[float] = None
     spent_cost: Optional[int] = None
+    currency: str = ""  # "" | "C$" | "S$"
     balance_coins: Optional[int] = None
+    balance_scrips: Optional[int] = None
     toast_signature: str = ""
     toast_stack_count: int = 1
     raw_toast: list[str] = field(default_factory=list)
@@ -204,6 +207,13 @@ def inspect_target_mutations(mutations: Iterable[str]) -> dict:
     }
 
 
+def _norm_ocr_mut(text: str) -> str:
+    return (text or "").lower().replace("rn", "m").replace("cl", "d")
+
+
+_MUTATION_OCR_NORM_MAP = {_norm_ocr_mut(m): m for m in _CONCRETE_MUTATIONS}
+
+
 def _canonicalize_mutation_token(raw_token: str) -> str:
     """Match an OCR-extracted mutation phrase against official appraisable mutations."""
     cleaned = re.sub(r"[^A-Za-z\s]", " ", raw_token or "")
@@ -213,15 +223,21 @@ def _canonicalize_mutation_token(raw_token: str) -> str:
     low = cleaned.lower()
     if low in _MUTATION_LOWER_MAP:
         return _MUTATION_LOWER_MAP[low]
+    norm_low = _norm_ocr_mut(low)
+    if norm_low in _MUTATION_OCR_NORM_MAP:
+        return _MUTATION_OCR_NORM_MAP[norm_low]
     # Try individual words first so multi-word OCR snippets still resolve cleanly
     for word in low.split():
         if word in _MUTATION_LOWER_MAP:
             return _MUTATION_LOWER_MAP[word]
-    # Strict fuzzy match only for sufficiently long tokens to prevent false positives on noise
+        norm_w = _norm_ocr_mut(word)
+        if norm_w in _MUTATION_OCR_NORM_MAP:
+            return _MUTATION_OCR_NORM_MAP[norm_w]
+    # Fuzzy match for sufficiently long tokens (handles minor OCR character drops on toast)
     if len(low) >= 5:
-        matches = difflib.get_close_matches(low, _MUTATION_LOWER_MAP.keys(), n=1, cutoff=0.88)
+        matches = difflib.get_close_matches(norm_low, _MUTATION_OCR_NORM_MAP.keys(), n=1, cutoff=0.78)
         if matches:
-            return _MUTATION_LOWER_MAP[matches[0]]
+            return _MUTATION_OCR_NORM_MAP[matches[0]]
     if len(low) >= 4 and low not in ("removed", "lost", "cleared", "none", "changed", "appraised"):
         return cleaned
     return ""
@@ -244,7 +260,7 @@ def get_appraisal_rois() -> dict[str, dict]:
     """Return proportional capture ROIs for Appraisal dialog, toast, fish label, and coins."""
     return {
         "dialog": _scaled_roi(0.35, 0.34, 0.40, 0.32),
-        "dialog_tight": _scaled_roi(0.40, 0.36, 0.28, 0.29),
+        "dialog_tight": _scaled_roi(0.38, 0.33, 0.32, 0.32),
         "toast": _scaled_roi(0.76, 0.62, 0.24, 0.32),
         "label": _scaled_roi(0.38, 0.48, 0.24, 0.24),
         "coins": _scaled_roi(0.80, 0.91, 0.20, 0.09),
@@ -323,6 +339,75 @@ class RapidOcrBackend:
         return out
 
 
+_SHADY_DIALOG_CUES = (
+    "shady",
+    "quiet now",
+    "lemme get a look",
+    "drag in",
+    "holdin",
+    "watcha got",
+    "that'll run ya",
+    "thatll run ya",
+    "run ya",
+    "we got a deal",
+    "got a deal",
+    "we done here",
+    "not happening",
+    "forget it",
+)
+
+
+def extract_currency_from_text(text: str) -> str:
+    """Detect currency (`S$` for Shady Scrips or `C$` for Coins) from OCR text."""
+    txt = text or ""
+    if re.search(r"(?:^|[\s\d\[])(?:s\$|ss(?![a-z]))", txt, flags=re.IGNORECASE):
+        return "S$"
+    if re.search(r"(?:^|[\s\d\[])(?:c\$|cs(?![a-z]))", txt, flags=re.IGNORECASE):
+        return "C$"
+    return ""
+
+
+def _extract_cost_and_currency(text: str) -> tuple[Optional[int], str]:
+    """Extract numeric appraisal cost and currency (`C$` or `S$`) from dialog/toast text."""
+    txt = text or ""
+    m = re.search(
+        r"(\d[\d,]*)\s*(?:([sS])\$|([sS]){2}(?![a-zA-Z])|([cC])\$|([cC])[sS](?![a-zA-Z]))",
+        txt,
+    )
+    if m:
+        try:
+            amt = int(m.group(1).replace(",", ""))
+        except ValueError:
+            amt = None
+        cur = "S$" if (m.group(2) or m.group(3)) else "C$"
+        return amt, cur
+
+    # Bracketed re-appraise fallback when `$` was dropped (e.g. `[349 c]`, `[1 s]`, `[349]`)
+    m_brk = re.search(r"\[[^\]]*?(\d[\d,]*)\s*([cCsS])?\$?\s*\]?", txt)
+    if m_brk:
+        try:
+            amt = int(m_brk.group(1).replace(",", ""))
+        except ValueError:
+            amt = None
+        ch = (m_brk.group(2) or "").lower()
+        cur = "S$" if ch == "s" else ("C$" if ch == "c" else extract_currency_from_text(txt))
+        return amt, cur
+
+    # Plain C fallback without `$`
+    m_c = re.search(r"(\d[\d,]*)\s*[cC]\$?", txt)
+    if m_c:
+        try:
+            return int(m_c.group(1).replace(",", "")), "C$"
+        except ValueError:
+            pass
+    return None, extract_currency_from_text(txt)
+
+
+def _extract_bracket_cost(text: str) -> Optional[int]:
+    cost, _ = _extract_cost_and_currency(text)
+    return cost
+
+
 def parse_dialog_lines(lines: Iterable[OcrLine], scale_y: float = 1.0) -> DialogState:
     """Classify the active Appraiser NPC dialog state and clickable option coordinate."""
     line_list = list(lines)
@@ -339,6 +424,7 @@ def parse_dialog_lines(lines: Iterable[OcrLine], scale_y: float = 1.0) -> Dialog
     # Normalize each line for robust matching despite minor OCR punctuation variance
     norm_lines = [(ln, re.sub(r"\s+", " ", ln.text.lower()).strip()) for ln in line_list]
     joined = " ".join(t for _, t in norm_lines)
+    inferred_currency = "S$" if any(cue in joined for cue in _SHADY_DIALOG_CUES) else ""
 
     # Locate the NPC prompt line so we only click option lines rendered *below* it
     # (prevents clicking the faded player speech echo above the prompt).
@@ -346,10 +432,21 @@ def parse_dialog_lines(lines: Iterable[OcrLine], scale_y: float = 1.0) -> Dialog
     for ln, low in norm_lines:
         if (
             "anything else" in low
+            or "we done here" in low
             or "how can i help" in low
             or "ready?" in low
             or "that'll cost" in low
             or "will cost" in low
+            or "we got a deal" in low
+            or "got a deal" in low
+            or "that'll run ya" in low
+            or "thatll run ya" in low
+            or "run ya" in low
+            or "lemme get a look" in low
+            or "quiet now" in low
+            or "drag in" in low
+            or "holdin" in low
+            or "watcha got" in low
         ):
             header_y = max(header_y, ln.cy)
 
@@ -360,52 +457,119 @@ def parse_dialog_lines(lines: Iterable[OcrLine], scale_y: float = 1.0) -> Dialog
 
     nm_x, nm_y = -1, -1
     for ln, low in norm_lines:
-        if "nevermind" in low and _below_prompt(ln):
+        if ("nevermind" in low or "forget it" in low) and _below_prompt(ln):
             nm_x, nm_y = ln.cx, ln.cy
 
-    # 1. Re-appraise option ("Can you appraise it again? [349 C$]")
+    # 1. Re-appraise option ("Can you appraise it again? [349 C$]" / "[1 S$]")
+    #    Collect all matches below prompt and ignore faded player speech echo above the options
+    #    (in Shady Appraiser the echo sits around ~0.43*H below the ~0.36*H NPC header).
+    #    Note: the mouse cursor hovers directly over option 1 between rolls and can occlude
+    #    letters in "it" (e.g. "appraise jt again") or "appraise", so allow OCR-tolerant matching.
+    re_candidates: list[tuple[int, int, OcrLine]] = []
     for ln, low in norm_lines:
-        if ("appraise it again" in low or "appraise again" in low or ("it again" in low and "[" in low)) and _below_prompt(ln):
-            cost = _extract_bracket_cost(ln.text)
+        if not _below_prompt(ln):
+            continue
+        is_reappraise_line = (
+            "appraise it again" in low
+            or "appraise again" in low
+            or bool(re.search(r"apprais\w*\s+\S{0,6}\s*again", low))
+            or ("it again" in low and "[" in low)
+            or ("again" in low and "[" in low and ("can you" in low or bool(re.search(r"\d[\d,]*\s*[cs]\$?", low))))
+            or bool(re.search(r"^\s*1\.\s*\[.*\[\s*\d[\d,]*\s*[cs]\$?", low))
+        )
+        if is_reappraise_line:
+            is_numbered = int(bool(re.match(r"^\s*\[?\s*1\s*[\.\[\"]", low)))
+            re_candidates.append((is_numbered, ln.cy, ln))
+
+    if re_candidates:
+        # Prefer explicit option marker ("1. [...]") and lowest Y (below any faded player echo)
+        re_candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        chosen_is_numbered, _, chosen_re = re_candidates[0]
+        echo_ceiling = int(round(config.WINDOW_Y + config.SCREEN_HEIGHT * 0.465))
+        high_header = header_y >= 0 and header_y <= int(round(config.WINDOW_Y + config.SCREEN_HEIGHT * 0.40))
+        too_far_above_nm = nm_y >= 0 and (nm_y - chosen_re.cy) >= int(round(90 * scale_y))
+        is_isolated_echo = (
+            len(re_candidates) == 1
+            and not chosen_is_numbered
+            and (too_far_above_nm or (high_header and chosen_re.cy <= echo_ceiling))
+        )
+        if not is_isolated_echo:
+            cost, cur = _extract_cost_and_currency(chosen_re.text)
             return DialogState(
                 kind="REAPPRAISE",
-                click_x=ln.cx,
-                click_y=ln.cy,
+                click_x=chosen_re.cx,
+                click_y=chosen_re.cy,
                 nevermind_x=nm_x,
                 nevermind_y=nm_y,
                 next_cost=cost,
+                currency=cur or inferred_currency,
                 npc_name=npc_name,
                 raw_lines=raw_texts,
             )
 
-    # 2. Confirmation prompt ("Sure! That'll cost X C$. Ready?" -> "1. Yes!" / "2. No")
-    has_confirm_header = any(
-        ("ready?" in low or "that'll cost" in low or "thatll cost" in low or "will cost" in low)
-        for _, low in norm_lines
-    )
+    # 2. Confirmation prompt
+    #    - Standard/Drowned: "Sure! That'll cost X C$. Ready?" -> "1. Yes!" / "2. No"
+    #    - Shady Appraiser:  "Sure, sure. That'll run ya X S$. We got a deal?" -> "1. Deal." / "2. Not happening."
+    confirm_cost = None
+    confirm_cur = ""
+    has_confirm_header = False
+    for ln, low in norm_lines:
+        if (
+            "ready?" in low
+            or "that'll cost" in low
+            or "thatll cost" in low
+            or "will cost" in low
+            or "we got a deal" in low
+            or "got a deal" in low
+            or "that'll run ya" in low
+            or "thatll run ya" in low
+            or "run ya" in low
+        ):
+            has_confirm_header = True
+            c_amt, c_cur = _extract_cost_and_currency(ln.text)
+            if c_amt is not None and confirm_cost is None:
+                confirm_cost = c_amt
+            if c_cur and not confirm_cur:
+                confirm_cur = c_cur
+
     yes_line = None
     no_line = None
     for ln, low in norm_lines:
         if not _below_prompt(ln):
             continue
-        if (
+        is_yes = (
             re.search(r'(?:^|\b)1?\.?\s*[\[\"\']?\s*(?:yes|ves|wes)!?\s*[\"\'\]]?', low)
             or re.search(r'(?:yes|ves|wes)!["\'\]]*$', low)
-        ) and "appraise" not in low:
-            if has_confirm_header or "[" in ln.text:
-                yes_line = ln
-        if (
-            re.search(r'(?:(?:^|\b)2\s*[-.\[]\s*[\[("\']*\s*n|^\s*\[?\s*"?no"?\s*\]?$)', low)
+        ) and "appraise" not in low
+        is_deal = (
+            (
+                re.search(r'(?:^|\b)1?\.?\s*[\[\"\']?\s*deal\.?!?\s*[\"\'\]]*$', low)
+                or re.search(r'^\s*1\.\s*.*deal', low)
+            )
             and "not" not in low
-            and "no," not in low
+            and "got a deal" not in low
+            and ("[" in ln.text or '"' in ln.text or "'" in ln.text or bool(re.match(r"^\s*1[\.\[]", low)))
+        )
+        if is_deal or (is_yes and (has_confirm_header or "[" in ln.text)):
+            yes_line = ln
+        if (
+            "not happening" in low
+            or (
+                re.search(r'(?:(?:^|\b)2\s*[-.\[]\s*[\[("\']*\s*n|^\s*\[?\s*"?no"?\s*\]?$)', low)
+                and "not" not in low
+                and "no," not in low
+            )
         ):
             no_line = ln
 
+    resolved_cur = confirm_cur or inferred_currency
     if yes_line is not None:
         return DialogState(
             kind="CONFIRM_YES",
             click_x=yes_line.cx,
             click_y=yes_line.cy,
+            next_cost=confirm_cost,
+            currency=resolved_cur,
             npc_name=npc_name,
             raw_lines=raw_texts,
         )
@@ -419,11 +583,13 @@ def parse_dialog_lines(lines: Iterable[OcrLine], scale_y: float = 1.0) -> Dialog
             kind="CONFIRM_YES",
             click_x=no_line.cx,
             click_y=click_y,
+            next_cost=confirm_cost,
+            currency=resolved_cur,
             npc_name=npc_name,
             raw_lines=raw_texts,
         )
 
-    # 3. Initial Appraiser prompt ("1. ["Can you appraise this fish?"]" or Treasure Appraiser's "I'd like to appraise this!")
+    # 3. Initial Appraiser prompt ("1. ["Can you appraise this fish?"]", Shady's "...fish..?"]", or Treasure Appraiser's "I'd like to appraise this!")
     if not has_confirm_header:
         for ln, low in norm_lines:
             if not _below_prompt(ln):
@@ -432,12 +598,14 @@ def parse_dialog_lines(lines: Iterable[OcrLine], scale_y: float = 1.0) -> Dialog
                 "appraise this fish" in low
                 or "appraise this" in low
                 or ("you appraise" in low and "again" not in low)
-                or ("ise this fish" in low)
+                or "ise this fish" in low
+                or ("fish..?" in low and "price" not in low)
             ):
                 return DialogState(
                     kind="INITIAL_PROMPT",
                     click_x=ln.cx,
                     click_y=ln.cy,
+                    currency=inferred_currency,
                     npc_name=npc_name,
                     raw_lines=raw_texts,
                 )
@@ -447,26 +615,26 @@ def parse_dialog_lines(lines: Iterable[OcrLine], scale_y: float = 1.0) -> Dialog
         npc_name
         or "how can i help" in joined
         or "anything else" in joined
+        or "we done here" in joined
         or "sure!" in joined
         or "can you appraise" in joined
+        or "quiet now" in joined
+        or "lemme get a look" in joined
+        or "drag in" in joined
+        or "holdin" in joined
+        or "watcha got" in joined
+        or "that'll run ya" in joined
+        or "thatll run ya" in joined
+        or "we got a deal" in joined
     ):
         return DialogState(
             kind="TYPING",
+            currency=inferred_currency,
             npc_name=npc_name,
             raw_lines=raw_texts,
         )
 
-    return DialogState(npc_name=npc_name, raw_lines=raw_texts)
-
-
-def _extract_bracket_cost(text: str) -> Optional[int]:
-    m = re.search(r"(\d[\d,]*)\s*[cC]\$?", text or "")
-    if not m:
-        return None
-    try:
-        return int(m.group(1).replace(",", ""))
-    except ValueError:
-        return None
+    return DialogState(currency=inferred_currency, npc_name=npc_name, raw_lines=raw_texts)
 
 
 def parse_toast_lines(lines: Iterable[OcrLine]) -> dict:
@@ -484,6 +652,7 @@ def parse_toast_lines(lines: Iterable[OcrLine]) -> dict:
         "weight_delta_dir": "",
         "weight_delta_kg": None,
         "spent_cost": None,
+        "currency": "",
         "stack_count": 1,
         "raw": [ln.text for ln in line_list],
         "signature": "",
@@ -527,7 +696,7 @@ def parse_toast_lines(lines: Iterable[OcrLine]) -> dict:
         if "mutation" in low:
             sig_parts.append(txt)
             out["mutation_changed"] = True
-            if any(k in low for k in ("removed", "lost", "cleared", "gone")):
+            if any(k in low for k in ("removed", "lost", "cleared", "gone")) or re.search(r"mutation\s*rem", low):
                 out["mutation_removed"] = True
                 out["mutation"] = ""
                 continue
@@ -543,11 +712,15 @@ def parse_toast_lines(lines: Iterable[OcrLine]) -> dict:
                     out["mutation"] = cand
             continue
 
-        m_cost = re.search(r"-\s*(\d[\d,]*)\s*[cC]\$?", txt)
+        m_cost = re.search(
+            r"-\s*(\d[\d,]*)\s*(?:([sS])\$|([sS]){2}(?![a-zA-Z])|([cC])\$?|([cC])[sS](?![a-zA-Z]))",
+            txt,
+        )
         if m_cost:
             sig_parts.append(txt)
             try:
                 out["spent_cost"] = int(m_cost.group(1).replace(",", ""))
+                out["currency"] = "S$" if (m_cost.group(2) or m_cost.group(3)) else "C$"
             except ValueError:
                 pass
             continue
@@ -638,14 +811,20 @@ def parse_label_lines(lines: Iterable[OcrLine]) -> dict:
     return out
 
 
-def parse_coins_lines(lines: Iterable[OcrLine]) -> Optional[int]:
-    """Parse current C$ balance from bottom-right HUD."""
+def parse_coins_lines(lines: Iterable[OcrLine], currency: str = "C$") -> Optional[int]:
+    """Parse current C$ or S$ balance from bottom-right HUD."""
+    cur = (currency or "C$").upper()
+    pattern = (
+        r"(\d[\d,]*)\s*(?:[sS]\$|[sS]{2}(?![a-zA-Z]))"
+        if cur == "S$"
+        else r"(\d[\d,]{2,})\s*(?:[cC]\$?|[cC][sS](?![a-zA-Z]))"
+    )
     best = None
     for ln in lines:
         txt = ln.text.strip()
         if txt.lstrip().startswith("-"):
             continue
-        m = re.search(r"(\d[\d,]{2,})\s*[cC]\$?", txt)
+        m = re.search(pattern, txt)
         if m:
             try:
                 val = int(m.group(1).replace(",", ""))
@@ -765,7 +944,14 @@ class AppraisalVision:
         state = parse_dialog_lines(lines, scale_y=scale_y)
         # If dialog is visible (TYPING) without detected option lines (e.g., zoomed-out camera
         # making BillboardGui text ~10-12px tall), upscale the tighter dialog box 2x and retry.
-        if state.kind == "TYPING":
+        if state.kind == "TYPING" or (
+            state.kind == "NONE"
+            and any(
+                k in ln.text.lower()
+                for ln in lines
+                for k in ("appraise", "fish", "deal", "happening", "forget it", "nevermind", "price of this")
+            )
+        ):
             tight = rois.get("dialog_tight")
             frame = self._grab_roi(tight) if tight else None
             if frame is not None:
@@ -776,6 +962,8 @@ class AppraisalVision:
                 )
                 hi_state = parse_dialog_lines(hi_lines, scale_y=scale_y)
                 if hi_state.kind in ("INITIAL_PROMPT", "CONFIRM_YES", "REAPPRAISE"):
+                    return hi_state
+                if state.kind == "NONE" and hi_state.kind == "TYPING":
                     return hi_state
         return state
 
@@ -791,7 +979,12 @@ class AppraisalVision:
 
         toast = parse_toast_lines(toast_lines)
         label = parse_label_lines(label_lines)
-        coins = parse_coins_lines(self.read_region("coins", rois=rois)) if include_coins else None
+        coins = None
+        scrips = None
+        if include_coins:
+            coin_lines = self.read_region("coins", rois=rois)
+            coins = parse_coins_lines(coin_lines, currency="C$")
+            scrips = parse_coins_lines(coin_lines, currency="S$")
 
         # Merge toast & 3D label carefully:
         # Toast reports `Mutation Changed ↑ X` and `Mutation Removed` reliably even when dialog 3
@@ -818,7 +1011,9 @@ class AppraisalVision:
             weight_delta_dir=toast["weight_delta_dir"],
             weight_delta_kg=toast["weight_delta_kg"],
             spent_cost=toast["spent_cost"],
+            currency=toast.get("currency", ""),
             balance_coins=coins,
+            balance_scrips=scrips,
             toast_signature=toast["signature"],
             toast_stack_count=int(toast.get("stack_count", 1) or 1),
             raw_toast=toast["raw"],

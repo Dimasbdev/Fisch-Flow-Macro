@@ -94,16 +94,40 @@ class AutoAppraiseEngine:
 
         self.rolls = 0
         self.spent_coins = 0
+        self.currency = self._initial_currency()
         self.next_roll_cost: Optional[int] = None
         self.last_summary = "--"
         self._last_toast_sig = ""
         self._last_label_outcome: Optional[AppraisalSnapshot] = None
+
+    @staticmethod
+    def _initial_currency() -> str:
+        mode = str(getattr(config, "APPRAISE_NPC_MODE", "auto") or "auto").lower()
+        return "S$" if mode == "shady" else "C$"
+
+    def _sync_currency(self, detected: str, emit: bool = False) -> None:
+        mode = str(getattr(config, "APPRAISE_NPC_MODE", "auto") or "auto").lower()
+        if mode == "shady":
+            target = "S$"
+        elif mode == "standard":
+            target = "C$"
+        elif detected in ("C$", "S$"):
+            target = detected
+        else:
+            return
+        if target != self.currency:
+            self.currency = target
+            label = "Shady Appraiser (S$)" if target == "S$" else "Standard Appraiser (C$)"
+            self._on_log(f"[*] Detected {label}.")
+            if emit:
+                self._emit_progress("Rolling" if self.host.running else "Ready")
 
     def _emit_progress(self, status_text: str = "") -> None:
         self._on_progress(
             {
                 "rolls": self.rolls,
                 "spent": self.spent_coins,
+                "currency": self.currency,
                 "next_cost": self.next_roll_cost,
                 "last": self.last_summary,
                 "status": status_text,
@@ -219,6 +243,7 @@ class AutoAppraiseEngine:
 
             self.rolls = 0
             self.spent_coins = 0
+            self.currency = self._initial_currency()
             self.next_roll_cost = None
             self.last_summary = "--"
             self._last_toast_sig = ""
@@ -276,7 +301,7 @@ class AutoAppraiseEngine:
                 if max_rolls > 0:
                     caps.append(f"Max Rolls={max_rolls:,}")
                 if max_budget > 0:
-                    caps.append(f"Max Budget={max_budget:,} C$")
+                    caps.append(f"Max Budget={max_budget:,} {self.currency}")
                 self._on_log(
                     f"[+] Auto Appraise RUNNING (No filter — stops at {', '.join(caps)})."
                 )
@@ -325,6 +350,7 @@ class AutoAppraiseEngine:
             weight_delta_dir=toast.get("weight_delta_dir", ""),
             weight_delta_kg=toast.get("weight_delta_kg"),
             spent_cost=toast.get("spent_cost"),
+            currency=toast.get("currency", ""),
             toast_signature=toast.get("signature", ""),
             toast_stack_count=int(toast.get("stack_count", 1) or 1),
             raw_toast=list(toast.get("raw") or []),
@@ -345,10 +371,13 @@ class AutoAppraiseEngine:
             return False
         sig = toast.get("signature", "")
         if not sig or sig == self._last_toast_sig or toast.get("mutation_removed"):
+            if sig and sig != self._last_toast_sig:
+                self._last_toast_sig = sig
             return False
         snap = self._snapshot_from_toast(toast)
         matched, reasons = evaluate_appraisal_target(snap, target)
         if not matched:
+            self._last_toast_sig = sig
             return False
         self._last_toast_sig = sig
         self.last_summary = format_snapshot_summary(snap)
@@ -410,6 +439,8 @@ class AutoAppraiseEngine:
                     best_snap.weight_delta_dir = snap.weight_delta_dir
                 if snap.spent_cost is not None:
                     best_snap.spent_cost = snap.spent_cost
+                if getattr(snap, "currency", ""):
+                    best_snap.currency = snap.currency
                 if snap.alpha:
                     best_snap.alpha = True
                 if snap.shiny:
@@ -437,14 +468,16 @@ class AutoAppraiseEngine:
                 else:
                     stable_polls += 1
 
-                # Safe to stop immediately once target is hit (never risks overwriting)
+                # Safe to stop immediately once target is hit, provided we didn't only see an
+                # unconfirmed inline mutation on item_name before `Mutation Removed` finishes sliding in.
                 if target is not None and evaluate_appraisal_target(best_snap, target)[0]:
-                    break
+                    inline_only_mut = bool(best_snap.mutation) and not best_snap.mutation_changed
+                    if not inline_only_mut or stable_polls >= 2:
+                        break
 
                 has_core_toast = bool(
                     best_snap.item_name
                     or best_snap.weight_delta_kg is not None
-                    or best_snap.spent_cost is not None
                 )
                 if has_core_toast and (
                     (time.perf_counter() - last_sig_change_t) >= toast_quiet_sec
@@ -486,6 +519,8 @@ class AutoAppraiseEngine:
         dlg = self.vision.read_dialog()
         if not self.host.running or self.host.stop_requested:
             return
+        if getattr(dlg, "currency", ""):
+            self._sync_currency(dlg.currency)
 
         if dlg.kind == "NONE":
             self._on_state("Opening Dialog (E)")
@@ -503,6 +538,8 @@ class AutoAppraiseEngine:
                 self._on_log("[!] Appraiser dialog not detected. Stand near Appraiser (`[E] Talk`) while holding your fish.")
                 self.pause_macro(state_text="Dialog Not Found")
                 return
+            if getattr(dlg, "currency", ""):
+                self._sync_currency(dlg.currency)
 
         if dlg.kind == "TYPING":
             self._on_state("Waiting Dialog...")
@@ -517,16 +554,29 @@ class AutoAppraiseEngine:
                 if not self._sleep_interruptible(0.25, require_running=True):
                     return
                 dlg = self.vision.read_dialog()
+                if getattr(dlg, "currency", ""):
+                    self._sync_currency(dlg.currency)
                 if dlg.kind in ("CONFIRM_YES", "REAPPRAISE"):
                     break
             if dlg.kind != "CONFIRM_YES" and dlg.kind != "REAPPRAISE":
                 return
 
         if dlg.kind == "CONFIRM_YES":
+            if getattr(dlg, "currency", ""):
+                self._sync_currency(dlg.currency)
+            if dlg.next_cost is not None:
+                self.next_roll_cost = dlg.next_cost
+            if max_budget > 0 and dlg.next_cost is not None:
+                if (self.spent_coins + dlg.next_cost) > max_budget:
+                    self._on_log(
+                        f"[!] Budget cap reached (spent {self.spent_coins:,} {self.currency}, next roll {dlg.next_cost:,} {self.currency} > cap {max_budget:,} {self.currency})."
+                    )
+                    self.pause_macro(state_text="Budget Reached")
+                    return
             self._on_state("Confirming Yes")
             pre_sig = self._last_toast_sig
             self._click_at(dlg.click_x, dlg.click_y)
-            snap = self._wait_for_roll_outcome(expected_cost=None, prev_sig=pre_sig, target=target)
+            snap = self._wait_for_roll_outcome(expected_cost=dlg.next_cost, prev_sig=pre_sig, target=target)
             if snap is None or not self.host.running:
                 return
             if not snap.toast_signature and snap.spent_cost is None:
@@ -539,6 +589,8 @@ class AutoAppraiseEngine:
             return
 
         if dlg.kind == "REAPPRAISE":
+            if getattr(dlg, "currency", ""):
+                self._sync_currency(dlg.currency)
             if dlg.next_cost is not None:
                 self.next_roll_cost = dlg.next_cost
             if self._pre_click_anti_overwrite_guard(target):
@@ -546,7 +598,7 @@ class AutoAppraiseEngine:
             if max_budget > 0 and self.next_roll_cost is not None:
                 if (self.spent_coins + self.next_roll_cost) > max_budget:
                     self._on_log(
-                        f"[!] Budget cap reached (spent {self.spent_coins:,} C$, next roll {self.next_roll_cost:,} C$ > cap {max_budget:,} C$)."
+                        f"[!] Budget cap reached (spent {self.spent_coins:,} {self.currency}, next roll {self.next_roll_cost:,} {self.currency} > cap {max_budget:,} {self.currency})."
                     )
                     self.pause_macro(state_text="Budget Reached")
                     return
@@ -565,6 +617,10 @@ class AutoAppraiseEngine:
 
     def _record_and_evaluate(self, snap: AppraisalSnapshot, target: AppraisalTarget) -> None:
         self.rolls += 1
+        snap_cur = getattr(snap, "currency", "")
+        if snap_cur:
+            self._sync_currency(snap_cur)
+        cur = self.currency if str(getattr(config, "APPRAISE_NPC_MODE", "auto")).lower() != "auto" else (snap_cur or self.currency)
         if snap.spent_cost is not None and snap.spent_cost > 0:
             self.spent_coins += snap.spent_cost
         if snap.toast_signature:
@@ -572,14 +628,14 @@ class AutoAppraiseEngine:
 
         # Read next-roll cost if dialog already shows it, else wait briefly for re-appraise prompt
         self.last_summary = format_snapshot_summary(snap)
-        cost_str = f"-{snap.spent_cost:,} C$" if snap.spent_cost else "-"
+        cost_str = f"-{snap.spent_cost:,} {cur}" if snap.spent_cost else "-"
         stack_n = int(getattr(snap, "toast_stack_count", 1) or 1)
         stack_note = f" [stack x{stack_n}]" if stack_n >= 2 else ""
         matched, reasons = evaluate_appraisal_target(snap, target)
 
         self.next_roll_cost = None if matched else self.next_roll_cost
         self._emit_progress("Target Hit!" if matched else "Rolling")
-        self._on_log(f"[#{self.rolls}] {self.last_summary}{stack_note} ({cost_str}, total: {self.spent_coins:,} C$)")
+        self._on_log(f"[#{self.rolls}] {self.last_summary}{stack_note} ({cost_str}, total: {self.spent_coins:,} {cur})")
 
         if matched:
             self._on_log(f"[+] TARGET HIT on Roll #{self.rolls}! Matched: {', '.join(reasons)} -> {self.last_summary}")

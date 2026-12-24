@@ -197,8 +197,125 @@ class AppraiserParsingTests(unittest.TestCase):
             _ln("583,873,466 C$", 1810, 975),
         ])
         self.assertEqual(coins, 583873466)
+        self.assertEqual(parse_coins_lines([_ln("310,910,907 Cs"), _ln("2,357sS")], currency="S$"), 2357)
+        self.assertEqual(parse_coins_lines([_ln("310,910,907 Cs"), _ln("2,356 S$")], currency="C$"), 310910907)
         self.assertEqual(parse_mutation_list("abyssal, mythical, Abyssal, custom"), ["Abyssal", "Mythical", "custom"])
         self.assertEqual(find_non_appraisable_targets(["Mythical", "Aurora", "Nuclear"]), ["Aurora", "Nuclear"])
+
+    def test_parse_shady_appraiser_dialogs_and_toast(self):
+        # 1. Initial prompt with Shady greeting & 4 options
+        init_lines = [
+            _ln("Quiet now. Lemme get a look.", 1008, 389),
+            _ln('1. ["Can you appraise this fish..?"]', 1102, 520),
+            _ln('2. ["Can you tell me the price of this?"]', 1118, 548),
+            _ln('3. ["Who are you?"]', 1026, 576),
+            _ln('4. ["Nevermind."]', 978, 605),
+        ]
+        dlg_init = parse_dialog_lines(init_lines)
+        self.assertEqual(dlg_init.kind, "INITIAL_PROMPT")
+        self.assertEqual((dlg_init.click_x, dlg_init.click_y), (1102, 520))
+        self.assertEqual(dlg_init.currency, "S$")
+
+        # 2. Confirmation prompt ("That'll run ya 1 S$. We got a deal?" -> "1. Deal." / "2. Not happening.")
+        confirm_lines = [
+            _ln("Sure, sure. That'll run ya 1 S$. We got a deal?", 1007, 389),
+            _ln('1. ["Deal."]', 987, 548),
+            _ln('2. ["Not happening."]', 1035, 576),
+        ]
+        dlg_confirm = parse_dialog_lines(confirm_lines)
+        self.assertEqual(dlg_confirm.kind, "CONFIRM_YES")
+        self.assertEqual((dlg_confirm.click_x, dlg_confirm.click_y), (987, 548))
+        self.assertEqual(dlg_confirm.next_cost, 1)
+        self.assertEqual(dlg_confirm.currency, "S$")
+
+        # 3. Player echo ("Deal." at y=455 without brackets/1.) must NOT trigger CONFIRM_YES
+        echo_lines = [
+            _ln("Sure, sure. That'll run ya 1 S$. We got a deal?", 1007, 389),
+            _ln("Deal.", 956, 455),
+        ]
+        dlg_echo = parse_dialog_lines(echo_lines)
+        self.assertEqual(dlg_echo.kind, "TYPING")
+        self.assertEqual(dlg_echo.currency, "S$")
+
+        # 4. Occluded "1. [Deal.]" falls back cleanly above "2. [Not happening.]"
+        occluded_confirm = [
+            _ln("Sure, sure. That'll run ya 12 S$. We got a deal?", 1007, 389),
+            _ln('2. ["Not happening."]', 1035, 576),
+        ]
+        dlg_occ = parse_dialog_lines(occluded_confirm)
+        self.assertEqual(dlg_occ.kind, "CONFIRM_YES")
+        self.assertEqual(dlg_occ.next_cost, 12)
+        self.assertEqual(dlg_occ.currency, "S$")
+        self.assertLess(dlg_occ.click_y, 576)
+
+        # 5. Reappraise prompt ("Anything else, or we done here?" -> "[1 s$]" + "3. [Forget it.]")
+        re_lines = [
+            _ln("Anything else, or we done here?", 1008, 390),
+            _ln('1. ["Can you appraise it again? [1 s$]"]', 1118, 534),
+            _ln('2. ["Isn\'t this just the same as normal Appraisal?"]', 1174, 562),
+            _ln('3. ["Forget it."]', 1009, 590),
+        ]
+        dlg_re = parse_dialog_lines(re_lines)
+        self.assertEqual(dlg_re.kind, "REAPPRAISE")
+        self.assertEqual((dlg_re.click_x, dlg_re.click_y), (1118, 534))
+        self.assertEqual((dlg_re.nevermind_x, dlg_re.nevermind_y), (1009, 590))
+        self.assertEqual(dlg_re.next_cost, 1)
+        self.assertEqual(dlg_re.currency, "S$")
+
+        # 6. Shady toast cost parsing (-1S$, -1 S$, -15 SS)
+        t1 = parse_toast_lines([_ln("Appraised Driftwood"), _ln("-1S$")])
+        self.assertEqual(t1["spent_cost"], 1)
+        self.assertEqual(t1["currency"], "S$")
+        t2 = parse_toast_lines([_ln("Appraised Opal"), _ln("Mutation Changed ↑ Vined"), _ln("-15 SS")])
+        self.assertEqual(t2["spent_cost"], 15)
+        self.assertEqual(t2["currency"], "S$")
+        self.assertEqual(t2["mutation"], "Vined")
+
+        # 7. Shady reappraise must ignore faded player echo below header (y=469) and pick real option (y=532)
+        echo_and_opt = [
+            _ln("Anything else, or we done here?", 1008, 390),
+            _ln("Can you appraise it again? [sS]", 960, 469),
+            _ln('1. ["Can you appraise it again? [1 s$]"]', 1120, 532),
+            _ln('3. ["Forget it."]', 1009, 590),
+        ]
+        dlg_re2 = parse_dialog_lines(echo_and_opt)
+        self.assertEqual(dlg_re2.kind, "REAPPRAISE")
+        self.assertEqual((dlg_re2.click_x, dlg_re2.click_y), (1120, 532))
+        self.assertEqual(dlg_re2.next_cost, 1)
+
+        # Isolated echo without option below it must wait as TYPING
+        isolated_echo = [
+            _ln("Anything else, or we done here?", 1008, 390),
+            _ln("Can you appraise it again? [sS]", 960, 469),
+            _ln('3. ["Forget it."]', 1009, 590),
+        ]
+        self.assertEqual(parse_dialog_lines(isolated_echo).kind, "TYPING")
+
+        # 8. Partial sliding toast `MutationRem` and OCR glyph confusion `Moumed` -> `Mourned`
+        partial_rem = parse_toast_lines([_ln("Appraised Big"), _ln("Weight Depressed"), _ln("MutationRem"), _ln("-1 S$")])
+        self.assertTrue(partial_rem["mutation_removed"])
+        self.assertEqual(partial_rem["mutation"], "")
+
+        moumed_toast = parse_toast_lines([
+            _ln("Appraised Moonstone"),
+            _ln("Weight Appraised ↑0.2kg"),
+            _ln("Mutation Changed ↑Moumed"),
+            _ln("-1 S$"),
+        ])
+        self.assertEqual(moumed_toast["mutation"], "Mourned")
+
+        # 9. Cursor-occluded "it" -> "jt" in REAPPRAISE must still match option 1
+        cursor_occluded = [
+            _ln("Is there anything else I can help you with?", 1066, 419),
+            _ln('1.["Can you appraise jt again?[25,872 c$]]', 1148, 537),
+            _ln('2.["How does\'appraising\'work?"]', 1100, 564),
+            _ln('3hlnNevermind."]', 1018, 594),
+        ]
+        dlg_occ_re = parse_dialog_lines(cursor_occluded)
+        self.assertEqual(dlg_occ_re.kind, "REAPPRAISE")
+        self.assertEqual((dlg_occ_re.click_x, dlg_occ_re.click_y), (1148, 537))
+        self.assertEqual(dlg_occ_re.next_cost, 25872)
+        self.assertEqual(dlg_occ_re.currency, "C$")
 
     def test_evaluate_appraisal_target_any_and_all(self):
         snap = AppraisalSnapshot(
@@ -413,6 +530,54 @@ class AutoAppraiseEngineTests(unittest.TestCase):
         self.assertFalse(host.running)
         self.assertEqual(states[-1], "Budget Reached")
 
+    def test_engine_shady_appraiser_auto_switches_to_shady_scrips(self):
+        config.APPRAISE_NPC_MODE = "auto"
+        config.APPRAISE_TARGET_MUTATIONS = "Vined"
+        config.APPRAISE_MAX_ROLLS = 10
+        config.APPRAISE_MAX_BUDGET = 10
+        config.APPRAISE_ROLL_DELAY = 0.01
+
+        dialogs = iter([
+            DialogState(kind="INITIAL_PROMPT", click_x=1102, click_y=520, currency="S$"),
+            DialogState(kind="CONFIRM_YES", click_x=987, click_y=548, next_cost=2, currency="S$"),
+            DialogState(kind="REAPPRAISE", click_x=1118, click_y=534, next_cost=3, currency="S$"),
+            DialogState(kind="REAPPRAISE", click_x=1118, click_y=534, next_cost=3, currency="S$"),
+        ])
+
+        class _ShadyVision:
+            def warmup(self):
+                pass
+
+            def read_dialog(self):
+                return next(dialogs, DialogState(kind="REAPPRAISE", click_x=1118, click_y=534, next_cost=3, currency="S$"))
+
+            def read_outcome(self, include_coins=False):
+                return AppraisalSnapshot(
+                    item_name="Driftwood",
+                    mutation="Vined",
+                    mutation_changed=True,
+                    spent_cost=2,
+                    currency="S$",
+                    toast_signature="Appraised Driftwood|Mutation Changed ↑ Vined|-2 S$",
+                )
+
+        host = _DummyHost()
+        logs = []
+        progress = []
+        eng = AutoAppraiseEngine(
+            host,
+            appraisal_vision=_ShadyVision(),
+            on_log=logs.append,
+            on_progress=progress.append,
+        )
+        eng._sleep_interruptible = lambda d, require_running=True: True
+        eng.run_iteration()
+        self.assertEqual(eng.currency, "S$")
+        self.assertEqual(eng.spent_coins, 2)
+        self.assertFalse(host.running)
+        self.assertEqual(progress[-1]["currency"], "S$")
+        self.assertTrue(any("-2 S$" in line and "total: 2 S$" in line for line in logs))
+
     def test_start_macro_allows_no_target_when_safety_limit_set(self):
         class _WarmupVision:
             def warmup(self):
@@ -467,12 +632,14 @@ class AutoAppraiseEngineTests(unittest.TestCase):
                 pass
             settings_manager.apply_settings_dict({
                 "app_mode": "appraise",
+                "appraise_npc_mode": "shady",
                 "appraise_target_mutations": "Hexed",
                 "appraise_require_sparkling": True,
                 "appraise_size_mode": "Big or Giant",
                 "appraise_match_mode": "all",
             })
             self.assertEqual(config.APP_MODE, "appraise")
+            self.assertEqual(config.APPRAISE_NPC_MODE, "shady")
             self.assertEqual(config.APPRAISE_TARGET_MUTATIONS, "Hexed")
             self.assertTrue(config.APPRAISE_REQUIRE_SPARKLING)
             self.assertEqual(config.APPRAISE_SIZE_MODE, "Big or Giant")
@@ -565,6 +732,16 @@ class AutoAppraiseEngineTests(unittest.TestCase):
                 self.assertEqual(config.APPRAISE_TARGET_MUTATIONS, "Abyssal, Hexed")
                 win.txt_appraise_mutations.setText("Abyssal")
                 self.assertEqual(config.APPRAISE_TARGET_MUTATIONS, "Abyssal")
+
+                idx_shady = win.combo_appraise_npc.findData("shady")
+                self.assertGreaterEqual(idx_shady, 0)
+                win.combo_appraise_npc.setCurrentIndex(idx_shady)
+                self.assertEqual(config.APPRAISE_NPC_MODE, "shady")
+                self.assertEqual(win.lbl_appraise_budget.text(), "Max Budget (S$)")
+                self.assertEqual(win.lbl_app_spent.text(), "0 S$")
+                win.update_appraise_progress({"rolls": 3, "spent": 12, "next_cost": 4, "currency": "S$", "last": "Vined"})
+                self.assertEqual(win.lbl_app_spent.text(), "12 S$")
+                self.assertEqual(win.lbl_app_next.text(), "4 S$")
 
                 win.set_app_mode("fishing")
                 self.assertEqual(win.worker.app_mode, "fishing")

@@ -1294,14 +1294,18 @@ class MainWindow(QMainWindow):
     def update_appraise_progress(self, info: dict):
         if not isinstance(info, dict):
             return
+        cur = str(
+            info.get("currency")
+            or ("S$" if str(getattr(config, "APPRAISE_NPC_MODE", "auto")).lower() == "shady" else "C$")
+        )
         if hasattr(self, "lbl_app_rolls"):
             self.lbl_app_rolls.setText(str(info.get("rolls", 0)))
         if hasattr(self, "lbl_app_spent"):
             spent = int(info.get("spent", 0) or 0)
-            self.lbl_app_spent.setText(f"{spent:,} C$")
+            self.lbl_app_spent.setText(f"{spent:,} {cur}")
         if hasattr(self, "lbl_app_next"):
             nxt = info.get("next_cost")
-            self.lbl_app_next.setText(f"{int(nxt):,} C$" if nxt is not None else "--")
+            self.lbl_app_next.setText(f"{int(nxt):,} {cur}" if nxt is not None else "--")
         if hasattr(self, "lbl_appraise_last"):
             last_s = info.get("last") or "--"
             self.lbl_appraise_last.setText(last_s)

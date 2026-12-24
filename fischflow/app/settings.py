@@ -80,6 +80,7 @@ _SETTING_SCHEMA = {
     "stellarwave_stopping_distance_multiplier": ("STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
     # Auto Appraise
     "app_mode": ("APP_MODE", str, None, None),
+    "appraise_npc_mode": ("APPRAISE_NPC_MODE", str, None, None),
     "appraise_target_mutations": ("APPRAISE_TARGET_MUTATIONS", str, None, None),
     "appraise_require_alpha": ("APPRAISE_REQUIRE_ALPHA", bool, None, None),
     "appraise_require_shiny": ("APPRAISE_REQUIRE_SHINY", bool, None, None),
@@ -150,7 +151,11 @@ def apply_settings_dict(data: dict) -> dict:
         elif key == "hotkey_exit":
             val = normalize_hotkey(val, default="F6")
         elif key == "app_mode":
-            val = "appraise" if val.lower() == "appraise" else "fishing"
+            low_mode = val.lower()
+            val = low_mode if low_mode in ("fishing", "appraise", "shake") else "fishing"
+        elif key == "appraise_npc_mode":
+            low_npc = val.lower()
+            val = low_npc if low_npc in ("auto", "standard", "shady") else "auto"
         elif key == "appraise_match_mode":
             val = "all" if val.lower() == "all" else "any"
         elif key == "appraise_size_mode":

@@ -61,8 +61,9 @@ def build_appraise_panel(win) -> QWidget:
     stat_row = QHBoxLayout()
     stat_row.setSpacing(22)
     stat_row.setContentsMargins(2, 2, 2, 0)
+    init_cur = "S$" if str(getattr(config, "APPRAISE_NPC_MODE", "auto")).lower() == "shady" else "C$"
     win.lbl_app_rolls = build_stat_item(stat_row, "Rolls", "0", "#e6e6e6")
-    win.lbl_app_spent = build_stat_item(stat_row, "Spent", "0 C$", "#e6e6e6")
+    win.lbl_app_spent = build_stat_item(stat_row, "Spent", f"0 {init_cur}", "#e6e6e6")
     win.lbl_app_next = build_stat_item(stat_row, "Next Roll", "--", "#e6e6e6")
     stat_row.addStretch()
     m_lay.addLayout(stat_row)
@@ -183,33 +184,45 @@ def build_appraise_panel(win) -> QWidget:
     safe_grid.setColumnMinimumWidth(2, 12)
     safe_grid.setColumnStretch(4, 1)
 
-    safe_grid.addWidget(QLabel("Max Rolls"), 0, 0, Qt.AlignVCenter)
+    safe_grid.addWidget(QLabel("Appraiser NPC"), 0, 0, Qt.AlignVCenter)
+    win.combo_appraise_npc = QComboBox()
+    win.combo_appraise_npc.addItem("Auto Detect (C$ / S$)", "auto")
+    win.combo_appraise_npc.addItem("Standard / Drowned / Treasure (C$)", "standard")
+    win.combo_appraise_npc.addItem("Shady Appraiser (S$)", "shady")
+    npc_mode = str(getattr(config, "APPRAISE_NPC_MODE", "auto") or "auto").lower()
+    idx_npc = win.combo_appraise_npc.findData(npc_mode)
+    win.combo_appraise_npc.setCurrentIndex(idx_npc if idx_npc >= 0 else 0)
+    win.combo_appraise_npc.currentIndexChanged.connect(lambda: on_appraise_config_changed(win))
+    safe_grid.addWidget(win.combo_appraise_npc, 0, 1, 1, 4)
+
+    safe_grid.addWidget(QLabel("Max Rolls"), 1, 0, Qt.AlignVCenter)
     win.spin_appraise_max_rolls = GroupedSpinBox()
     win.spin_appraise_max_rolls.setRange(0, 100000)
     win.spin_appraise_max_rolls.setSpecialValueText("Unlimited")
     win.spin_appraise_max_rolls.setValue(int(getattr(config, "APPRAISE_MAX_ROLLS", 100) or 0))
     win.spin_appraise_max_rolls.valueChanged.connect(lambda: on_appraise_config_changed(win))
-    safe_grid.addWidget(win.spin_appraise_max_rolls, 0, 1)
+    safe_grid.addWidget(win.spin_appraise_max_rolls, 1, 1)
 
-    safe_grid.addWidget(QLabel("Roll Delay (s)"), 0, 3, Qt.AlignVCenter)
+    safe_grid.addWidget(QLabel("Roll Delay (s)"), 1, 3, Qt.AlignVCenter)
     win.spin_appraise_delay = QDoubleSpinBox()
     win.spin_appraise_delay.setRange(0.25, 5.0)
     win.spin_appraise_delay.setSingleStep(0.05)
     win.spin_appraise_delay.setValue(float(getattr(config, "APPRAISE_ROLL_DELAY", 0.75) or 0.75))
     win.spin_appraise_delay.valueChanged.connect(lambda: on_appraise_config_changed(win))
-    safe_grid.addWidget(win.spin_appraise_delay, 0, 4)
+    safe_grid.addWidget(win.spin_appraise_delay, 1, 4)
 
-    safe_grid.addWidget(QLabel("Max Budget (C$)"), 1, 0, Qt.AlignVCenter)
+    win.lbl_appraise_budget = QLabel("Max Budget (C$/S$)")
+    safe_grid.addWidget(win.lbl_appraise_budget, 2, 0, Qt.AlignVCenter)
     win.spin_appraise_budget = GroupedSpinBox()
     win.spin_appraise_budget.setRange(0, 1000000000)
     win.spin_appraise_budget.setSingleStep(1000)
     win.spin_appraise_budget.setSpecialValueText("Unlimited")
     win.spin_appraise_budget.setToolTip(
-        "Supports plain digits (100000000), dots (100.000.000), or commas (100,000,000). 0 = Unlimited."
+        "Supports plain digits (100000000), dots (100.000.000), or commas (100,000,000). 0 = Unlimited. Currency follows active Appraiser (C$ or S$)."
     )
     win.spin_appraise_budget.setValue(int(getattr(config, "APPRAISE_MAX_BUDGET", 0) or 0))
     win.spin_appraise_budget.valueChanged.connect(lambda: on_appraise_config_changed(win))
-    safe_grid.addWidget(win.spin_appraise_budget, 1, 1, 1, 4)
+    safe_grid.addWidget(win.spin_appraise_budget, 2, 1, 1, 4)
 
     s_lay.addLayout(safe_grid)
 
@@ -235,8 +248,25 @@ def build_appraise_panel(win) -> QWidget:
     lay.addWidget(safe_card)
     lay.addStretch()
 
+    _refresh_npc_currency_labels(win)
     _refresh_non_appraisable_warning(win)
     return page
+
+
+def _refresh_npc_currency_labels(win) -> None:
+    mode = str(getattr(config, "APPRAISE_NPC_MODE", "auto") or "auto").lower()
+    if hasattr(win, "lbl_appraise_budget"):
+        if mode == "shady":
+            win.lbl_appraise_budget.setText("Max Budget (S$)")
+        elif mode == "standard":
+            win.lbl_appraise_budget.setText("Max Budget (C$)")
+        else:
+            win.lbl_appraise_budget.setText("Max Budget (C$/S$)")
+    if hasattr(win, "lbl_app_spent") and not getattr(getattr(win, "worker", None), "running", False):
+        cur_txt = win.lbl_app_spent.text().strip()
+        if cur_txt.startswith("0 "):
+            cur = "S$" if mode == "shady" else "C$"
+            win.lbl_app_spent.setText(f"0 {cur}")
 
 
 def _add_selected_preset(win) -> None:
@@ -306,9 +336,12 @@ def on_appraise_config_changed(win) -> None:
     config.APPRAISE_SIZE_MODE = win.combo_appraise_size.currentText()
     config.APPRAISE_MIN_WEIGHT_KG = win.spin_appraise_min_weight.value()
     config.APPRAISE_MATCH_MODE = str(win.combo_appraise_match.currentData() or "any")
+    if hasattr(win, "combo_appraise_npc"):
+        config.APPRAISE_NPC_MODE = str(win.combo_appraise_npc.currentData() or "auto")
     config.APPRAISE_MAX_ROLLS = win.spin_appraise_max_rolls.value()
     config.APPRAISE_MAX_BUDGET = win.spin_appraise_budget.value()
     config.APPRAISE_ROLL_DELAY = win.spin_appraise_delay.value()
+    _refresh_npc_currency_labels(win)
     _refresh_non_appraisable_warning(win)
 
 
@@ -328,6 +361,8 @@ def sync_appraise_widgets_from_config(win) -> None:
         win.spin_appraise_budget,
         win.spin_appraise_delay,
     ]
+    if hasattr(win, "combo_appraise_npc"):
+        widgets.append(win.combo_appraise_npc)
     for w in widgets:
         w.blockSignals(True)
     try:
@@ -340,10 +375,15 @@ def sync_appraise_widgets_from_config(win) -> None:
         win.spin_appraise_min_weight.setValue(float(getattr(config, "APPRAISE_MIN_WEIGHT_KG", 0.0) or 0.0))
         match_val = str(getattr(config, "APPRAISE_MATCH_MODE", "any")).lower()
         win.combo_appraise_match.setCurrentIndex(1 if match_val == "all" else 0)
+        if hasattr(win, "combo_appraise_npc"):
+            npc_val = str(getattr(config, "APPRAISE_NPC_MODE", "auto") or "auto").lower()
+            idx_npc = win.combo_appraise_npc.findData(npc_val)
+            win.combo_appraise_npc.setCurrentIndex(idx_npc if idx_npc >= 0 else 0)
         win.spin_appraise_max_rolls.setValue(int(getattr(config, "APPRAISE_MAX_ROLLS", 100) or 0))
         win.spin_appraise_budget.setValue(int(getattr(config, "APPRAISE_MAX_BUDGET", 0) or 0))
         win.spin_appraise_delay.setValue(float(getattr(config, "APPRAISE_ROLL_DELAY", 0.75) or 0.75))
     finally:
         for w in widgets:
             w.blockSignals(False)
+    _refresh_npc_currency_labels(win)
     _refresh_non_appraisable_warning(win)
