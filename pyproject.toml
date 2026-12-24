@@ -9,7 +9,7 @@ description = "Cross-platform open-source computer-vision fishing automation for
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "PyQt5>=5.15",
+    "PyQt5>=5.15,<5.15.12",
     "opencv-python>=4.8",
     "numpy>=1.24",
     "mss>=9.0",
