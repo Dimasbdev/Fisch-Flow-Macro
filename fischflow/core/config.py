@@ -82,6 +82,30 @@ HALIBUT_HARPOON_STOPPING_DISTANCE_MULTIPLIER = 2.6
 STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER = 3.0
 STELLARWAVE_CLICK_SIGNS = True
 
+# Pinion's Aria Parameters & Unified Falling-Note Corridor Capture Box
+PINION_STOPPING_DISTANCE_MULTIPLIER = 2.2
+PINION_BAR_MARGIN_X = max(16, int(round(SCREEN_WIDTH * 0.02)))
+# Extra bottom margin covers both standard hotbar-visible bar (y~901..947) and collapsed-hotbar bar (y~952..997)
+PINION_BAR_BOTTOM_EXTRA = int(round(72 * (SCREEN_HEIGHT / 1080.0)))
+MONITOR_PINION = {
+    "left": max(WINDOW_X, BAR_LEFT - PINION_BAR_MARGIN_X),
+    "top": WINDOW_Y,
+    "width": min(SCREEN_WIDTH, BAR_WIDTH + 2 * PINION_BAR_MARGIN_X),
+    "height": min(SCREEN_HEIGHT, (BAR_BOTTOM - WINDOW_Y) + int(round(68 * (SCREEN_HEIGHT / 1080.0)))),
+}
+
+# Duskwire Parameters & Extended Track Capture Box
+DUSKWIRE_STOPPING_DISTANCE_MULTIPLIER = 2.8
+DUSKWIRE_MARGIN_X = max(12, int(round(SCREEN_WIDTH * 0.00625)))
+DUSKWIRE_BAR_BOTTOM_EXTRA = int(round(70 * (SCREEN_HEIGHT / 1080.0)))
+_DUSKWIRE_TOP = max(WINDOW_Y, BAR_TOP - int(round(24 * (SCREEN_HEIGHT / 1080.0))))
+MONITOR_DUSKWIRE = {
+    "left": max(WINDOW_X, BAR_LEFT - DUSKWIRE_MARGIN_X),
+    "top": _DUSKWIRE_TOP,
+    "width": min(SCREEN_WIDTH, BAR_WIDTH + 2 * DUSKWIRE_MARGIN_X),
+    "height": min(SCREEN_HEIGHT - (_DUSKWIRE_TOP - WINDOW_Y), BAR_HEIGHT + int(round(90 * (SCREEN_HEIGHT / 1080.0)))),
+}
+
 # Stellarwave Melody capture box (12 overhead stars + 12 shuffled track slots)
 STELLARWAVE_BAR_LEFT = WINDOW_X + int(round(SCREEN_WIDTH * 0.220))
 STELLARWAVE_BAR_RIGHT = WINDOW_X + int(round(SCREEN_WIDTH * 0.780))
@@ -227,6 +251,8 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
     global BAR_BOTTOM_EXTRA, MONITOR_BAR_DREAMBREAKER, MONITOR_BAR_BELLONA
     global BELLONA_BAR_LEFT, BELLONA_BAR_RIGHT, BELLONA_BAR_WIDTH, BELLONA_BAR_TOP, BELLONA_BAR_BOTTOM, BELLONA_BAR_HEIGHT
     global STELLARWAVE_BAR_LEFT, STELLARWAVE_BAR_RIGHT, STELLARWAVE_CAPTURE_TOP, STELLARWAVE_CAPTURE_BOTTOM, MONITOR_STELLARWAVE
+    global PINION_BAR_MARGIN_X, PINION_BAR_BOTTOM_EXTRA, MONITOR_PINION
+    global DUSKWIRE_MARGIN_X, DUSKWIRE_BAR_BOTTOM_EXTRA, MONITOR_DUSKWIRE
     global FAIRY_NOTE_H, FAIRY_NOTE_TOP, FAIRY_NOTE_LEFT, FAIRY_NOTE_WIDTH, FAIRY_NOTE_HEIGHT, MONITOR_FAIRY_REGION, MONITOR_FAIRY_COMBINED
     global CAST_POS_X, CAST_POS_Y
 
@@ -299,6 +325,25 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
         "top": STELLARWAVE_CAPTURE_TOP,
         "width": max(100, STELLARWAVE_BAR_RIGHT - STELLARWAVE_BAR_LEFT),
         "height": max(60, STELLARWAVE_CAPTURE_BOTTOM - STELLARWAVE_CAPTURE_TOP),
+    }
+
+    PINION_BAR_MARGIN_X = max(16, int(round(w * 0.02)))
+    PINION_BAR_BOTTOM_EXTRA = int(round(72 * (h / 1080.0)))
+    MONITOR_PINION = {
+        "left": max(WINDOW_X, BAR_LEFT - PINION_BAR_MARGIN_X),
+        "top": WINDOW_Y,
+        "width": min(w, BAR_WIDTH + 2 * PINION_BAR_MARGIN_X),
+        "height": min(h, (BAR_BOTTOM - WINDOW_Y) + int(round(68 * (h / 1080.0)))),
+    }
+
+    DUSKWIRE_MARGIN_X = max(12, int(round(w * 0.00625)))
+    DUSKWIRE_BAR_BOTTOM_EXTRA = int(round(70 * (h / 1080.0)))
+    duskwire_top = max(WINDOW_Y, BAR_TOP - int(round(24 * (h / 1080.0))))
+    MONITOR_DUSKWIRE = {
+        "left": max(WINDOW_X, BAR_LEFT - DUSKWIRE_MARGIN_X),
+        "top": duskwire_top,
+        "width": min(w, BAR_WIDTH + 2 * DUSKWIRE_MARGIN_X),
+        "height": min(h - (duskwire_top - WINDOW_Y), BAR_HEIGHT + int(round(90 * (h / 1080.0)))),
     }
 
     top_y = fairy_top_y(w, h)

@@ -540,6 +540,8 @@ class FishingEngine:
         is_bellona = (canonical_rod == "Bellona's Waraxe")
         is_fairy = (canonical_rod == "Black Fairy")
         is_stellar = (canonical_rod == "Stellarwave Melody")
+        is_pinion = (canonical_rod == "Pinion's Aria")
+        is_duskwire = (canonical_rod == "Duskwire")
 
         if is_bellona:
             self.host.bellona_ctrl.reset()
@@ -673,11 +675,12 @@ class FishingEngine:
                         bar_right=info.get("bar_right", -1),
                         special_rod=self.host.special_rod,
                         inverted=bool(info.get("inverted", False)),
+                        is_note=bool(info.get("is_note", False)),
                     )
                 else:
                     self.host.reel_ctrl.release()
 
-                loop_dt = 0.004 if is_fairy else 0.008
+                loop_dt = 0.004 if (is_fairy or is_pinion or is_duskwire) else 0.008
                 rem = loop_dt - (time.perf_counter() - loop_t0)
                 if rem > 0.0005:
                     time.sleep(rem)

@@ -78,6 +78,8 @@ _SETTING_SCHEMA = {
     # Stellarwave Melody
     "stellarwave_click_signs": ("STELLARWAVE_CLICK_SIGNS", bool, None, None),
     "stellarwave_stopping_distance_multiplier": ("STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
+    # Duskwire
+    "duskwire_stopping_distance_multiplier": ("DUSKWIRE_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
     # Auto Appraise
     "app_mode": ("APP_MODE", str, None, None),
     "appraise_npc_mode": ("APPRAISE_NPC_MODE", str, None, None),

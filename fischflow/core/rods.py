@@ -28,6 +28,8 @@ class RodProfile:
     is_ruinous: bool = False
     is_dreambreaker: bool = False
     is_stellarwave: bool = False
+    is_pinion: bool = False
+    is_duskwire: bool = False
 
 
 ROD_PROFILES: Tuple[RodProfile, ...] = (
@@ -243,6 +245,36 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         status_label="Stellarwave: Zodiac Wheel",
         has_tuning_panel="stellarwave",
         is_stellarwave=True,
+    ),
+    RodProfile(
+        name="Pinion's Aria",
+        gui_label="Pinion's Aria",
+        cli_flags=("--pinion-aria", "--pinion"),
+        match_tokens=("pinion", "aria"),
+        stop_mult_attr="PINION_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#c084fc",
+        fill_rgba=(162, 215, 252, 85),
+        gradient_stops=(
+            (0.0, (162, 215, 252, 95)),
+            (1.0, (212, 168, 255, 95)),
+        ),
+        status_label="Pinion's Aria: Note Intercept",
+        is_pinion=True,
+    ),
+    RodProfile(
+        name="Duskwire",
+        gui_label="Duskwire",
+        cli_flags=("--duskwire",),
+        match_tokens=("duskwire",),
+        stop_mult_attr="DUSKWIRE_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#f87171",
+        fill_rgba=(220, 60, 75, 85),
+        gradient_stops=(
+            (0.0, (248, 113, 113, 95)),
+            (1.0, (30, 12, 18, 95)),
+        ),
+        status_label="Duskwire: Narrow Track",
+        is_duskwire=True,
     ),
 )
 

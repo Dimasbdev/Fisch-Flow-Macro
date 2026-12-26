@@ -278,6 +278,7 @@ class ReelController:
         self._hold_sent_at = 0.0
         self._last_toggle_t = 0.0
         self._last_pwm_t = 0.0
+        self._prev_is_note = False
 
     def reset(self):
         """Reset controller state when a new minigame begins."""
@@ -295,6 +296,7 @@ class ReelController:
         self._hold_sent_at = 0.0
         self._last_toggle_t = 0.0
         self._last_pwm_t = 0.0
+        self._prev_is_note = False
 
     def hold(self):
         now = time.perf_counter()
@@ -314,7 +316,7 @@ class ReelController:
             self.is_holding = False
             self._last_toggle_t = time.perf_counter()
 
-    def update(self, bar_center, fish_x, frame_width, bar_left=-1, bar_right=-1, special_rod=None, inverted=False):
+    def update(self, bar_center, fish_x, frame_width, bar_left=-1, bar_right=-1, special_rod=None, inverted=False, is_note=False):
         """
         Compute PD + center-lock PWM steering correction and actuate mouse hold/release.
         Supports standard rods, Tryhard Rod, Astraeus Serenade, Dreambreaker,
@@ -359,7 +361,14 @@ class ReelController:
                 # Bar reached physical track edge: zero wall-ward velocity to avoid holding and bouncing hard
                 self.bar_vel = 0.0
 
-            if fish_x != self.prev_fish_x:
+            is_note_now = bool(is_note)
+            note_switched = is_note_now != getattr(self, "_prev_is_note", False)
+            target_jumped = abs(fish_x - self.prev_fish_x) > max(65.0, float(frame_width) * 0.085)
+            if note_switched or (is_note_now and target_jumped):
+                # Do not treat a discrete fish<->note target switch as physical velocity!
+                self.fish_vel = 0.0
+                self.last_fish_move_t = now
+            elif fish_x != self.prev_fish_x:
                 ref_ft = min(self.prev_time, self.last_fish_move_t) if self.last_fish_move_t > 0 else self.prev_time
                 dt_f = max(0.004, min(0.25, now - ref_ft))
                 raw_fish_vel = max(-max_vel, min(max_vel, (fish_x - self.prev_fish_x) / dt_f))
@@ -375,6 +384,7 @@ class ReelController:
             self.last_bar_move_t = now
             self.last_fish_move_t = now
 
+        self._prev_is_note = bool(is_note)
         self.prev_bar_x = bar_center
         self.prev_fish_x = fish_x
         self.prev_time = now
@@ -414,6 +424,8 @@ class ReelController:
         # 3. Stopping Distance (inertia prediction via central Rod Registry)
         rod_l = str(special_rod or "").lower()
         stop_mult = get_stopping_multiplier(special_rod)
+        if is_note:
+            stop_mult = min(stop_mult, 1.85)
         stop_scale = getattr(config, 'STOPPING_DISTANCE_SCALE', 0.06)
         stop_dist = max(abs(rel_vel) * (stop_mult * stop_scale), (rel_vel * rel_vel) / 1400.0)
 
@@ -452,7 +464,12 @@ class ReelController:
         # X11 hold-desync recovery (when Sober misses a press during fast transitions):
         # if hold has been active >= desync_wait (0.75s for Tryhard to avoid breaking high-speed braking)
         # yet the bar keeps sliding away from the target, release briefly for a clean re-press.
-        desync_wait = 0.75 if "tryhard" in rod_l else 0.22
+        if "tryhard" in rod_l:
+            desync_wait = 0.75
+        elif "duskwire" in rod_l:
+            desync_wait = 0.45
+        else:
+            desync_wait = 0.22
         stuck_wrong_dir = (
             (bar_right < frame_width - 5 and pos_error > 20 and self.bar_vel >= 240.0)
             if inverted
@@ -474,6 +491,10 @@ class ReelController:
                 # Tryhard asymmetric braking: leftward drive (hold ~762 px/s^2) is weaker than rightward (release ~907 px/s^2)
                 stop_scale_th = max(0.5, stop_mult / 3.0)
                 brake_den = (1550.0 if rel_vel >= 0 else 1320.0) / stop_scale_th
+            elif "duskwire" in rod_l:
+                # Duskwire narrow bar: crisp asymmetric braking scaled by stopping distance multiplier
+                stop_scale_dw = max(0.5, stop_mult / 2.8)
+                brake_den = (1580.0 if rel_vel >= 0 else 1360.0) / stop_scale_dw
             else:
                 brake_den = 1600.0
             control_out = pos_error + (rel_vel * ctr_look) + ((rel_vel * abs(rel_vel)) / brake_den)

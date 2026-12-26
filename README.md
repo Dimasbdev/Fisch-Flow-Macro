@@ -64,9 +64,9 @@ Quick start with `FischFlow.exe`:
   - **AFK Auto-Retry & Safety Pause**: Runs configurable safety cooldown + auto-retry cycles (`25s`, max `3x`) for transient lag/popups before pausing cleanly on persistent failures or window close.
 - **Persistent Settings**
   - Saves timings, safety toggles, rod profiles, per-rod tuning (including custom **Black Fairy** keybind), and Auto Appraise / Auto Shake preferences in `fischflow_settings.json`.
-- **Supported Rod Profiles (18+ Special Rods)**
+- **Supported Rod Profiles (20+ Special Rods)**
   - **Standard Rod (Default)**: Use this for **any rod with a normal white minigame bar** (Carbon, Steady, Rapid, Depths, Trident, Seraphic, Heaven's, No-Life, etc.).
-  - **Special Rods** *(select only if you use one of these)*: **Stellarwave Melody** (Zodiac Wheel sign auto-click), **Black Fairy** (customizable ability keybind via preset/Bind Key), **Bellona's Waraxe**, **Astraeus Serenade**, **Tryhard Rod**, **Ruinous Oath**, **Sanguine Spire**, **Rainbow Cluster**, **Toxinburst**, **Fabulous Rod**, **Dreambreaker**, **Igneous Rupturer**, **Evil Pitchfork**, **Toxic Spire**, **Onirifalx**, **Verdant Oath**, **Blade of Glorp**, and **Halibut Harpoon**.
+  - **Special Rods** *(select only if you use one of these)*: **Pinion's Aria** (Dual-Coverage + timed gravity falling-note intercept), **Duskwire** (dark/dimmed gradient + `♪` emblem width-calibrated tracker), **Stellarwave Melody** (Zodiac Wheel sign auto-click), **Black Fairy** (customizable ability keybind via preset/Bind Key), **Bellona's Waraxe**, **Astraeus Serenade**, **Tryhard Rod**, **Ruinous Oath**, **Sanguine Spire**, **Rainbow Cluster**, **Toxinburst**, **Fabulous Rod**, **Dreambreaker**, **Igneous Rupturer**, **Evil Pitchfork**, **Toxic Spire**, **Onirifalx**, **Verdant Oath**, **Blade of Glorp**, and **Halibut Harpoon**.
 
 ---
 

@@ -72,6 +72,8 @@ from .black_fairy import (
     detect_black_fairy,
 )
 from .stellarwave import StellarwaveState, detect_stellarwave
+from .pinion_aria import PinionScanner, detect_pinion
+from .duskwire import DuskwireScanner, detect_duskwire
 
 # Declarative table of themed bar+fish detectors handled by GameVision._detect_themed_bar_rod
 _THEMED_ROD_SPECS = {
@@ -105,6 +107,8 @@ class GameVision:
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
+        self.monitor_pinion = getattr(config, "MONITOR_PINION", config.MONITOR_BAR)
+        self.monitor_duskwire = getattr(config, "MONITOR_DUSKWIRE", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         self.last_fish_x = -1
@@ -116,6 +120,8 @@ class GameVision:
         self.dreambreaker_tracker = DreambreakerTracker()
         self.bellona_scanner = BellonaScanner()
         self.stellarwave_state = StellarwaveState()
+        self.pinion_scanner = PinionScanner()
+        self.duskwire_scanner = DuskwireScanner()
         self.fairy_scanner = FairyScanner(
             getattr(config, "SCREEN_WIDTH", 1920),
             getattr(config, "SCREEN_HEIGHT", 1080),
@@ -154,6 +160,8 @@ class GameVision:
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
+        self.monitor_pinion = getattr(config, "MONITOR_PINION", config.MONITOR_BAR)
+        self.monitor_duskwire = getattr(config, "MONITOR_DUSKWIRE", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         if hasattr(self, "fairy_scanner") and self.fairy_scanner:
@@ -162,6 +170,10 @@ class GameVision:
             self.fairy_scanner.reset()
         if hasattr(self, "stellarwave_state") and self.stellarwave_state:
             self.stellarwave_state.reset()
+        if hasattr(self, "pinion_scanner") and self.pinion_scanner:
+            self.pinion_scanner.reset()
+        if hasattr(self, "duskwire_scanner") and self.duskwire_scanner:
+            self.duskwire_scanner.reset()
         return res
 
     def auto_detect_resolution(self):
@@ -183,9 +195,13 @@ class GameVision:
         self.bellona_scanner.reset()
         self.fairy_scanner.reset()
         self.stellarwave_state.reset()
+        self.pinion_scanner.reset()
+        self.duskwire_scanner.reset()
         fairy_lw_clear()
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
         self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
+        self.monitor_pinion = getattr(config, "MONITOR_PINION", config.MONITOR_BAR)
+        self.monitor_duskwire = getattr(config, "MONITOR_DUSKWIRE", config.MONITOR_BAR)
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
@@ -292,6 +308,10 @@ class GameVision:
             mon = self.monitor_dreambreaker
         elif canonical == "Stellarwave Melody":
             mon = getattr(self, "monitor_stellarwave", getattr(config, "MONITOR_STELLARWAVE", self.monitor))
+        elif canonical == "Pinion's Aria":
+            mon = getattr(self, "monitor_pinion", getattr(config, "MONITOR_PINION", self.monitor))
+        elif canonical == "Duskwire":
+            mon = getattr(self, "monitor_duskwire", getattr(config, "MONITOR_DUSKWIRE", self.monitor))
         elif canonical != "Black Fairy":
             mon = getattr(config, "MONITOR_BAR_STANDARD", self.monitor)
         else:
@@ -1231,6 +1251,14 @@ class GameVision:
         """Detect Stellarwave Melody catching bar, needle/note fish, and Zodiac Wheel slots."""
         return detect_stellarwave(frame_rgb, state=self.stellarwave_state)
 
+    def detect_pinion(self, frame_rgb):
+        """Detect Pinion's Aria bar, wing/needle fish, falling notes, and intercept target."""
+        return detect_pinion(frame_rgb, scanner=self.pinion_scanner)
+
+    def detect_duskwire(self, frame_rgb):
+        """Detect Duskwire bar, ♪ emblem, and tall vertical fish needle."""
+        return detect_duskwire(frame_rgb, scanner=self.duskwire_scanner)
+
     def detect_bar_and_fish(self, frame_rgb, special_rod=None, note_frame_rgb=None):
         """
         Dispatch minigame bar & fish detection based on the active rod profile.
@@ -1259,6 +1287,10 @@ class GameVision:
             return self.detect_black_fairy(frame_rgb, note_frame_rgb=note_frame_rgb)
         if canonical == "Stellarwave Melody":
             return self.detect_stellarwave(frame_rgb)
+        if canonical == "Pinion's Aria":
+            return self.detect_pinion(frame_rgb)
+        if canonical == "Duskwire":
+            return self.detect_duskwire(frame_rgb)
 
         return self._detect_standard(frame_rgb, special_rod)
 

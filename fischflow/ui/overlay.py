@@ -324,9 +324,15 @@ class BarOverlay(QWidget):
         else:
             win_x = getattr(config, "WINDOW_X", 0)
             track_l = getattr(config, "BAR_LEFT", 579) - win_x
+            if profile.is_pinion:
+                pin_left = getattr(config, "MONITOR_PINION", {}).get("left", config.BAR_LEFT) - win_x
+                track_l = min(track_l, pin_left)
+            elif profile.is_duskwire:
+                dw_left = getattr(config, "MONITOR_DUSKWIRE", {}).get("left", config.BAR_LEFT) - win_x
+                track_l = min(track_l, dw_left)
             bar_w = getattr(config, "BAR_WIDTH", 762)
             dirty_x = max(0, track_l - 80)
-            dirty_w = min(self.width() - dirty_x, bar_w + 160)
+            dirty_w = min(self.width() - dirty_x, bar_w + 200)
             self.update(dirty_x, 0, dirty_w, self.height())
 
     def paintEvent(self, event):
@@ -346,20 +352,31 @@ class BarOverlay(QWidget):
         if profile.is_bellona:
             track_left = getattr(config, "BELLONA_BAR_LEFT", 96) - window_x
             track_right = getattr(config, "BELLONA_BAR_RIGHT", 1824) - window_x
+            origin_x = track_left
         elif profile.is_stellarwave:
             track_left = getattr(config, "STELLARWAVE_BAR_LEFT", 422) - window_x
             track_right = getattr(config, "STELLARWAVE_BAR_RIGHT", 1498) - window_x
+            origin_x = track_left
         else:
             track_left = getattr(config, "BAR_LEFT", 579) - window_x
             track_right = getattr(config, "BAR_RIGHT", 1341) - window_x
+            if profile.is_pinion:
+                origin_x = getattr(config, "MONITOR_PINION", {}).get("left", config.BAR_LEFT) - window_x
+            elif profile.is_duskwire:
+                origin_x = getattr(config, "MONITOR_DUSKWIRE", {}).get("left", config.BAR_LEFT) - window_x
+            else:
+                origin_x = track_left
 
-        origin_x = track_left
         draw_track_left = track_left
         draw_track_right = track_right
 
         # Draw uniformly below the Roblox minigame & progress UI (and strictly outside CV capture strips)
         if profile.is_dreambreaker:
             extra_bottom = getattr(config, "BAR_BOTTOM_EXTRA", 65)
+        elif profile.is_pinion:
+            extra_bottom = getattr(config, "PINION_BAR_BOTTOM_EXTRA", 72)
+        elif profile.is_duskwire:
+            extra_bottom = getattr(config, "DUSKWIRE_BAR_BOTTOM_EXTRA", 70)
         elif profile.is_stellarwave:
             bar_top_val = getattr(config, "BAR_TOP", 910)
             cap_bot = getattr(config, "STELLARWAVE_CAPTURE_BOTTOM", bar_top_val + self.bar_height + 44)
@@ -430,6 +447,15 @@ class BarOverlay(QWidget):
             fx = origin_x + fish_x
             f_col = QColor("#f59e0b")
             self._draw_target_marker(painter, fx, bar_y, f_col)
+
+        if profile.is_pinion:
+            note_x = self.info.get("note_x", -1)
+            if note_x is not None and note_x >= 0:
+                self._draw_target_marker(painter, origin_x + note_x, bar_y, QColor("#38bdf8"), dashed=True)
+            if self.info.get("is_note", False):
+                tgt_x = self.info.get("target_x", -1)
+                if tgt_x is not None and tgt_x >= 0 and abs(tgt_x - fish_x) > 4:
+                    self._draw_target_marker(painter, origin_x + tgt_x, bar_y, QColor("#a855f7"))
 
     def _paint_bellona(self, painter, origin_x, bar_y, bar_h, track_l, track_r):
         mid_x = (track_l + track_r) / 2.0
