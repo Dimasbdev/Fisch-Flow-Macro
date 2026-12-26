@@ -39,6 +39,7 @@ jobs:
 
   build-windows:
     name: Windows Tests & Build FischFlow.exe
+    needs: test-linux
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -147,3 +148,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/FischFlow.exe
+          generate_release_notes: true
