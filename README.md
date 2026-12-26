@@ -5,6 +5,7 @@
   <a href="https://github.com/Dimasbdev/Fisch-Flow-Macro/actions"><img src="https://img.shields.io/github/actions/workflow/status/Dimasbdev/Fisch-Flow-Macro/build-windows.yml?branch=main&style=flat-square&label=CI%20%26%20Build" alt="Build & Tests" /></a>
   <a href="#-key-features"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(X11%20%2F%20Sober)-2563eb?style=flat-square" alt="Platform" /></a>
   <a href="#-installation--usage-from-source"><img src="https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square" alt="Python" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-16a34a?style=flat-square" alt="License: GPL-3.0" /></a>
 </p>
 
 **FischFlow** is an open-source, cross-platform **Roblox Fisch macro** for **Windows** and **Linux (X11 / Sober / XWayland)**. It combines **Auto Fishing** (real-time PD + PWM center-lock bar tracking for 18+ special rods), **Auto Appraise** (visual RapidOCR for Standard, Drowned, and **Shady Appraiser `S$`**), and **Auto Shake** — all using pure screen capture and standard OS input without reading or injecting into game memory.
@@ -150,3 +151,10 @@ If something isn't detecting properly or crashes:
    - **OS & Environment:** Windows 10/11 or Linux (distro, X11/Wayland/Sober) + `.exe` or Python source.
    - **Display & Mode:** Screen resolution, display scaling (`100%`), mode (`Auto Fishing` / `Auto Appraise` / `Auto Shake`), and active **Rod Profile** or **Appraiser NPC**.
    - **Logs & Screenshot:** Output of `python3 main.py --check`, `fischflow_crash.log` (if generated alongside `FischFlow.exe`), and a screenshot of the issue (plus `tools/screen_diag.py` output if bar-related).
+
+---
+
+## License
+
+
+This project is licensed under the **GNU General Public License v3.0 (`GPL-3.0`)** — see [LICENSE](LICENSE) for the full text.

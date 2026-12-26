@@ -7,6 +7,10 @@ name = "fischflow"
 version = "1.2.1"
 description = "Cross-platform open-source computer-vision fishing automation for Roblox Fisch (Linux-first & Windows)"
 readme = "README.md"
+license = {file = "LICENSE"}
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+]
 requires-python = ">=3.10"
 dependencies = [
     "PyQt5>=5.15,<5.15.12",
