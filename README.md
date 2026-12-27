@@ -23,8 +23,8 @@
 
 For Windows users who want to run the **Fisch macro** without installing Python:
 
-- **Direct Download:** [**FischFlow.exe (Latest Release)**](https://github.com/Dimasbdev/Fisch-Flow-Macro/releases/latest/download/FischFlow.exe)
-- **All Releases & Changelogs:** [**GitHub Releases**](https://github.com/Dimasbdev/Fisch-Flow-Macro/releases)
+- **Download `FischFlow.exe`:** [**Latest Release & Changelogs**](https://github.com/Dimasbdev/Fisch-Flow-Macro/releases/latest)
+- **All Releases:** [**GitHub Releases**](https://github.com/Dimasbdev/Fisch-Flow-Macro/releases)
 
 Quick start with `FischFlow.exe`:
 1. Place `FischFlow.exe` in its own normal folder (avoid protected system folders like `C:\Program Files\` so `fischflow_settings.json` and built-in auto-updates can write cleanly without Admin permissions).
