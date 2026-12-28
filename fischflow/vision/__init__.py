@@ -38,6 +38,7 @@ from .themed_rods import (
     _detect_verdant_oath_fish,
     _detect_blade_glorp_fish,
     _detect_halibut_harpoon_fish,
+    _detect_halibut_exclamation,
 )
 from .tryhard import (
     try_track_px,
@@ -59,6 +60,7 @@ from .black_fairy import (
     detect_black_fairy,
 )
 from .stellarwave import StellarwaveState, ZODIAC_NAMES, detect_stellarwave
+from .lullaby import LullabyScanner, detect_lullaby
 from .pinion_aria import PinionScanner, detect_pinion
 from .duskwire import DuskwireScanner, detect_duskwire
 from .detector import GameVision
@@ -99,6 +101,7 @@ __all__ = [
     "_detect_verdant_oath_fish",
     "_detect_blade_glorp_fish",
     "_detect_halibut_harpoon_fish",
+    "_detect_halibut_exclamation",
     "try_track_px",
     "try_track_at",
     "try_gap_bright",
@@ -119,6 +122,8 @@ __all__ = [
     "StellarwaveState",
     "ZODIAC_NAMES",
     "detect_stellarwave",
+    "LullabyScanner",
+    "detect_lullaby",
     "PinionScanner",
     "detect_pinion",
     "DuskwireScanner",

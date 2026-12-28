@@ -48,6 +48,8 @@ class FishingEngine:
         self._last_focus_check = 0.0
         self._waiting_for_focus_until = 0.0
         self._last_equipped_slot = None
+        self._last_minigame_end_t = 0.0
+        self._last_minigame_ok = True
         self._roblox_window_present = False
         self.consecutive_fails = 0
         self.safety_retries = 0
@@ -91,6 +93,7 @@ class FishingEngine:
             reel_ctrl=getattr(self.host, "reel_ctrl", None),
             bellona_ctrl=getattr(self.host, "bellona_ctrl", None),
             fairy_ctrl=getattr(self.host, "fairy_ctrl", None),
+            lullaby_ctrl=getattr(self.host, "lullaby_ctrl", None),
             mouse_ctrl=getattr(self.host, "mouse_ctrl", None),
             kb_ctrl=getattr(self.host, "kb_ctrl", None),
         )
@@ -352,9 +355,55 @@ class FishingEngine:
                 return
             ensure_safe_cast_cursor(self.host.mouse_ctrl)
             self.host.mouse_ctrl.click(mouse.Button.left)
-            time.sleep(0.20)
+            retract_wait = 0.02 if float(getattr(config, "CAST_HOLD_DURATION", 1.0)) < 0.05 else 0.65
+            time.sleep(retract_wait)
         finally:
             self._bobber_out = False
+
+    def _safe_retract_delay(self) -> float:
+        """Return safe post-retract wait before next cast (fast for mocked 0.01s tests)."""
+        if float(getattr(config, "CAST_HOLD_DURATION", 1.0)) < 0.05:
+            return 0.02
+        return 0.95
+
+    def _reset_rod_via_slot(self, slot_key: str) -> bool:
+        """Unequip then re-equip `slot_key` so orphaned bobbers/phase desyncs clear idempotently."""
+        key_str = str(slot_key or "").strip()
+        if not key_str:
+            return False
+        fast_test = float(getattr(config, "CAST_HOLD_DURATION", 1.0)) < 0.05
+        req_run = bool(self.host.running)
+        d1 = 0.01 if fast_test else max(0.40, float(getattr(config, "SLOT_SWAP_DELAY_1", 0.20)))
+        d2 = 0.01 if fast_test else max(0.80, float(getattr(config, "SLOT_SWAP_DELAY_2", 0.35)))
+
+        self.host.kb_ctrl.press(key_str)
+        time.sleep(0.05)
+        self.host.kb_ctrl.release(key_str)
+        self._sleep_interruptible(d1, require_running=req_run)
+        if self.host.stop_requested or (req_run and not self.host.running):
+            self._bobber_out = False
+            return False
+
+        self.host.kb_ctrl.press(key_str)
+        time.sleep(0.05)
+        self.host.kb_ctrl.release(key_str)
+        self._sleep_interruptible(d2, require_running=req_run)
+
+        # Verify hotbar did not leave slot unequipped if equip key dropped or animated slowly
+        detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
+        if callable(detect_fn) and not fast_test and not self.host.stop_requested and (not req_run or self.host.running):
+            try:
+                hb_chk = detect_fn()
+                if isinstance(hb_chk, dict) and hb_chk.get("hotbar_visible") and not hb_chk.get("any_equipped"):
+                    self.host.kb_ctrl.press(key_str)
+                    time.sleep(0.05)
+                    self.host.kb_ctrl.release(key_str)
+                    self._sleep_interruptible(d2, require_running=req_run)
+            except Exception:
+                pass
+
+        self._bobber_out = False
+        return True
 
     def force_unstick_recovery(self):
         self._on_state("Unsticking")
@@ -399,10 +448,11 @@ class FishingEngine:
         if hotbar_visible and not any_equipped:
             # Rod actually became unequipped: re-equip it once if we know its slot.
             if slot_key:
+                equip_wait = 0.01 if float(getattr(config, "CAST_HOLD_DURATION", 1.0)) < 0.05 else max(0.75, float(config.SLOT_SWAP_DELAY_2))
                 self.host.kb_ctrl.press(slot_key)
                 time.sleep(0.05)
                 self.host.kb_ctrl.release(slot_key)
-                time.sleep(config.SLOT_SWAP_DELAY_2)
+                time.sleep(equip_wait)
                 did_equip_action = True
                 self._bobber_out = False
             else:
@@ -416,9 +466,13 @@ class FishingEngine:
             self.host.kb_ctrl.press(slot_key)
             time.sleep(0.05)
             self.host.kb_ctrl.release(slot_key)
-            time.sleep(config.SLOT_SWAP_DELAY_2)
+            time.sleep(max(0.75, float(config.SLOT_SWAP_DELAY_2)) if float(getattr(config, "CAST_HOLD_DURATION", 1.0)) >= 0.05 else config.SLOT_SWAP_DELAY_2)
             did_equip_action = True
             self._bobber_out = False
+        elif hotbar_visible and any_equipped and slot_key and fails >= max(1, int(getattr(config, "UNSTICK_AFTER", 2))):
+            # Without a separate bag slot, unequip+re-equip the rod slot idempotently to clear
+            # any phase-inverted bobber or stuck rod state on all rods.
+            did_equip_action = self._reset_rod_via_slot(slot_key)
 
         # Never left-click blindly after re-equipping or when idle: a stray click drops a 0% cast
         # and flips the next cast_rod() into reeling instead of casting. Only recall if _bobber_out.
@@ -426,7 +480,7 @@ class FishingEngine:
         if self._bobber_out and not did_equip_action:
             self.host.mouse_ctrl.click(mouse.Button.left)
             self._bobber_out = False
-            time.sleep(0.3)
+            self._sleep_interruptible(self._safe_retract_delay(), require_running=True)
 
         self._set_fail_count(0)
 
@@ -540,8 +594,10 @@ class FishingEngine:
         is_bellona = (canonical_rod == "Bellona's Waraxe")
         is_fairy = (canonical_rod == "Black Fairy")
         is_stellar = (canonical_rod == "Stellarwave Melody")
+        is_lullaby = (canonical_rod == "Lullaby")
         is_pinion = (canonical_rod == "Pinion's Aria")
         is_duskwire = (canonical_rod == "Duskwire")
+        is_halibut = (canonical_rod == "Halibut Harpoon")
 
         if is_bellona:
             self.host.bellona_ctrl.reset()
@@ -551,6 +607,8 @@ class FishingEngine:
             self.host.fairy_ctrl.reset()
         if is_stellar and getattr(self.host, "stellar_ctrl", None) is not None:
             self.host.stellar_ctrl.reset()
+        if is_lullaby and getattr(self.host, "lullaby_ctrl", None) is not None:
+            self.host.lullaby_ctrl.reset()
 
         bar_lost_time = None
         no_bar_time = None
@@ -654,7 +712,15 @@ class FishingEngine:
                 if target < 0:
                     target = info.get("fish_x", -1)
 
-                if info["bar_found"] and target >= 0:
+                if info["bar_found"] and is_lullaby and getattr(self.host, "lullaby_ctrl", None) is not None:
+                    beat_fired = self.host.lullaby_ctrl.update(info)
+                    if beat_fired:
+                        hit_n = self.host.lullaby_ctrl.hit_count
+                        if hit_n <= 3 or (hit_n % 5) == 0:
+                            ang = info.get("lullaby_angle")
+                            ang_str = f"{ang:.0f}°" if ang is not None else "edge"
+                            self._on_log(f"[!] Lullaby: Metronome hit #{hit_n} ({ang_str})")
+                elif info["bar_found"] and target >= 0:
                     if is_stellar and getattr(self.host, "stellar_ctrl", None) is not None:
                         clicked_sign = self.host.stellar_ctrl.update(
                             info,
@@ -678,14 +744,17 @@ class FishingEngine:
                         is_note=bool(info.get("is_note", False)),
                     )
                 else:
+                    if is_lullaby and getattr(self.host, "lullaby_ctrl", None) is not None:
+                        self.host.lullaby_ctrl.release()
                     self.host.reel_ctrl.release()
 
-                loop_dt = 0.004 if (is_fairy or is_pinion or is_duskwire) else 0.008
+                loop_dt = 0.004 if (is_fairy or is_pinion or is_duskwire or is_lullaby or is_halibut) else 0.008
                 rem = loop_dt - (time.perf_counter() - loop_t0)
                 if rem > 0.0005:
                     time.sleep(rem)
         finally:
             self.release_all_inputs()
+            self._last_minigame_end_t = time.perf_counter()
 
         if minigame_timed_out:
             return False
@@ -764,6 +833,14 @@ class FishingEngine:
                 self._on_log(f"\n--- Cycle #{self.host.cycle_count} started ---")
 
                 self._on_state("Casting")
+                if self._last_minigame_end_t > 0.0 and float(getattr(config, "RESTART_DELAY", 1.0)) >= 0.05:
+                    # Ensure Roblox post-catch showcase / animation cooldown has cleared before MouseButton1Down
+                    min_post_mg = 0.48 if self._last_minigame_ok else 0.90
+                    rem_post = min_post_mg - (time.perf_counter() - self._last_minigame_end_t)
+                    if rem_post > 0.01:
+                        self._sleep_interruptible(rem_post, require_running=True)
+                    if not self.host.running or self._run_generation != cycle_gen:
+                        continue
                 self._on_log("[*] Casting rod...")
                 self.cast_rod()
                 if not self.host.running or self._run_generation != cycle_gen:
@@ -802,11 +879,21 @@ class FishingEngine:
                     if not self.host.running or self.host.stop_requested or self._run_generation != cycle_gen:
                         self._recall_bobber_on_pause()
                         continue
-                    if self._bobber_out:
+                    reset_done = False
+                    detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
+                    if callable(detect_fn):
+                        try:
+                            hb = detect_fn()
+                            if isinstance(hb, dict) and hb.get("hotbar_visible") and hb.get("any_equipped") and hb.get("equipped_slot"):
+                                self._last_equipped_slot = str(hb["equipped_slot"])
+                                reset_done = self._reset_rod_via_slot(self._last_equipped_slot)
+                        except Exception:
+                            reset_done = False
+                    if (not reset_done) and self._bobber_out:
                         ensure_safe_cast_cursor(self.host.mouse_ctrl)
                         self.host.mouse_ctrl.click(mouse.Button.left)
                         self._bobber_out = False
-                        self._sleep_interruptible(0.3, require_running=True)
+                        self._sleep_interruptible(self._safe_retract_delay(), require_running=True)
                     continue
 
                 self._bobber_out = False
@@ -815,6 +902,7 @@ class FishingEngine:
                 self._set_fail_count(0)
 
                 success = self.minigame_loop()
+                self._last_minigame_ok = bool(success)
                 self._bobber_out = False
                 if not self.host.running or self._run_generation != cycle_gen:
                     continue

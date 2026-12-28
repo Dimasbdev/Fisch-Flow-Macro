@@ -51,6 +51,7 @@ from .themed_rods import (
     _detect_verdant_oath_fish,
     _detect_blade_glorp_fish,
     _detect_halibut_harpoon_fish,
+    _detect_halibut_exclamation,
 )
 from .tryhard import (
     try_track_px,
@@ -72,6 +73,7 @@ from .black_fairy import (
     detect_black_fairy,
 )
 from .stellarwave import StellarwaveState, detect_stellarwave
+from .lullaby import LullabyScanner, detect_lullaby
 from .pinion_aria import PinionScanner, detect_pinion
 from .duskwire import DuskwireScanner, detect_duskwire
 
@@ -107,8 +109,10 @@ class GameVision:
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
+        self.monitor_lullaby = getattr(config, "MONITOR_LULLABY", config.MONITOR_BAR)
         self.monitor_pinion = getattr(config, "MONITOR_PINION", config.MONITOR_BAR)
         self.monitor_duskwire = getattr(config, "MONITOR_DUSKWIRE", config.MONITOR_BAR)
+        self.monitor_halibut = getattr(config, "MONITOR_HALIBUT", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         self.last_fish_x = -1
@@ -120,6 +124,7 @@ class GameVision:
         self.dreambreaker_tracker = DreambreakerTracker()
         self.bellona_scanner = BellonaScanner()
         self.stellarwave_state = StellarwaveState()
+        self.lullaby_scanner = LullabyScanner()
         self.pinion_scanner = PinionScanner()
         self.duskwire_scanner = DuskwireScanner()
         self.fairy_scanner = FairyScanner(
@@ -160,8 +165,10 @@ class GameVision:
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
+        self.monitor_lullaby = getattr(config, "MONITOR_LULLABY", config.MONITOR_BAR)
         self.monitor_pinion = getattr(config, "MONITOR_PINION", config.MONITOR_BAR)
         self.monitor_duskwire = getattr(config, "MONITOR_DUSKWIRE", config.MONITOR_BAR)
+        self.monitor_halibut = getattr(config, "MONITOR_HALIBUT", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         if hasattr(self, "fairy_scanner") and self.fairy_scanner:
@@ -170,6 +177,9 @@ class GameVision:
             self.fairy_scanner.reset()
         if hasattr(self, "stellarwave_state") and self.stellarwave_state:
             self.stellarwave_state.reset()
+        if hasattr(self, "lullaby_scanner") and self.lullaby_scanner:
+            self.lullaby_scanner.sector_focus = str(getattr(config, "LULLABY_SECTOR_FOCUS", "sides")).strip().lower()
+        self.lullaby_scanner.reset()
         if hasattr(self, "pinion_scanner") and self.pinion_scanner:
             self.pinion_scanner.reset()
         if hasattr(self, "duskwire_scanner") and self.duskwire_scanner:
@@ -195,13 +205,17 @@ class GameVision:
         self.bellona_scanner.reset()
         self.fairy_scanner.reset()
         self.stellarwave_state.reset()
+        self.lullaby_scanner.sector_focus = str(getattr(config, "LULLABY_SECTOR_FOCUS", "sides")).strip().lower()
+        self.lullaby_scanner.reset()
         self.pinion_scanner.reset()
         self.duskwire_scanner.reset()
         fairy_lw_clear()
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
         self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
+        self.monitor_lullaby = getattr(config, "MONITOR_LULLABY", config.MONITOR_BAR)
         self.monitor_pinion = getattr(config, "MONITOR_PINION", config.MONITOR_BAR)
         self.monitor_duskwire = getattr(config, "MONITOR_DUSKWIRE", config.MONITOR_BAR)
+        self.monitor_halibut = getattr(config, "MONITOR_HALIBUT", config.MONITOR_BAR)
         self.monitor_dreambreaker = getattr(config, "MONITOR_BAR_DREAMBREAKER", config.MONITOR_BAR)
         self.monitor_bellona = getattr(config, "MONITOR_BAR_BELLONA", config.MONITOR_BAR)
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
@@ -308,10 +322,14 @@ class GameVision:
             mon = self.monitor_dreambreaker
         elif canonical == "Stellarwave Melody":
             mon = getattr(self, "monitor_stellarwave", getattr(config, "MONITOR_STELLARWAVE", self.monitor))
+        elif canonical == "Lullaby":
+            mon = getattr(self, "monitor_lullaby", getattr(config, "MONITOR_LULLABY", self.monitor))
         elif canonical == "Pinion's Aria":
             mon = getattr(self, "monitor_pinion", getattr(config, "MONITOR_PINION", self.monitor))
         elif canonical == "Duskwire":
             mon = getattr(self, "monitor_duskwire", getattr(config, "MONITOR_DUSKWIRE", self.monitor))
+        elif canonical == "Halibut Harpoon":
+            mon = getattr(self, "monitor_halibut", getattr(config, "MONITOR_HALIBUT", self.monitor))
         elif canonical != "Black Fairy":
             mon = getattr(config, "MONITOR_BAR_STANDARD", self.monitor)
         else:
@@ -742,6 +760,7 @@ class GameVision:
         st = self._themed_state.setdefault(special_rod, {
             "widths": [], "bar_l": None, "bar_r": None, "bar_age": 0,
             "fish_x": -1, "fish_age": 0, "band": None,
+            "excl_x": -1, "excl_age": 0, "excl_t": 0.0,
         })
         h, w = frame_rgb.shape[:2]
         bar_top_extra = getattr(config, "BAR_TOP_EXTRA", 18)
@@ -937,12 +956,56 @@ class GameVision:
         else:
             st["fish_x"], st["fish_age"] = -1, 0
 
-        return {
+        extra_fields = {}
+        if is_halibut and bar_found and fish_found and fish_x >= 0:
+            now_t = time.monotonic()
+            excl_x = _detect_halibut_exclamation(
+                frame_rgb, band_top_abs, w, h, fish_x=fish_x, last_excl_x=st.get("excl_x", -1)
+            )
+            if excl_x >= 0:
+                st["excl_x"] = excl_x
+                st["excl_age"] = 0
+                st["excl_t"] = now_t
+            else:
+                st["excl_age"] = st.get("excl_age", 0) + 1
+                if st.get("excl_x", -1) >= 0 and st["excl_age"] <= 14 and (now_t - st.get("excl_t", 0.0)) <= 0.12:
+                    excl_x = st["excl_x"]
+                else:
+                    st["excl_x"] = -1
+
+            if excl_x >= 0:
+                bw_eff = med_w if med_w >= min_bar_w else max(24, bar_right - bar_left + 1)
+                span = abs(excl_x - fish_x)
+                max_span = int(round(float(bw_eff) * 0.88))
+                deadband_x = max(12, int(round(float(bw_eff) * 0.045)))
+                if span <= max_span:
+                    # Center midpoint between fish & '!' when span fits, else clamp shift to keep fish inside bar
+                    max_shift = 0.38 * float(bw_eff)
+                    offset = max(-max_shift, min(max_shift, 0.5 * float(excl_x - fish_x)))
+                    target_x = int(round(max(0.0, min(float(w - 1), float(fish_x) + offset))))
+                    is_note_active = span > deadband_x
+                else:
+                    # Physically unreachable within bar width: keep fish centered safely rather than hugging edge
+                    target_x = int(fish_x)
+                    is_note_active = False
+                extra_fields = {
+                    "note_x": int(excl_x),
+                    "target_x": target_x,
+                    "is_note": bool(is_note_active),
+                }
+        elif is_halibut:
+            st["excl_x"] = -1
+            st["excl_age"] = 0
+
+        res = {
             "active": bar_found, "bar_found": bar_found,
             "bar_center": bar_center, "bar_left": bar_left, "bar_right": bar_right,
             "fish_found": fish_found, "fish_x": fish_x, "frame_width": w,
             "special_rod": special_rod,
         }
+        if extra_fields:
+            res.update(extra_fields)
+        return res
 
     def detect_sanguine(self, frame_rgb):
         return self._detect_themed_bar_rod(frame_rgb, "Sanguine Spire", *_THEMED_ROD_SPECS["Sanguine Spire"])
@@ -1251,6 +1314,11 @@ class GameVision:
         """Detect Stellarwave Melody catching bar, needle/note fish, and Zodiac Wheel slots."""
         return detect_stellarwave(frame_rgb, state=self.stellarwave_state)
 
+    def detect_lullaby(self, frame_rgb):
+        """Detect Lullaby catching bar, dark fish needle, and Metronome crossings."""
+        self.lullaby_scanner.sector_focus = str(getattr(config, "LULLABY_SECTOR_FOCUS", "sides")).strip().lower()
+        return detect_lullaby(frame_rgb, scanner=self.lullaby_scanner)
+
     def detect_pinion(self, frame_rgb):
         """Detect Pinion's Aria bar, wing/needle fish, falling notes, and intercept target."""
         return detect_pinion(frame_rgb, scanner=self.pinion_scanner)
@@ -1287,6 +1355,8 @@ class GameVision:
             return self.detect_black_fairy(frame_rgb, note_frame_rgb=note_frame_rgb)
         if canonical == "Stellarwave Melody":
             return self.detect_stellarwave(frame_rgb)
+        if canonical == "Lullaby":
+            return self.detect_lullaby(frame_rgb)
         if canonical == "Pinion's Aria":
             return self.detect_pinion(frame_rgb)
         if canonical == "Duskwire":
@@ -1350,8 +1420,13 @@ class GameVision:
 
         x0 = int(w * (0.338 + (idx - 1) * 0.036))
         x1 = int(w * (0.338 + (idx - 1) * 0.036 + (0.037 if idx == 1 else 0.034)))
+        pad_x = max(2, int((x1 - x0) * 0.08))
+        xi0 = min(x1 - 1, x0 + pad_x)
+        xi1 = max(xi0 + 1, x1 - pad_x)
 
-        top_band = frame_rgb[int(h * 0.9345):int(h * 0.9410), x0:x1]
+        y_top0 = int(round(h * 0.9350))
+        y_top1 = max(y_top0 + 1, int(round(h * 0.9410)))
+        top_band = frame_rgb[y_top0:y_top1, xi0:xi1]
         if top_band.size == 0:
             return 0.0
 
@@ -1362,32 +1437,50 @@ class GameVision:
             g = band[:, :, 1].astype(np.int16)
             b = band[:, :, 2].astype(np.int16)
             spread = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
-            is_white = (r > 205) & (g > 205) & (b > 205) & (spread < 45)
+            is_white = (r >= 225) & (g >= 225) & (b >= 225) & (spread <= 24)
             return float(np.max(np.mean(is_white, axis=1)))
 
         top_frac = _row_max_white_frac(top_band)
-        if top_frac < 0.70:
-            return 0.0
-
-        bot_band = frame_rgb[int(h * 0.9920):h, x0:x1]
+        y_bot0 = int(h * 0.9920)
+        y_bot1 = max(y_bot0 + 1, h - max(1, int(round(h * 0.0020))))
+        bot_band = frame_rgb[y_bot0:y_bot1, xi0:xi1]
         bot_frac = _row_max_white_frac(bot_band)
-        if bot_frac >= 0.55:
+
+        if top_frac >= 0.70 and bot_frac >= 0.55:
             return top_frac + bot_frac
 
-        # Support headless/cropped synthetic frames where only the top border + dark slot box are drawn
-        above_band = frame_rgb[max(0, int(h * 0.9280)):int(h * 0.9333), x0:x1]
-        above_frac = _row_max_white_frac(above_band)
-        inner_band = frame_rgb[int(h * 0.9425):int(h * 0.9600), x0:x1]
-        if inner_band.size > 0 and above_frac < 0.55:
-            dark_inner = float(
+        inner_band = frame_rgb[int(h * 0.9425):int(h * 0.9600), xi0:xi1]
+        dark_inner = (
+            float(
                 np.mean(
                     (inner_band[:, :, 0] < 95)
                     & (inner_band[:, :, 1] < 95)
                     & (inner_band[:, :, 2] < 95)
                 )
             )
-            if dark_inner >= 0.45:
-                return top_frac
+            if inner_band.size > 0
+            else 0.0
+        )
+
+        # Favorited (★) items/rods render a gold outline over the top edge while keeping
+        # a bright white bottom selection border when equipped.
+        if bot_frac >= 0.75 and dark_inner >= 0.35:
+            tr = top_band[:, :, 0].astype(np.int16)
+            tg = top_band[:, :, 1].astype(np.int16)
+            tb_ch = top_band[:, :, 2].astype(np.int16)
+            is_fav = (tr >= 165) & (tg >= 165) & (tb_ch >= 85) & ((np.minimum(tr, tg) - tb_ch) >= 25)
+            fav_top = float(np.max(np.mean(is_fav, axis=1)))
+            if fav_top >= 0.55:
+                return bot_frac + 0.75 * fav_top
+
+        if top_frac < 0.70:
+            return 0.0
+
+        # Support headless/cropped synthetic frames where only the top border + dark slot box are drawn
+        above_band = frame_rgb[max(0, int(h * 0.9280)):int(h * 0.9333), xi0:xi1]
+        above_frac = _row_max_white_frac(above_band)
+        if inner_band.size > 0 and above_frac < 0.55 and dark_inner >= 0.45:
+            return top_frac
 
         return 0.0
 
@@ -1433,7 +1526,11 @@ class GameVision:
         # Check if dark hotbar boxes exist at bottom center even though nothing is equipped
         hb_region = frame_rgb[int(h * 0.945):int(h * 0.980), int(w * 0.340):int(w * 0.660)]
         if hb_region.size > 0:
-            dark_ratio = float(np.mean((hb_region[:, :, 0] < 65) & (hb_region[:, :, 1] < 65) & (hb_region[:, :, 2] < 65)))
+            hr = hb_region[:, :, 0].astype(np.int16)
+            hg = hb_region[:, :, 1].astype(np.int16)
+            hb = hb_region[:, :, 2].astype(np.int16)
+            h_spread = np.maximum(np.maximum(hr, hg), hb) - np.minimum(np.minimum(hr, hg), hb)
+            dark_ratio = float(np.mean((hr < 102) & (hg < 102) & (hb < 102) & (h_spread < 35)))
             if dark_ratio >= 0.45:
                 return {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
 

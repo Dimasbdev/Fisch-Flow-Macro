@@ -444,6 +444,7 @@ def _detect_evil_pitchfork_fish(bar_frame, frame_rgb, w, bar_left, bar_right, la
     return False, -1
 
 
+
 def _detect_toxic_spire_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
     """Detect Toxic Spire fish slider as it shifts color over time (light blue-gray -> lavender -> dark purple)."""
     r = bar_frame[:, :, 0].astype(np.int16)
@@ -468,6 +469,7 @@ def _detect_toxic_spire_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_
         if fx_top >= 0:
             return True, fx_top
     return False, -1
+
 
 
 def _detect_onirifalx_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
@@ -496,6 +498,7 @@ def _detect_onirifalx_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fi
     return False, -1
 
 
+
 def _detect_verdant_oath_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
     """Detect Verdant Oath blue-gray vertical slider with orange overhead icon fallback."""
     r = bar_frame[:, :, 0].astype(np.int16)
@@ -520,6 +523,7 @@ def _detect_verdant_oath_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last
         if fx_top >= 0:
             return True, fx_top
     return False, -1
+
 
 
 def _detect_blade_glorp_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
@@ -564,6 +568,7 @@ def _detect_blade_glorp_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_
     return False, -1
 
 
+
 def _detect_halibut_harpoon_fish(bar_frame, frame_rgb, w, bar_left, bar_right, last_fish_x=-1, band_top_abs=0):
     """Detect Halibut Harpoon vertical black harpoon line + overhead top-hat fish icon fallback."""
     r = bar_frame[:, :, 0].astype(np.int16)
@@ -599,6 +604,83 @@ def _detect_halibut_harpoon_fish(bar_frame, frame_rgb, w, bar_left, bar_right, l
         if fx_top >= 0:
             return True, fx_top
     return False, -1
+
+
+
+def _detect_halibut_exclamation(frame_rgb, band_top_abs, w, h, fish_x=-1, last_excl_x=-1):
+    """Detect Halibut Harpoon circular blue '!' harpoon barrage badge just above the track."""
+    scale = max(0.5, float(w) / 762.0)
+    if band_top_abs < int(round(18.0 * scale)) or h < int(round(36.0 * scale)):
+        return -1
+
+    s0 = max(0, int(band_top_abs) - int(round(80.0 * scale)))
+    s1 = max(s0 + 1, int(band_top_abs) - int(round(2.0 * scale)))
+    if (s1 - s0) < max(12, int(round(16.0 * scale))):
+        return -1
+
+    sub_search = frame_rgb[s0:s1]
+    sr = sub_search[:, :, 0].astype(np.int16)
+    sg = sub_search[:, :, 1].astype(np.int16)
+    sb = sub_search[:, :, 2].astype(np.int16)
+    m_blue = (sb >= 135) & ((sb - sr) >= 75) & ((sb - sg) >= 60) & (sr <= 110) & (sg <= 130)
+
+    min_area = max(140, int(round(140.0 * scale * scale)))
+    if int(np.sum(m_blue)) < min_area:
+        return -1
+
+    num, _, stats, centroids = cv2.connectedComponentsWithStats(m_blue.astype(np.uint8), connectivity=8)
+    min_dim = max(14, int(round(16.0 * scale)))
+    max_dim = max(44, int(round(54.0 * scale)))
+    max_area = int(round(1850.0 * scale * scale))
+    min_gap = max(2, int(round(2.0 * scale)))
+    max_gap = max(48, int(round(52.0 * scale)))
+    track_lock_r = max(60, int(round(85.0 * scale)))
+
+    candidates = []
+    for idx in range(1, num):
+        x, y, bw, bh, area = (int(v) for v in stats[idx])
+        if area < min_area or area > max_area:
+            continue
+        if bw < min_dim or bh < min_dim or bw > max_dim or bh > max_dim:
+            continue
+        aspect = max(float(bw) / float(bh), float(bh) / float(bw))
+        if aspect > 1.75:
+            continue
+        if (float(area) / float(bw * bh)) < 0.36:
+            continue
+
+        abs_y0 = s0 + y
+        abs_y1 = abs_y0 + bh - 1
+        gap = int(band_top_abs) - abs_y1
+        if gap < min_gap or gap > max_gap:
+            continue
+
+        # Verify dark '!' cutout inside the blue disc to reject uniform world VFX/auras
+        sub = frame_rgb[abs_y0:abs_y1 + 1, x:x + bw]
+        ix0, ix1 = max(0, int(bw * 0.22)), min(bw, int(bw * 0.78))
+        iy0, iy1 = max(0, int(bh * 0.15)), min(bh, int(bh * 0.85))
+        if ix1 <= ix0 or iy1 <= iy0:
+            continue
+        inner = sub[iy0:iy1, ix0:ix1]
+        inner_dark = int(np.sum((inner[:, :, 0] < 48) & (inner[:, :, 1] < 58) & (inner[:, :, 2] < 100)))
+        if inner_dark < max(16, int(round(area * 0.045))):
+            continue
+        if inner_dark > int(round(bw * bh * 0.68)):
+            continue
+
+        cx = int(round(float(centroids[idx][0])))
+        candidates.append((cx, area))
+
+    if not candidates:
+        return -1
+
+    if last_excl_x >= 0:
+        near = [c for c in candidates if abs(c[0] - last_excl_x) <= track_lock_r]
+        if near:
+            return min(near, key=lambda c: (abs(c[0] - last_excl_x), -c[1]))[0]
+
+    best_cx, _ = max(candidates, key=lambda c: c[1])
+    return best_cx
 
 
 def _igneous_bar_mask(frame_rgb):

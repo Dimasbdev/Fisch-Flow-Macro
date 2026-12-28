@@ -595,9 +595,10 @@ class TestAstraeusGUIWidget(unittest.TestCase):
             self.assertEqual(config.ASTRAEUS_BAR_TOLERANCE, 12)
             self.assertEqual(config.ASTRAEUS_FISH_TOLERANCE, 22)
 
-            # Ensure unimplemented rods were removed from GUI dropdown list (Pinion's Aria & Duskwire are implemented)
-            for unimpl in ("Castbound", "Splitbranch", "Recordbreaker", "Tranquility", "Lullaby"):
+            # Ensure unimplemented rods were removed from GUI dropdown list (Lullaby, Pinion's Aria & Duskwire are implemented)
+            for unimpl in ("Castbound", "Splitbranch", "Recordbreaker", "Tranquility"):
                 self.assertFalse(any(unimpl.lower() in t.lower() for t in combo_texts), f"{unimpl} should be removed from dropdown")
+            self.assertTrue(any("lullaby" in t.lower() for t in combo_texts), "Lullaby should be present in dropdown")
             self.assertTrue(any("pinion" in t.lower() for t in combo_texts), "Pinion's Aria should be present in dropdown")
             self.assertTrue(any("duskwire" in t.lower() for t in combo_texts), "Duskwire should be present in dropdown")
         finally:

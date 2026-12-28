@@ -230,6 +230,28 @@ class TestRodEquippedPreflightAndSafetyHandlers(unittest.TestCase):
         self.assertFalse(gv.is_hotbar_slot_equipped(5, f_snow))
         self.assertTrue(gv.is_hotbar_slot_equipped(2, f_snow))
 
+        # 4. Pure #FFFFFF daylight snow around unequipped 540p hotbar must NOT false-trigger Slot 3/9
+        f_white_540 = np.full((540, 960, 3), (254, 254, 254), dtype=np.uint8)
+        f_white_540[505:539, 324:634] = (82, 85, 92)
+        hb_w540 = gv.detect_hotbar_state(f_white_540)
+        self.assertTrue(hb_w540["hotbar_visible"])
+        self.assertFalse(hb_w540["any_equipped"])
+        self.assertIsNone(hb_w540["equipped_slot"])
+
+        # 5. Favorited (gold top border) item/rod equipped in Slot 5 must detect Slot 5 while
+        # unequipped gold-bordered Slot 2 stays ignored.
+        f_fav = np.full((1080, 1920, 3), (235, 235, 240), dtype=np.uint8)
+        f_fav[1010:1078, 648:1267] = (68, 70, 74)
+        s2_a, s2_b = int(1920 * (0.338 + 0.036)), int(1920 * (0.338 + 0.036 + 0.034))
+        s5_a, s5_b = int(1920 * (0.338 + 4 * 0.036)), int(1920 * (0.338 + 4 * 0.036 + 0.034))
+        f_fav[1010:1012, s2_a:s2_b] = (182, 182, 113)
+        f_fav[1010:1012, s5_a:s5_b] = (182, 182, 113)
+        f_fav[1076:1078, s5_a:s5_b] = (255, 255, 255)
+        hb_fav = gv.detect_hotbar_state(f_fav)
+        self.assertTrue(hb_fav["hotbar_visible"])
+        self.assertTrue(hb_fav["any_equipped"])
+        self.assertEqual(hb_fav["equipped_slot"], 5)
+
     def test_start_macro_blocks_when_hotbar_has_no_equipped_rod_and_never_blind_presses_slot1(self):
         cli = FischFlowCLI()
         pressed = []
@@ -1225,6 +1247,81 @@ class TestAutoUpdater(unittest.TestCase):
 
             self.assertEqual(cli.engine.total_fails, 0)
             self.assertEqual(cli.catch_count, 1)
+        finally:
+            cli.stop()
+            cli.vision.close()
+            settings_manager.apply_settings_dict(orig)
+
+    def test_hotbar_snow_immunity_and_same_slot_unstick_prevents_cast_phase_inversion(self):
+        import threading
+        import time
+
+        orig = settings_manager.snapshot_config()
+        cli = FischFlowCLI()
+        try:
+            gv = GameVision()
+            # Bright blue-tinted snow around slots must NEVER false-trigger an equipped slot,
+            # while darker translucent empty slots remain visible as hotbar_visible=True.
+            f_snow_bg = np.full((1080, 1920, 3), (215, 224, 249), dtype=np.uint8)
+            f_snow_bg[1010:1072, 648:1267] = (72, 75, 79)
+            hb_snow = gv.detect_hotbar_state(f_snow_bg)
+            self.assertTrue(hb_snow["hotbar_visible"])
+            self.assertFalse(hb_snow["any_equipped"])
+            self.assertIsNone(hb_snow["equipped_slot"])
+
+            # When BAG_SLOT_KEY is empty and slot 1 is equipped, force_unstick_recovery resets via
+            # slot-1 unequip/re-equip instead of leaving stale/phase-inverted bobber active.
+            config.BAG_SLOT_KEY = ""
+            config.CAST_HOLD_DURATION = 0.01
+            config.BOBBER_WAIT_DELAY = 0.01
+            config.RESTART_DELAY = 0.01
+            pressed = []
+            clicked = []
+            cli.kb_ctrl.press = lambda k: pressed.append(("press", k))
+            cli.kb_ctrl.release = lambda k: pressed.append(("release", k))
+            cli.mouse_ctrl.press = lambda *a: None
+            cli.mouse_ctrl.release = lambda *a: None
+            cli.mouse_ctrl.click = lambda btn: clicked.append(btn)
+            cli.mouse_ctrl.position = (960, 540)
+            cli.vision.is_pause_menu_open = lambda *a, **kw: False
+            cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": True, "equipped_slot": 1}
+            cli.engine._bobber_out = False
+            cli.cast_fail_count = 2
+            cli.force_unstick_recovery()
+            self.assertEqual(
+                [ev for ev in pressed if ev[1] == "1"],
+                [("press", "1"), ("release", "1"), ("press", "1"), ("release", "1")],
+            )
+            self.assertEqual(clicked, [])
+
+            # On Shake timeout in run_loop with visible equipped slot 1, engine resets via slot toggle
+            # (never clicking Button.left blindly and throwing an accidental 0% cast!).
+            pressed.clear()
+            clicked.clear()
+            shake_calls = {"n": 0}
+
+            def fake_shake():
+                shake_calls["n"] += 1
+                if shake_calls["n"] == 1:
+                    return False  # Simulate Shake timeout after missed cast
+                cli.stop_requested = True
+                return True
+
+            cli.engine.shake_loop = fake_shake
+            cli.engine.minigame_loop = lambda: True
+            cli.engine._roblox_window_present = False
+            cli.running = True
+            cli.stop_requested = False
+            t = threading.Thread(target=cli.main_loop, daemon=True)
+            t.start()
+            deadline = time.time() + 3.0
+            while time.time() < deadline and t.is_alive():
+                time.sleep(0.02)
+            self.assertEqual(clicked, [])
+            self.assertEqual(
+                [ev for ev in pressed if ev[1] == "1"],
+                [("press", "1"), ("release", "1"), ("press", "1"), ("release", "1")],
+            )
         finally:
             cli.stop()
             cli.vision.close()

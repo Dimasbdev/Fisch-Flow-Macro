@@ -16,6 +16,7 @@ from fischflow.core import config
 from fischflow.core.controller import (
     BellonaController,
     FairyController,
+    LullabyController,
     ReelController,
     StellarwaveController,
     _FastKeyboardAdapter,
@@ -37,6 +38,7 @@ class FischFlowCLI:
         self.mouse_ctrl = _FastMouseAdapter()
         self.bellona_ctrl = BellonaController(mouse_controller=self.mouse_ctrl)
         self.stellar_ctrl = StellarwaveController(mouse_controller=self.mouse_ctrl)
+        self.lullaby_ctrl = LullabyController(mouse_controller=self.mouse_ctrl)
         self.kb_ctrl = _FastKeyboardAdapter()
         self.fairy_ctrl = FairyController(
             keyboard_controller=self.kb_ctrl,

@@ -5,6 +5,7 @@ PD controller parameters, timing delays, safety handlers, and minimalist HUD geo
 """
 
 import math
+import sys
 
 # Screen & Window Dimensions (1920x1080 Fullscreen / Dynamic Windowed e.g. 1920x1060)
 SCREEN_WIDTH = 1920
@@ -82,6 +83,20 @@ HALIBUT_HARPOON_STOPPING_DISTANCE_MULTIPLIER = 2.6
 STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER = 3.0
 STELLARWAVE_CLICK_SIGNS = True
 
+# Lullaby Parameters & Overhead Metronome Capture Box
+LULLABY_STOPPING_DISTANCE_MULTIPLIER = 2.4
+LULLABY_SECTOR_FOCUS = "sides"  # Prioritize left/right turnaround sectors (auto-fallback for single/center modes)
+LULLABY_LEAD_S = 0.012 if sys.platform == "win32" else 0.056  # Compensate X11/Sober capture-to-input latency (~56ms)
+LULLABY_CAPTURE_TOP = max(WINDOW_Y, BAR_TOP - int(round(max(SCREEN_HEIGHT * 0.165, BAR_WIDTH * 0.22))))
+# Extra bottom margin covers both standard hotbar-visible bar (y~901..947) and collapsed-hotbar bar (y~953..1017)
+LULLABY_BAR_BOTTOM_EXTRA = int(round(90 * (SCREEN_HEIGHT / 1080.0)))
+MONITOR_LULLABY = {
+    "left": BAR_LEFT,
+    "top": LULLABY_CAPTURE_TOP,
+    "width": BAR_WIDTH,
+    "height": min(SCREEN_HEIGHT - LULLABY_CAPTURE_TOP, max(60, (BAR_BOTTOM + int(round(88 * (SCREEN_HEIGHT / 1080.0)))) - LULLABY_CAPTURE_TOP)),
+}
+
 # Pinion's Aria Parameters & Unified Falling-Note Corridor Capture Box
 PINION_STOPPING_DISTANCE_MULTIPLIER = 2.2
 PINION_BAR_MARGIN_X = max(16, int(round(SCREEN_WIDTH * 0.02)))
@@ -104,6 +119,15 @@ MONITOR_DUSKWIRE = {
     "top": _DUSKWIRE_TOP,
     "width": min(SCREEN_WIDTH, BAR_WIDTH + 2 * DUSKWIRE_MARGIN_X),
     "height": min(SCREEN_HEIGHT - (_DUSKWIRE_TOP - WINDOW_Y), BAR_HEIGHT + int(round(90 * (SCREEN_HEIGHT / 1080.0)))),
+}
+
+# Halibut Harpoon Extended Overhead (!) Badge Capture Box (shares STANDARD_BAR_BOTTOM_EXTRA)
+_HALIBUT_TOP = max(WINDOW_Y, BAR_TOP - int(round(92 * (SCREEN_HEIGHT / 1080.0))))
+MONITOR_HALIBUT = {
+    "left": BAR_LEFT,
+    "top": _HALIBUT_TOP,
+    "width": BAR_WIDTH,
+    "height": min(SCREEN_HEIGHT - (_HALIBUT_TOP - WINDOW_Y), (BAR_BOTTOM + STANDARD_BAR_BOTTOM_EXTRA) - _HALIBUT_TOP),
 }
 
 # Stellarwave Melody capture box (12 overhead stars + 12 shuffled track slots)
@@ -251,8 +275,10 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
     global BAR_BOTTOM_EXTRA, MONITOR_BAR_DREAMBREAKER, MONITOR_BAR_BELLONA
     global BELLONA_BAR_LEFT, BELLONA_BAR_RIGHT, BELLONA_BAR_WIDTH, BELLONA_BAR_TOP, BELLONA_BAR_BOTTOM, BELLONA_BAR_HEIGHT
     global STELLARWAVE_BAR_LEFT, STELLARWAVE_BAR_RIGHT, STELLARWAVE_CAPTURE_TOP, STELLARWAVE_CAPTURE_BOTTOM, MONITOR_STELLARWAVE
+    global LULLABY_CAPTURE_TOP, LULLABY_BAR_BOTTOM_EXTRA, MONITOR_LULLABY
     global PINION_BAR_MARGIN_X, PINION_BAR_BOTTOM_EXTRA, MONITOR_PINION
     global DUSKWIRE_MARGIN_X, DUSKWIRE_BAR_BOTTOM_EXTRA, MONITOR_DUSKWIRE
+    global MONITOR_HALIBUT
     global FAIRY_NOTE_H, FAIRY_NOTE_TOP, FAIRY_NOTE_LEFT, FAIRY_NOTE_WIDTH, FAIRY_NOTE_HEIGHT, MONITOR_FAIRY_REGION, MONITOR_FAIRY_COMBINED
     global CAST_POS_X, CAST_POS_Y
 
@@ -327,6 +353,15 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
         "height": max(60, STELLARWAVE_CAPTURE_BOTTOM - STELLARWAVE_CAPTURE_TOP),
     }
 
+    LULLABY_CAPTURE_TOP = max(WINDOW_Y, BAR_TOP - int(round(max(h * 0.165, BAR_WIDTH * 0.22))))
+    LULLABY_BAR_BOTTOM_EXTRA = int(round(90 * (h / 1080.0)))
+    MONITOR_LULLABY = {
+        "left": BAR_LEFT,
+        "top": LULLABY_CAPTURE_TOP,
+        "width": BAR_WIDTH,
+        "height": min(h - (LULLABY_CAPTURE_TOP - WINDOW_Y), max(60, (BAR_BOTTOM + int(round(88 * (h / 1080.0)))) - LULLABY_CAPTURE_TOP)),
+    }
+
     PINION_BAR_MARGIN_X = max(16, int(round(w * 0.02)))
     PINION_BAR_BOTTOM_EXTRA = int(round(72 * (h / 1080.0)))
     MONITOR_PINION = {
@@ -344,6 +379,14 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
         "top": duskwire_top,
         "width": min(w, BAR_WIDTH + 2 * DUSKWIRE_MARGIN_X),
         "height": min(h - (duskwire_top - WINDOW_Y), BAR_HEIGHT + int(round(90 * (h / 1080.0)))),
+    }
+
+    halibut_top = max(WINDOW_Y, BAR_TOP - int(round(92 * (h / 1080.0))))
+    MONITOR_HALIBUT = {
+        "left": BAR_LEFT,
+        "top": halibut_top,
+        "width": BAR_WIDTH,
+        "height": min(h - (halibut_top - WINDOW_Y), (BAR_BOTTOM + STANDARD_BAR_BOTTOM_EXTRA) - halibut_top),
     }
 
     top_y = fairy_top_y(w, h)

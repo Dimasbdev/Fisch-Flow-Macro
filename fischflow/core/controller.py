@@ -154,7 +154,14 @@ def key_matches_binding(pressed_key, binding_spec) -> bool:
     return pressed_key == expected
 
 
-def release_all_inputs(reel_ctrl=None, bellona_ctrl=None, fairy_ctrl=None, mouse_ctrl=None, kb_ctrl=None):
+def release_all_inputs(
+    reel_ctrl=None,
+    bellona_ctrl=None,
+    fairy_ctrl=None,
+    lullaby_ctrl=None,
+    mouse_ctrl=None,
+    kb_ctrl=None,
+):
     """Anti-stuck safety helper: release all mouse buttons and active ability keys."""
     if reel_ctrl is not None:
         try:
@@ -169,6 +176,11 @@ def release_all_inputs(reel_ctrl=None, bellona_ctrl=None, fairy_ctrl=None, mouse
     if fairy_ctrl is not None:
         try:
             fairy_ctrl.release()
+        except Exception:
+            pass
+    if lullaby_ctrl is not None:
+        try:
+            lullaby_ctrl.release()
         except Exception:
             pass
     if mouse_ctrl is not None:
@@ -424,7 +436,7 @@ class ReelController:
         # 3. Stopping Distance (inertia prediction via central Rod Registry)
         rod_l = str(special_rod or "").lower()
         stop_mult = get_stopping_multiplier(special_rod)
-        if is_note:
+        if is_note and ("halibut" not in rod_l and "harpoon" not in rod_l):
             stop_mult = min(stop_mult, 1.85)
         stop_scale = getattr(config, 'STOPPING_DISTANCE_SCALE', 0.06)
         stop_dist = max(abs(rel_vel) * (stop_mult * stop_scale), (rel_vel * rel_vel) / 1400.0)
@@ -495,6 +507,10 @@ class ReelController:
                 # Duskwire narrow bar: crisp asymmetric braking scaled by stopping distance multiplier
                 stop_scale_dw = max(0.5, stop_mult / 2.8)
                 brake_den = (1580.0 if rel_vel >= 0 else 1360.0) / stop_scale_dw
+            elif "halibut" in rod_l or "harpoon" in rod_l:
+                # Wide bar momentum damping so step moves to Dual-Coverage target settle without overshoot
+                stop_scale_hh = max(0.5, stop_mult / 2.6)
+                brake_den = (1180.0 if rel_vel >= 0 else 1040.0) / stop_scale_hh
             else:
                 brake_den = 1600.0
             control_out = pos_error + (rel_vel * ctr_look) + ((rel_vel * abs(rel_vel)) / brake_den)
@@ -936,4 +952,287 @@ class StellarwaveController:
         self.slot_attempts[(lit, slot)] = attempts + 1
         self.click_count += 1
         return info.get("target_sign") or f"Sign #{lit + 1}"
+
+
+class LullabyController:
+    """
+    Hybrid Metronome + Smooth Bar controller for Lullaby rod.
+
+    Key behavioral rules in Fisch's Lullaby minigame:
+      - A left-mouse press (`Button.left` down) triggers a Metronome check: pressing
+        on a bright sector grants +progress/+buff/+control, whereas pressing on
+        the black arc causes a -5% progress miss.
+      - Holding or releasing `Button.left` does NOT trigger Metronome checks.
+
+    Therefore `LullabyController` disables rapid center-lock PWM and 400ms blind
+    hold resends, emits crisp left-clicks on `lullaby_hit`, and only presses on
+    black if needed to rescue a fish drifting toward escape.
+    """
+
+    def __init__(self, mouse_controller=None):
+        self.mouse = mouse_controller if mouse_controller is not None else _FastMouseAdapter()
+        self.is_holding = False
+        self.hit_count = 0
+        self.last_hit_t = 0.0
+        self.last_toggle_t = 0.0
+        self._hold_sent_at = 0.0
+        self._min_hold_until = 0.0
+        self.prev_bar_x = -1
+        self.prev_fish_x = -1
+        self.prev_time = time.perf_counter()
+        self.last_bar_move_t = self.prev_time
+        self.last_fish_move_t = self.prev_time
+        self.bar_vel = 0.0
+        self.fish_vel = 0.0
+
+    def reset(self):
+        self.release()
+        self.hit_count = 0
+        self.last_hit_t = 0.0
+        self.last_toggle_t = 0.0
+        self._hold_sent_at = 0.0
+        self._min_hold_until = 0.0
+        self.prev_bar_x = -1
+        self.prev_fish_x = -1
+        self.prev_time = time.perf_counter()
+        self.last_bar_move_t = self.prev_time
+        self.last_fish_move_t = self.prev_time
+        self.bar_vel = 0.0
+        self.fish_vel = 0.0
+
+    def hold(self, now=None):
+        curr = time.perf_counter() if now is None else float(now)
+        if not self.is_holding:
+            self.mouse.press(Button.left)
+            self.is_holding = True
+            self._hold_sent_at = curr
+            self.last_toggle_t = curr
+            self._min_hold_until = curr + 0.12
+
+    def release(self, now=None):
+        curr = time.perf_counter() if now is None else float(now)
+        if self.is_holding:
+            self.mouse.release(Button.left)
+            self.is_holding = False
+            self.last_toggle_t = curr
+
+    def _emit_hit_click(self, keep_hold: bool, now: float, release_at: float | None = None, fire_at: float | None = None):
+        """Emit a crisp DOWN event at `fire_at` (with pre-release when holding) for the Metronome beat."""
+        if self.is_holding:
+            if release_at is not None:
+                rem_rel = release_at - time.perf_counter()
+                if rem_rel > 0.001:
+                    time.sleep(rem_rel)
+            self.mouse.release(Button.left)
+            self.is_holding = False
+            if fire_at is not None:
+                while time.perf_counter() < fire_at:
+                    rem_f = fire_at - time.perf_counter()
+                    if rem_f > 0.002:
+                        time.sleep(rem_f - 0.001)
+            else:
+                time.sleep(0.012)
+        elif fire_at is not None:
+            while time.perf_counter() < fire_at:
+                rem_f = fire_at - time.perf_counter()
+                if rem_f > 0.002:
+                    time.sleep(rem_f - 0.001)
+        self.mouse.press(Button.left)
+        self.is_holding = True
+        self._hold_sent_at = time.perf_counter()
+        self.last_toggle_t = self._hold_sent_at
+        if keep_hold:
+            self._min_hold_until = self._hold_sent_at + 0.10
+        else:
+            time.sleep(0.018)
+            self.mouse.release(Button.left)
+            self.is_holding = False
+            self.last_toggle_t = time.perf_counter()
+        self.last_hit_t = time.perf_counter() if fire_at is not None else now
+        self.hit_count += 1
+
+    def _compute_want_hold(self, info: dict, now: float) -> tuple[bool, bool]:
+        """Return `(want_hold, urgent_rescue)` using inertia-aware PD without micro-PWM."""
+        bar_center = float(info.get("bar_center", -1))
+        bar_left = float(info.get("bar_left", -1))
+        bar_right = float(info.get("bar_right", -1))
+        fish_x = float(info.get("target_x", info.get("fish_x", -1)))
+        frame_width = max(100.0, float(info.get("frame_width", 762)))
+        if fish_x < 0:
+            fish_x = float(info.get("fish_x", -1))
+
+        raw_dt = now - self.prev_time
+        dt = max(0.004, min(0.25, raw_dt))
+        if raw_dt > 0.25:
+            self.bar_vel = 0.0
+            self.fish_vel = 0.0
+            self.last_bar_move_t = now
+            self.last_fish_move_t = now
+        elif self.prev_bar_x >= 0 and self.prev_fish_x >= 0:
+            max_vel = max(1000.0, frame_width * 4.0)
+            alpha_cfg = getattr(config, "VELOCITY_SMOOTHING", 0.45)
+            tau = max(0.012, (1.0 - min(0.95, alpha_cfg)) * 0.045)
+            if bar_center != self.prev_bar_x:
+                ref_bt = min(self.prev_time, self.last_bar_move_t) if self.last_bar_move_t > 0 else self.prev_time
+                dt_b = max(0.004, min(0.25, now - ref_bt))
+                raw_bv = max(-max_vel, min(max_vel, (bar_center - self.prev_bar_x) / dt_b))
+                if raw_bv * self.bar_vel < 0:
+                    self.bar_vel = 0.0
+                ab = max(0.10, min(0.85, 1.0 - math.exp(-dt_b / tau)))
+                self.bar_vel = (ab * raw_bv) + ((1.0 - ab) * self.bar_vel)
+                self.last_bar_move_t = now
+            elif (now - self.last_bar_move_t) >= 0.028:
+                ab = max(0.10, min(0.85, 1.0 - math.exp(-dt / tau)))
+                self.bar_vel = (1.0 - ab) * self.bar_vel
+
+            if (bar_left >= 0 and bar_left <= 2 and self.bar_vel < 0) or (
+                bar_right >= 0 and bar_right >= frame_width - 3 and self.bar_vel > 0
+            ):
+                self.bar_vel = 0.0
+
+            if fish_x != self.prev_fish_x:
+                ref_ft = min(self.prev_time, self.last_fish_move_t) if self.last_fish_move_t > 0 else self.prev_time
+                dt_f = max(0.004, min(0.25, now - ref_ft))
+                raw_fv = max(-max_vel, min(max_vel, (fish_x - self.prev_fish_x) / dt_f))
+                if raw_fv * self.fish_vel < 0:
+                    self.fish_vel = 0.0
+                af = max(0.10, min(0.85, 1.0 - math.exp(-dt_f / tau)))
+                self.fish_vel = (af * raw_fv) + ((1.0 - af) * self.fish_vel)
+                self.last_fish_move_t = now
+            elif (now - self.last_fish_move_t) >= 0.028:
+                af = max(0.10, min(0.85, 1.0 - math.exp(-dt / tau)))
+                self.fish_vel = (1.0 - af) * self.fish_vel
+        else:
+            self.last_bar_move_t = now
+            self.last_fish_move_t = now
+
+        self.prev_bar_x = bar_center
+        self.prev_fish_x = fish_x
+        self.prev_time = now
+
+        run_width = (bar_right - bar_left + 1.0) if (bar_left >= 0 and bar_right >= bar_left) else 80.0
+        period_s = info.get("lullaby_period_s")
+        allow_slow_rescue = (
+            period_s is not None
+            and float(period_s) >= 1.35
+            and run_width < (frame_width * 0.48)
+        )
+        critical_escape = bool(
+            allow_slow_rescue
+            and bar_right >= 0
+            and fish_x >= (bar_right + max(18.0, run_width * 0.10))
+            and self.fish_vel > 140.0
+        )
+
+        if bar_left >= 0 and bar_right >= bar_left:
+            half_w = run_width * 0.5
+            if half_w < (frame_width - half_w):
+                if fish_x < half_w:
+                    return False, False
+                if fish_x > (frame_width - half_w):
+                    return True, critical_escape
+
+        pos_error = bar_center - fish_x
+        rel_vel = self.bar_vel - self.fish_vel
+        stop_mult = get_stopping_multiplier("Lullaby")
+        stop_scale = getattr(config, "STOPPING_DISTANCE_SCALE", 0.06)
+        stop_dist = max(abs(rel_vel) * (stop_mult * stop_scale), (rel_vel * rel_vel) / 1400.0)
+
+        if pos_error < -stop_dist and rel_vel <= 0:
+            raw_hold = True
+        elif pos_error > stop_dist and rel_vel >= 0:
+            raw_hold = False
+        else:
+            ctr_look = max(0.12, (config.KD / config.KP) if config.KP > 0 else 0.12)
+            control_out = pos_error + (rel_vel * ctr_look) + ((rel_vel * abs(rel_vel)) / 1600.0)
+            if self.is_holding:
+                # Hysteresis: keep holding slightly past exact center so we don't micro-toggle on black arc
+                raw_hold = control_out <= max(12.0, run_width * 0.045)
+            else:
+                raw_hold = control_out <= -max(16.0, run_width * 0.065)
+
+        # Strict Zero-Black-Click policy on 1.0x modes (never click on black arc and cause -5% miss):
+        # only allow emergency rescue on slow >=1.35s modes if fish completely escaped past right bar edge.
+        return raw_hold, critical_escape
+
+    def update(self, info: dict, now=None) -> bool:
+        """
+        Update Lullaby bar hold state and emit a left-click when a Metronome beat triggers.
+        Returns True if a Metronome beat click was emitted this tick.
+        """
+        if not isinstance(info, dict) or not info.get("bar_found", False):
+            self.release(now=now)
+            return False
+
+        live_clock = now is None
+        curr = time.perf_counter() if live_clock else float(now)
+
+        fish_x = int(info.get("target_x", info.get("fish_x", -1)))
+        if fish_x < 0:
+            fish_x = int(info.get("fish_x", -1))
+
+        if fish_x < 0:
+            want_hold, urgent = False, False
+        else:
+            want_hold, urgent = self._compute_want_hold(info, curr)
+
+        # Emergency X11 hold-desync recovery (only if stuck >= 0.75s sliding left while holding)
+        bar_left = float(info.get("bar_left", -1))
+        if fish_x >= 0:
+            pos_error = float(info.get("bar_center", 0)) - float(fish_x)
+            if (
+                self.is_holding
+                and (curr - self._hold_sent_at) >= 0.75
+                and bar_left > 4
+                and pos_error < -28
+                and self.bar_vel <= -240.0
+            ):
+                self.release(now=curr)
+                return False
+
+        # Sub-frame precision trigger: if scheduled beat falls within next 26ms (before next capture),
+        # sleep/pre-release cleanly so Button.left lands at the exact scheduled instant (<1ms jitter).
+        fire_at = info.get("lullaby_fire_at")
+        if (
+            live_clock
+            and fire_at is not None
+            and (not info.get("lullaby_hit", False))
+            and (curr - self.last_hit_t) >= 0.14
+        ):
+            rem = float(fire_at) - time.perf_counter()
+            if 0.0005 < rem <= 0.026:
+                release_at = (float(fire_at) - 0.011) if self.is_holding else None
+                self._emit_hit_click(
+                    keep_hold=want_hold,
+                    now=curr,
+                    release_at=release_at,
+                    fire_at=float(fire_at),
+                )
+                cb = info.get("lullaby_consume_cb")
+                if callable(cb):
+                    cb()
+                return True
+
+        beat_ready = bool(info.get("lullaby_hit", False)) and (curr - self.last_hit_t) >= 0.12
+        if beat_ready:
+            self._emit_hit_click(keep_hold=want_hold, now=curr)
+            return True
+
+        if fish_x < 0 or (not want_hold):
+            if self.is_holding and curr >= self._min_hold_until:
+                self.release(now=curr)
+            return False
+
+        # Want hold == True between beats:
+        # Keep existing hold silently; only press fresh on black arc for genuine escape risk
+        # (and briefly defer if a predictive Metronome click is imminent and fish isn't at edge).
+        if self.is_holding:
+            return False
+
+        if urgent:
+            next_hit_in = info.get("lullaby_next_hit_in")
+            if next_hit_in is not None and 0.0 <= float(next_hit_in) <= 0.36:
+                return False
+            self.hold(now=curr)
+        return False
 

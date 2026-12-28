@@ -377,6 +377,8 @@ class BarOverlay(QWidget):
             extra_bottom = getattr(config, "PINION_BAR_BOTTOM_EXTRA", 72)
         elif profile.is_duskwire:
             extra_bottom = getattr(config, "DUSKWIRE_BAR_BOTTOM_EXTRA", 70)
+        elif profile.is_lullaby:
+            extra_bottom = getattr(config, "LULLABY_BAR_BOTTOM_EXTRA", 90)
         elif profile.is_stellarwave:
             bar_top_val = getattr(config, "BAR_TOP", 910)
             cap_bot = getattr(config, "STELLARWAVE_CAPTURE_BOTTOM", bar_top_val + self.bar_height + 44)
@@ -448,7 +450,7 @@ class BarOverlay(QWidget):
             f_col = QColor("#f59e0b")
             self._draw_target_marker(painter, fx, bar_y, f_col)
 
-        if profile.is_pinion:
+        if profile.is_pinion or profile.is_halibut:
             note_x = self.info.get("note_x", -1)
             if note_x is not None and note_x >= 0:
                 self._draw_target_marker(painter, origin_x + note_x, bar_y, QColor("#38bdf8"), dashed=True)

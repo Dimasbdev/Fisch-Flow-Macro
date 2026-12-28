@@ -28,8 +28,10 @@ class RodProfile:
     is_ruinous: bool = False
     is_dreambreaker: bool = False
     is_stellarwave: bool = False
+    is_lullaby: bool = False
     is_pinion: bool = False
     is_duskwire: bool = False
+    is_halibut: bool = False
 
 
 ROD_PROFILES: Tuple[RodProfile, ...] = (
@@ -228,6 +230,7 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         accent_hex="#7c6cf0",
         fill_rgba=(81, 66, 150, 90),
         status_label="Halibut Harpoon: Indigo Harpoon",
+        is_halibut=True,
     ),
     RodProfile(
         name="Stellarwave Melody",
@@ -245,6 +248,22 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         status_label="Stellarwave: Zodiac Wheel",
         has_tuning_panel="stellarwave",
         is_stellarwave=True,
+    ),
+    RodProfile(
+        name="Lullaby",
+        gui_label="Lullaby",
+        cli_flags=("--lullaby", "--lull"),
+        match_tokens=("lullaby", "lull"),
+        stop_mult_attr="LULLABY_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#f9a8d4",
+        fill_rgba=(255, 212, 200, 85),
+        gradient_stops=(
+            (0.0, (255, 212, 200, 95)),
+            (0.5, (251, 234, 192, 95)),
+            (1.0, (211, 245, 253, 95)),
+        ),
+        status_label="Lullaby: Metronome",
+        is_lullaby=True,
     ),
     RodProfile(
         name="Pinion's Aria",
