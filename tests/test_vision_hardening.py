@@ -416,13 +416,35 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
         self.assertFalse(ctrl.is_holding, "Must release immediately to chase left")
 
     def test_reel_controller_ctrhold_pwm_center_lock(self):
-        """When fish is inside center zone, CtrHold PWM must pulse rapidly and correct center bias."""
-        ctrl = ReelController()
+        """Stay released during stationary opening lock, then pulse CtrHold PWM once motion begins."""
+        released = []
+        class _DummyMouse:
+            def press(self, btn): pass
+            def release(self, btn): released.append(btn)
+
+        ctrl = ReelController(mouse_controller=_DummyMouse())
+        # Stationary opening lock: must stay cleanly released without spamming pulses or drifting bias
+        for _ in range(8):
+            ctrl.update(bar_center=381.0, fish_x=381.0, frame_width=762, bar_left=207, bar_right=555)
+            self.assertFalse(ctrl.is_holding)
+        self.assertEqual(ctrl.ctr_bias, 0.0)
+
+        # reset() must force-release even if is_holding was already False (clears stuck OS button)
+        released.clear()
+        ctrl.reset()
+        self.assertEqual(len(released), 1)
+
+        # Once motion begins (>=3px), center-lock PWM must alternate hold & release pulses
+        ctrl.update(bar_center=377.0, fish_x=381.0, frame_width=762, bar_left=203, bar_right=551)
+        ctrl.bar_vel = 0.0
+        ctrl.fish_vel = 0.0
+        ctrl.prev_bar_x = 381.0
         states = []
         for _ in range(12):
+            ctrl._last_pwm_t = 0.0
+            ctrl.prev_time = time.perf_counter() - 0.02
             ctrl.update(bar_center=381.0, fish_x=381.0, frame_width=762, bar_left=207, bar_right=555)
             states.append(ctrl.is_holding)
-        # Must alternate hold and release pulses (duty ~0.463 -> mix of True & False)
         self.assertIn(True, states)
         self.assertIn(False, states)
 

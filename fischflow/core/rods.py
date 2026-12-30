@@ -32,6 +32,8 @@ class RodProfile:
     is_pinion: bool = False
     is_duskwire: bool = False
     is_halibut: bool = False
+    is_wishkeeper: bool = False
+    is_requiem: bool = False
 
 
 ROD_PROFILES: Tuple[RodProfile, ...] = (
@@ -233,6 +235,33 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         is_halibut=True,
     ),
     RodProfile(
+        name="Santa's Wishkeeper",
+        gui_label="Santa's Wishkeeper",
+        cli_flags=("--wishkeeper", "--santas-wishkeeper", "--santa"),
+        match_tokens=("wishkeeper", "santa"),
+        stop_mult_attr="WISHKEEPER_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#ef4444",
+        fill_rgba=(219, 45, 54, 85),
+        status_label="Wishkeeper: Gift Collect",
+        has_tuning_panel="wishkeeper",
+        is_wishkeeper=True,
+    ),
+    RodProfile(
+        name="Nico's Yarncaster",
+        gui_label="Nico's Yarncaster",
+        cli_flags=("--yarncaster", "--nicos-yarncaster", "--nico"),
+        match_tokens=("yarncaster", "yarn", "nico"),
+        stop_mult_attr="YARNCASTER_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#f472b6",
+        fill_rgba=(244, 114, 182, 85),
+        gradient_stops=(
+            (0.0, (244, 143, 177, 95)),
+            (0.5, (170, 214, 244, 95)),
+            (1.0, (248, 209, 152, 95)),
+        ),
+        status_label="Yarncaster: Pastel Yarn",
+    ),
+    RodProfile(
         name="Stellarwave Melody",
         gui_label="Stellarwave Melody",
         cli_flags=("--stellarwave", "--stellar", "--melody"),
@@ -294,6 +323,23 @@ ROD_PROFILES: Tuple[RodProfile, ...] = (
         ),
         status_label="Duskwire: Narrow Track",
         is_duskwire=True,
+    ),
+    RodProfile(
+        name="Requiem",
+        gui_label="Requiem",
+        cli_flags=("--requiem", "--req"),
+        match_tokens=("requiem",),
+        stop_mult_attr="REQUIEM_STOPPING_DISTANCE_MULTIPLIER",
+        accent_hex="#28cf89",
+        fill_rgba=(40, 207, 137, 85),
+        gradient_stops=(
+            (0.0, (48, 224, 152, 105)),
+            (0.5, (14, 48, 36, 95)),
+            (1.0, (48, 224, 152, 105)),
+        ),
+        status_label="Requiem: Anti-Snap Rhythm",
+        has_tuning_panel="requiem",
+        is_requiem=True,
     ),
 )
 

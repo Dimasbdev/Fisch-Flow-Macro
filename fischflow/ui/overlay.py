@@ -383,6 +383,8 @@ class BarOverlay(QWidget):
             bar_top_val = getattr(config, "BAR_TOP", 910)
             cap_bot = getattr(config, "STELLARWAVE_CAPTURE_BOTTOM", bar_top_val + self.bar_height + 44)
             extra_bottom = max(getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44), cap_bot - (bar_top_val + self.bar_height))
+        elif profile.is_wishkeeper:
+            extra_bottom = getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44) + 12
         else:
             extra_bottom = getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44)
         capture_bottom_y = self.bar_y_offset + self.bar_height + extra_bottom
@@ -458,6 +460,17 @@ class BarOverlay(QWidget):
                 tgt_x = self.info.get("target_x", -1)
                 if tgt_x is not None and tgt_x >= 0 and abs(tgt_x - fish_x) > 4:
                     self._draw_target_marker(painter, origin_x + tgt_x, bar_y, QColor("#a855f7"))
+        if profile.is_wishkeeper:
+            for g in (self.info.get("gifts_up") or []):
+                gx = g.get("x", -1)
+                if gx >= 0:
+                    self._draw_target_marker(painter, origin_x + gx, bar_y, QColor("#38bdf8"), dashed=True)
+            drop_x = self.info.get("gift_drop_x", -1)
+            if drop_x is not None and drop_x >= 0:
+                self._draw_target_marker(painter, origin_x + drop_x, bar_y, QColor("#ffd146"), dashed=True)
+            tgt_x = self.info.get("target_x", -1)
+            if self.info.get("is_note", False) and tgt_x is not None and tgt_x >= 0 and abs(tgt_x - fish_x) > 4:
+                self._draw_target_marker(painter, origin_x + tgt_x, bar_y, QColor("#a855f7"))
 
     def _paint_bellona(self, painter, origin_x, bar_y, bar_h, track_l, track_r):
         mid_x = (track_l + track_r) / 2.0
@@ -563,13 +576,40 @@ class BarOverlay(QWidget):
                 ability_col = QColor("#c4b5fd")
             else:
                 ability_str = profile.status_label
+        elif profile.is_wishkeeper:
+            gs = self.info.get("gift_state", "idle")
+            if gs == "falling":
+                drop_x = int(self.info.get("gift_drop_x", -1))
+                ability_str = f"Gift FALLING (x={drop_x})" if drop_x >= 0 else "Gift FALLING"
+                ability_col = QColor("#ffd146")
+            elif gs == "launching":
+                ability_str = "Gift LAUNCHING"
+                ability_col = QColor("#38bdf8")
+            elif gs == "charging":
+                ability_str = "Wishkeeper: Charging"
+                ability_col = QColor("#fbbf24")
+            elif not getattr(config, "WISHKEEPER_COLLECT_GIFTS", True):
+                ability_str = "Wishkeeper: Smooth Mode"
+            else:
+                ability_str = "Wishkeeper: Ready"
+        elif profile.is_requiem:
+            d_ms = int(getattr(config, "REQUIEM_ACTION_DELAY_MS", 180))
+            mode_lbl = "Rhythm" if getattr(config, "REQUIEM_RHYTHM_TAP", True) else "Safe"
+            ability_str = f"Requiem: {mode_lbl} {d_ms}ms"
         elif profile.name != "None":
             ability_str = profile.status_label
+
+        if profile.is_wishkeeper:
+            # Subtle dark pill behind text so status stays readable over bright snow/ice
+            pill_w = 340
+            painter.setBrush(QBrush(QColor(15, 15, 15, 180)))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(QRectF(track_l - 4, text_y - 1, pill_w, 18), 4, 4)
 
         painter.setPen(lock_col)
         painter.drawText(QRectF(track_l, text_y, 75, 16), Qt.AlignLeft | Qt.AlignVCenter, lock_str)
 
-        painter.setPen(QColor("#94a3b8"))
+        painter.setPen(QColor("#cbd5e1" if profile.is_wishkeeper else "#94a3b8"))
         painter.drawText(QRectF(track_l + 76, text_y, 68, 16), Qt.AlignLeft | Qt.AlignVCenter, f"{fps_val} FPS")
 
         if ability_str:

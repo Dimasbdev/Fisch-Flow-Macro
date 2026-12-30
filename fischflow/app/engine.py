@@ -12,7 +12,7 @@ from pynput import mouse
 from pynput.keyboard import Key
 
 from fischflow.core import config
-from fischflow.core.controller import ensure_safe_cast_cursor, release_all_inputs
+from fischflow.core.controller import WishkeeperGiftController, ensure_safe_cast_cursor, release_all_inputs
 from fischflow.platform import inspect_display_environment, is_roblox_focused, detect_roblox_window
 from fischflow.core.rods import resolve_rod_name
 
@@ -48,6 +48,7 @@ class FishingEngine:
         self._last_focus_check = 0.0
         self._waiting_for_focus_until = 0.0
         self._last_equipped_slot = None
+        self.wishkeeper_ctrl = WishkeeperGiftController()
         self._last_minigame_end_t = 0.0
         self._last_minigame_ok = True
         self._roblox_window_present = False
@@ -598,6 +599,9 @@ class FishingEngine:
         is_pinion = (canonical_rod == "Pinion's Aria")
         is_duskwire = (canonical_rod == "Duskwire")
         is_halibut = (canonical_rod == "Halibut Harpoon")
+        is_wishkeeper = (canonical_rod == "Santa's Wishkeeper")
+        is_yarncaster = (canonical_rod == "Nico's Yarncaster")
+        is_requiem = (canonical_rod == "Requiem")
 
         if is_bellona:
             self.host.bellona_ctrl.reset()
@@ -609,6 +613,8 @@ class FishingEngine:
             self.host.stellar_ctrl.reset()
         if is_lullaby and getattr(self.host, "lullaby_ctrl", None) is not None:
             self.host.lullaby_ctrl.reset()
+        if is_wishkeeper:
+            self.wishkeeper_ctrl.reset()
 
         bar_lost_time = None
         no_bar_time = None
@@ -720,6 +726,11 @@ class FishingEngine:
                             ang = info.get("lullaby_angle")
                             ang_str = f"{ang:.0f}°" if ang is not None else "edge"
                             self._on_log(f"[!] Lullaby: Metronome hit #{hit_n} ({ang_str})")
+                elif is_wishkeeper and info["bar_found"] and target >= 0:
+                    wk_ev = self.wishkeeper_ctrl.step(info, self.host.reel_ctrl)
+                    if wk_ev.startswith("gift_airborne:"):
+                        _, n_str = wk_ev.split(":")
+                        self._on_log(f"[!] Wishkeeper: Gift #{n_str} airborne (vision confirmed)")
                 elif info["bar_found"] and target >= 0:
                     if is_stellar and getattr(self.host, "stellar_ctrl", None) is not None:
                         clicked_sign = self.host.stellar_ctrl.update(
@@ -748,7 +759,7 @@ class FishingEngine:
                         self.host.lullaby_ctrl.release()
                     self.host.reel_ctrl.release()
 
-                loop_dt = 0.004 if (is_fairy or is_pinion or is_duskwire or is_lullaby or is_halibut) else 0.008
+                loop_dt = 0.004 if (is_fairy or is_pinion or is_duskwire or is_lullaby or is_halibut or is_wishkeeper or is_yarncaster or is_requiem) else 0.008
                 rem = loop_dt - (time.perf_counter() - loop_t0)
                 if rem > 0.0005:
                     time.sleep(rem)

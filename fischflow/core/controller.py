@@ -291,10 +291,14 @@ class ReelController:
         self._last_toggle_t = 0.0
         self._last_pwm_t = 0.0
         self._prev_is_note = False
+        self._saw_motion = False
+        self._spawn_bar_x = None
+        self._spawn_fish_x = None
+        self._start_t = self.prev_time
 
     def reset(self):
         """Reset controller state when a new minigame begins."""
-        self.release()
+        self.release(force=True)
         self.prev_bar_x = -1
         self.prev_fish_x = -1
         self.prev_time = time.perf_counter()
@@ -309,21 +313,25 @@ class ReelController:
         self._last_toggle_t = 0.0
         self._last_pwm_t = 0.0
         self._prev_is_note = False
+        self._saw_motion = False
+        self._spawn_bar_x = None
+        self._spawn_fish_x = None
+        self._start_t = self.prev_time
 
-    def hold(self):
+    def hold(self, allow_resend=True):
         now = time.perf_counter()
         if not self.is_holding:
             self.mouse.press(Button.left)
             self.is_holding = True
             self._hold_sent_at = now
             self._last_toggle_t = now
-        elif (now - self._hold_sent_at) >= 0.40:
+        elif allow_resend and (now - self._hold_sent_at) >= 0.40:
             # Periodic hold resend (400ms) so X11/Sober/Windows never drops hold state
             self.mouse.press(Button.left)
             self._hold_sent_at = now
 
-    def release(self):
-        if self.is_holding:
+    def release(self, force=False):
+        if self.is_holding or force:
             self.mouse.release(Button.left)
             self.is_holding = False
             self._last_toggle_t = time.perf_counter()
@@ -401,17 +409,28 @@ class ReelController:
         self.prev_fish_x = fish_x
         self.prev_time = now
 
-        def _actuate_right():
-            if inverted:
-                self.release()
-            else:
+        rod_l = str(special_rod or "").lower()
+        is_requiem = ("requiem" in rod_l)
+        req_min_gap = max(0.145, float(getattr(config, "REQUIEM_ACTION_DELAY_MS", 180)) / 1000.0) if is_requiem else 0.0
+
+        def _safe_set_hold(want_hold):
+            if want_hold == self.is_holding:
+                if want_hold:
+                    self.hold(allow_resend=True)
+                return
+            if is_requiem and self._last_toggle_t > 0.0 and (now - self._last_toggle_t) < req_min_gap:
+                # Enforce minimum press/release cadence so Requiem never snaps the reel
+                return
+            if want_hold:
                 self.hold()
+            else:
+                self.release()
+
+        def _actuate_right():
+            _safe_set_hold(not inverted)
 
         def _actuate_left():
-            if inverted:
-                self.hold()
-            else:
-                self.release()
+            _safe_set_hold(bool(inverted))
 
         # Physical bar reach boundaries (MinReach & MaxReach)
         run_width = (bar_right - bar_left + 1) if (bar_left >= 0 and bar_right >= bar_left) else 60
@@ -433,8 +452,19 @@ class ReelController:
         pos_error = bar_center - fish_x
         rel_vel = self.bar_vel - self.fish_vel
 
+        if self._spawn_bar_x is None:
+            self._spawn_bar_x = bar_center
+            self._spawn_fish_x = fish_x
+        if (not self._saw_motion) and (
+            bool(is_note)
+            or abs(pos_error) >= 3
+            or abs(bar_center - self._spawn_bar_x) >= 3
+            or abs(fish_x - self._spawn_fish_x) >= 3
+            or (is_requiem and (now - self._start_t) >= req_min_gap)
+        ):
+            self._saw_motion = True
+
         # 3. Stopping Distance (inertia prediction via central Rod Registry)
-        rod_l = str(special_rod or "").lower()
         stop_mult = get_stopping_multiplier(special_rod)
         if is_note and ("halibut" not in rod_l and "harpoon" not in rod_l):
             stop_mult = min(stop_mult, 1.85)
@@ -446,9 +476,17 @@ class ReelController:
         screen_w = max(640.0, float(getattr(config, 'SCREEN_WIDTH', 1920)))
         ctr_rs = 2560.0 / screen_w
         ctr_zone_e = max(min(48.0 / ctr_rs, run_width * 0.42), 20.0 / ctr_rs)
+        if is_requiem and getattr(config, "REQUIEM_RHYTHM_TAP", True):
+            ctr_zone_e = max(ctr_zone_e, min(run_width * 0.24, 90.0 / ctr_rs))
         ctr_zone_v = 210.0 / ctr_rs
         if (bar_left >= 0 and bar_right >= bar_left
                 and abs(pos_error) <= ctr_zone_e and abs(rel_vel) <= ctr_zone_v):
+            # Stay released during stationary opening lock so we do not spam LMB pulses
+            # before the bar/fish actually unlock and start moving.
+            if not self._saw_motion:
+                self._in_ctr = False
+                self.release()
+                return
             if not self._in_ctr:
                 self.ctr_acc = 0.5
                 self._in_ctr = True
@@ -458,6 +496,31 @@ class ReelController:
             ctr_kd = 0.0080 * ctr_rs * (1.0 + 0.45 * (narrow_boost - 1.0))
             if 0.0 < raw_dt < 0.1:
                 self.ctr_bias = max(-0.22, min(0.22, self.ctr_bias - (0.35 * ctr_kp * pos_error * raw_dt)))
+
+            if is_requiem and getattr(config, "REQUIEM_RHYTHM_TAP", True):
+                # Cooldown-safe asymmetric rhythm taps: keeps every press & release >= req_min_gap
+                # while biasing hold/release durations to keep fish centered and farm +5%/+2% boosts.
+                duty = max(0.18, min(0.82, 0.463 + self.ctr_bias - (ctr_kp * pos_error) - (ctr_kd * rel_vel)))
+                target_duty = (1.0 - duty) if inverted else duty
+                if self._last_toggle_t <= 0.0:
+                    if target_duty >= 0.45:
+                        _safe_set_hold(True)
+                    else:
+                        self._last_toggle_t = now
+                    return
+                if target_duty >= 0.5:
+                    req_hold_s = req_min_gap * min(2.4, target_duty / max(0.16, 1.0 - target_duty))
+                    req_rel_s = req_min_gap
+                else:
+                    req_hold_s = req_min_gap
+                    req_rel_s = req_min_gap * min(2.4, (1.0 - target_duty) / max(0.16, target_duty))
+                elapsed = now - self._last_toggle_t
+                if self.is_holding and elapsed >= req_hold_s:
+                    _safe_set_hold(False)
+                elif (not self.is_holding) and elapsed >= req_rel_s:
+                    _safe_set_hold(True)
+                return
+
             # On >100Hz loops: pace PWM updates to at least 17ms (>1 60Hz Sober frame)
             # so press & release never occur back-to-back within the same SDL/Roblox frame.
             if 0.001 <= raw_dt <= 0.1 and self._last_pwm_t > 0.0 and (now - self._last_pwm_t) < 0.017:
@@ -478,7 +541,7 @@ class ReelController:
         # yet the bar keeps sliding away from the target, release briefly for a clean re-press.
         if "tryhard" in rod_l:
             desync_wait = 0.75
-        elif "duskwire" in rod_l:
+        elif "duskwire" in rod_l or is_requiem:
             desync_wait = 0.45
         else:
             desync_wait = 0.22
@@ -488,7 +551,7 @@ class ReelController:
             else (bar_left > 4 and pos_error < -20 and self.bar_vel <= -240.0)
         )
         if self.is_holding and (now - self._hold_sent_at) >= desync_wait and stuck_wrong_dir:
-            self.release()
+            _safe_set_hold(False)
             return
 
         # 5. Pursuit Control Decision (outside the center zone):
@@ -511,6 +574,9 @@ class ReelController:
                 # Wide bar momentum damping so step moves to Dual-Coverage target settle without overshoot
                 stop_scale_hh = max(0.5, stop_mult / 2.6)
                 brake_den = (1180.0 if rel_vel >= 0 else 1040.0) / stop_scale_hh
+            elif is_requiem:
+                stop_scale_req = max(0.5, stop_mult / 2.5)
+                brake_den = 1520.0 / stop_scale_req
             else:
                 brake_den = 1600.0
             control_out = pos_error + (rel_vel * ctr_look) + ((rel_vel * abs(rel_vel)) / brake_den)
@@ -1235,4 +1301,202 @@ class LullabyController:
                 return False
             self.hold(now=curr)
         return False
+
+
+class WishkeeperGiftController:
+    """
+    Hybrid margin-aware + vision-grounded Gift Collect controller for Santa's Wishkeeper.
+    Verified live with BarOverlay ON (Roblox v2.16.0) + fischipedia.org:
+      - Holding LMB during the opening lock does NOT charge presents.
+      - Sack charge accumulates total LMB-down time (~0.5s/present, max 7 presents / 3.5s).
+        Present colors (#1 green -> #2 pink -> #3 cyan -> #4 yellow) are cosmetic slot order;
+        every caught present gives +5% progress, +3% Miraculous (cap +30%), x1.07 weight (cap 1.7x).
+      - Default steering stays on smooth ReelController PWM + real sky-gift steering
+        (even in Safe Mode, free PWM-spawned falling gifts are caught safely).
+      - When Auto Collect Gifts is ON, short margin-aware hold bursts boost charge speed
+        ONLY while the fish has comfortable left-edge margin inside the wide bar, releasing
+        immediately if the fish approaches the left safety margin or flees left.
+      - Landing X scatters widely across the track, so airborne/falling markers and
+        drop steering come strictly from real `WishkeeperGiftTracker` sky vision.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.state = "idle"
+        self.minigame_start_t = None
+        self.init_bar_c = None
+        self.init_fish_x = None
+        self.seen_unlock = False
+        self.fresh_press_ready = False
+        self.charge_start_t = 0.0
+        self.prep_release_until = 0.0
+        self.cooldown_until = 0.0
+        self.pulse_count = 0
+        self._prev_airborne = False
+        self._prev_falling_x = -1
+        self.last_event = ""
+
+    def step(self, info, reel_ctrl, now=None):
+        """
+        Update gift-collect state and delegate steering to ``reel_ctrl``.
+        Returns a status event string only for real observed events
+        (charge_start, charge_release, abort, gift_airborne).
+        """
+        if now is None:
+            now = time.perf_counter()
+
+        self.last_event = ""
+        if self.minigame_start_t is None:
+            self.minigame_start_t = now
+
+        bar_found = bool(info.get("bar_found", False))
+        fish_found = bool(info.get("fish_found", False))
+        bar_l = int(info.get("bar_left", -1))
+        bar_r = int(info.get("bar_right", -1))
+        bar_c = int(info.get("bar_center", -1))
+        fish_x = int(info.get("fish_x", -1))
+        fw = max(1, int(info.get("frame_width", 762)))
+        bar_w = (bar_r - bar_l + 1) if (bar_l >= 0 and bar_r >= bar_l) else 0
+
+        # Real airborne gift vision strictly from WishkeeperGiftTracker
+        gifts_up = info.get("gifts_up") or []
+        gifts_down = info.get("gifts_down") or []
+        drop_x = int(info.get("gift_drop_x", -1))
+        gift_airborne = bool(info.get("gift_airborne", False) or gifts_up or gifts_down or drop_x >= 0)
+
+        elapsed_mg = now - self.minigame_start_t
+        if bar_found and bar_c >= 0 and self.init_bar_c is None and elapsed_mg >= 0.35:
+            self.init_bar_c = bar_c
+        if fish_found and fish_x >= 0 and self.init_fish_x is None and elapsed_mg >= 0.35:
+            self.init_fish_x = fish_x
+        if elapsed_mg >= 2.02:
+            self.seen_unlock = True
+        elif elapsed_mg >= 1.1 and self.init_fish_x is not None and fish_found and abs(fish_x - self.init_fish_x) >= max(24, int(round(fw * 0.035))):
+            self.seen_unlock = True
+
+        # Emit launch event ONLY when a gift is genuinely confirmed rising/airborne above the sack
+        if gift_airborne and not self._prev_airborne:
+            self.pulse_count += 1
+            self.last_event = f"gift_airborne:{self.pulse_count}"
+        self._prev_airborne = gift_airborne
+
+        enabled = bool(getattr(config, "WISHKEEPER_COLLECT_GIFTS", True))
+        hold_s = max(0.52, min(3.55, float(getattr(config, "WISHKEEPER_GIFT_HOLD_S", 0.75))))
+        cooldown_s = max(0.6, float(getattr(config, "WISHKEEPER_GIFT_COOLDOWN_S", 1.3)))
+
+        if not bar_found or not fish_found or fish_x < 0 or bar_w <= 0:
+            if self.state in ("charging", "prep_release"):
+                self.state = "idle"
+                self.cooldown_until = now + 0.45
+            reel_ctrl.release()
+            self._annotate(info, drop_x, gift_airborne)
+            return self.last_event
+
+        # Steer toward a real confirmed falling gift when both fish & predicted landing X fit inside the bar
+        def _steer_with_real_gift():
+            target = fish_x
+            is_note_active = False
+            if drop_x >= 0 and abs(drop_x - fish_x) <= float(bar_w) * 0.78:
+                max_shift = float(bar_w) * 0.38
+                shift = max(-max_shift, min(max_shift, float(drop_x - fish_x)))
+                target = int(round(max(0.0, min(float(fw - 1), float(fish_x) + shift))))
+                is_note_active = abs(target - fish_x) >= 6
+                info["target_x"] = target
+                info["is_note"] = is_note_active
+            reel_ctrl.update(
+                bar_c, target, fw,
+                bar_left=bar_l, bar_right=bar_r,
+                special_rod="Santa's Wishkeeper",
+                is_note=is_note_active,
+            )
+
+        # Safe Mode disables forced hold bursts only; keep smooth PWM + free sky-gift steering active
+        if not enabled:
+            self.state = "idle"
+            _steer_with_real_gift()
+            self._prev_falling_x = drop_x
+            self._annotate(info, drop_x, gift_airborne)
+            return self.last_event
+
+        at_right_wall = bar_r >= fw - 4
+        # Quadratic braking distance (v^2 / 1500) so rightward charge inertia never carries bar_left past the fish
+        v_right = max(0.0, float(reel_ctrl.bar_vel))
+        brake_dist = 0.0 if at_right_wall else ((v_right * v_right) / 1500.0)
+        stop_left_margin = max(82.0, float(bar_w) * 0.23) + brake_dist
+        min_safe_w = max(160.0, float(fw) * 0.21)
+
+        if self.state == "prep_release":
+            reel_ctrl.release()
+            if now >= self.prep_release_until:
+                self.state = "charging"
+                self.charge_start_t = now
+                self.fresh_press_ready = True
+                reel_ctrl.hold(allow_resend=False)
+                if not self.last_event:
+                    self.last_event = "charge_start"
+            self._annotate(info, drop_x, gift_airborne)
+            return self.last_event
+
+        if self.state == "charging":
+            elapsed = now - self.charge_start_t
+            fish_near_left = fish_x < bar_l + stop_left_margin
+            fish_fleeing_left = (not at_right_wall) and (fish_x < bar_l + stop_left_margin * 1.35) and (reel_ctrl.fish_vel <= -80.0)
+            bar_too_narrow = bar_w < min_safe_w
+            gift_falling_now = drop_x >= 0
+
+            if elapsed >= hold_s or fish_near_left or fish_fleeing_left or bar_too_narrow or gift_falling_now:
+                reel_ctrl.release()
+                self.state = "idle"
+                self.cooldown_until = now + (0.45 if elapsed < 0.45 else cooldown_s)
+                if not self.last_event:
+                    self.last_event = "abort" if (elapsed < 0.50 and (fish_near_left or fish_fleeing_left or bar_too_narrow)) else "charge_release"
+                self._annotate(info, drop_x, gift_airborne)
+                return self.last_event
+
+            reel_ctrl.hold(allow_resend=False)
+            self._annotate(info, drop_x, gift_airborne)
+            return self.last_event
+
+        # state == "idle": track fish cleanly (and bias toward any real confirmed falling gift)
+        _steer_with_real_gift()
+        if not reel_ctrl.is_holding:
+            self.fresh_press_ready = True
+
+        # Start a margin-aware hold burst ONLY when fish has safe room inside the bar (or pinned at right wall)
+        start_left_margin = max(105.0, float(bar_w) * 0.28)
+        start_right_margin = max(24.0, float(bar_w) * 0.08)
+        min_start_w = max(190.0, float(fw) * 0.25)
+        has_room = (fish_x >= bar_l + start_left_margin) and (at_right_wall or fish_x <= bar_r - start_right_margin)
+        fish_calm = (reel_ctrl.fish_vel >= -120.0) and (reel_ctrl.fish_vel <= 260.0)
+        room_ok = bar_w >= min_start_w
+
+        if self.seen_unlock and (not gift_airborne) and now >= self.cooldown_until and has_room and fish_calm and room_ok:
+            if reel_ctrl.is_holding:
+                # Guarantee a clean fresh press edge so Roblox begins filling Santa's sack immediately
+                reel_ctrl.release()
+                self.state = "prep_release"
+                self.prep_release_until = now + 0.045
+            else:
+                self.state = "charging"
+                self.charge_start_t = now
+                reel_ctrl.hold(allow_resend=False)
+                if not self.last_event:
+                    self.last_event = "charge_start"
+
+        self._prev_falling_x = drop_x
+        self._annotate(info, drop_x, gift_airborne)
+        return self.last_event
+
+    def _annotate(self, info, drop_x, gift_airborne):
+        if gift_airborne:
+            info["gift_state"] = "falling" if drop_x >= 0 else "launching"
+        elif self.state == "charging":
+            info["gift_state"] = "charging"
+        else:
+            info["gift_state"] = "idle"
+        info["gift_count"] = int(self.pulse_count)
+        info["gift_drop_x"] = int(drop_x) if drop_x >= 0 else -1
+        info["gift_airborne"] = bool(gift_airborne)
 

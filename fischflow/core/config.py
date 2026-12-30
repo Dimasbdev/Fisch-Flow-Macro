@@ -80,6 +80,16 @@ VERDANT_OATH_STOPPING_DISTANCE_MULTIPLIER = 2.6
 # Standard Stopping Distance Multipliers & Special Rod Parameters
 BLADE_GLORP_STOPPING_DISTANCE_MULTIPLIER = 2.6
 HALIBUT_HARPOON_STOPPING_DISTANCE_MULTIPLIER = 2.6
+WISHKEEPER_STOPPING_DISTANCE_MULTIPLIER = 2.6
+WISHKEEPER_COLLECT_GIFTS = True
+WISHKEEPER_GIFT_HOLD_S = 0.75       # Max safe margin-aware charge burst (0.5s/gift + slash margin, max 3.5s = 7 gifts)
+WISHKEEPER_GIFT_COOLDOWN_S = 1.3    # Minimum pause between gift charge bursts
+WISHKEEPER_GIFT_AIRTIME_S = 1.05    # Verified live release -> landing airtime (~1.00-1.10s)
+WISHKEEPER_SKY_HEIGHT_1080 = 520    # Tall sky band above BAR_TOP so falling gifts are tracked ~0.4-0.5s before landing
+YARNCASTER_STOPPING_DISTANCE_MULTIPLIER = 2.6
+REQUIEM_STOPPING_DISTANCE_MULTIPLIER = 2.5
+REQUIEM_ACTION_DELAY_MS = 180     # Minimum interval (ms) between press & release to prevent reel snap
+REQUIEM_RHYTHM_TAP = True         # Cooldown-safe asymmetric rhythm taps for +5%/+2% edge progress
 STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER = 3.0
 STELLARWAVE_CLICK_SIGNS = True
 
@@ -128,6 +138,34 @@ MONITOR_HALIBUT = {
     "top": _HALIBUT_TOP,
     "width": BAR_WIDTH,
     "height": min(SCREEN_HEIGHT - (_HALIBUT_TOP - WINDOW_Y), (BAR_BOTTOM + STANDARD_BAR_BOTTOM_EXTRA) - _HALIBUT_TOP),
+}
+
+# Santa's Wishkeeper Sky + Bar Capture Box (tracks real flying/falling presents strictly above the sack)
+_WISHKEEPER_TOP = max(WINDOW_Y, BAR_TOP - int(round(WISHKEEPER_SKY_HEIGHT_1080 * (SCREEN_HEIGHT / 1080.0))))
+MONITOR_WISHKEEPER = {
+    "left": BAR_LEFT,
+    "top": _WISHKEEPER_TOP,
+    "width": BAR_WIDTH,
+    "height": min(SCREEN_HEIGHT - (_WISHKEEPER_TOP - WINDOW_Y), (BAR_BOTTOM + STANDARD_BAR_BOTTOM_EXTRA) - _WISHKEEPER_TOP),
+}
+
+# Nico's Yarncaster Extended Overhead Cat-Face Capture Box (captures cat head + full pastel rainbow bar)
+_YARNCASTER_TOP = max(WINDOW_Y, BAR_TOP - int(round(78 * (SCREEN_HEIGHT / 1080.0))))
+MONITOR_YARNCASTER = {
+    "left": BAR_LEFT,
+    "top": _YARNCASTER_TOP,
+    "width": BAR_WIDTH,
+    "height": min(SCREEN_HEIGHT - (_YARNCASTER_TOP - WINDOW_Y), (BAR_BOTTOM + STANDARD_BAR_BOTTOM_EXTRA) - _YARNCASTER_TOP),
+}
+
+# Requiem Capture Box (captures overhead emerald fish + protruding needle caps, cropping out lower progress bar)
+_REQUIEM_TOP = max(WINDOW_Y, BAR_TOP - int(round(56 * (SCREEN_HEIGHT / 1080.0))))
+_REQUIEM_BOT = min(WINDOW_Y + SCREEN_HEIGHT, BAR_BOTTOM + int(round(22 * (SCREEN_HEIGHT / 1080.0))))
+MONITOR_REQUIEM = {
+    "left": BAR_LEFT,
+    "top": _REQUIEM_TOP,
+    "width": BAR_WIDTH,
+    "height": max(48, _REQUIEM_BOT - _REQUIEM_TOP),
 }
 
 # Stellarwave Melody capture box (12 overhead stars + 12 shuffled track slots)
@@ -396,6 +434,31 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
         "top": halibut_top,
         "width": BAR_WIDTH,
         "height": min(h - (halibut_top - WINDOW_Y), (BAR_BOTTOM + STANDARD_BAR_BOTTOM_EXTRA) - halibut_top),
+    }
+
+    wk_top = max(WINDOW_Y, BAR_TOP - int(round(WISHKEEPER_SKY_HEIGHT_1080 * (h / 1080.0))))
+    MONITOR_WISHKEEPER = {
+        "left": BAR_LEFT,
+        "top": wk_top,
+        "width": BAR_WIDTH,
+        "height": min(h - (wk_top - WINDOW_Y), (BAR_BOTTOM + STANDARD_BAR_BOTTOM_EXTRA) - wk_top),
+    }
+
+    yarn_top = max(WINDOW_Y, BAR_TOP - int(round(78 * (h / 1080.0))))
+    MONITOR_YARNCASTER = {
+        "left": BAR_LEFT,
+        "top": yarn_top,
+        "width": BAR_WIDTH,
+        "height": min(h - (yarn_top - WINDOW_Y), (BAR_BOTTOM + STANDARD_BAR_BOTTOM_EXTRA) - yarn_top),
+    }
+
+    req_top = max(WINDOW_Y, BAR_TOP - int(round(56 * (h / 1080.0))))
+    req_bot = min(WINDOW_Y + h, BAR_BOTTOM + int(round(22 * (h / 1080.0))))
+    MONITOR_REQUIEM = {
+        "left": BAR_LEFT,
+        "top": req_top,
+        "width": BAR_WIDTH,
+        "height": max(48, req_bot - req_top),
     }
 
     top_y = fairy_top_y(w, h)

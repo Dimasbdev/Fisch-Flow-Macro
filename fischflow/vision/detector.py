@@ -38,6 +38,7 @@ from .themed_rods import (
     _verdant_oath_bar_mask,
     _blade_glorp_bar_mask,
     _halibut_harpoon_bar_mask,
+    _wishkeeper_bar_mask,
     _igneous_bar_mask,
     _igneous_translucent_mask,
     _detect_masked_bar_run,
@@ -52,6 +53,13 @@ from .themed_rods import (
     _detect_blade_glorp_fish,
     _detect_halibut_harpoon_fish,
     _detect_halibut_exclamation,
+    _detect_wishkeeper_fish,
+    _detect_yarncaster_fish,
+    detect_yarncaster_bar,
+    _requiem_bar_mask,
+    _detect_requiem_fish,
+    detect_requiem_bar,
+    WishkeeperGiftTracker,
 )
 from .tryhard import (
     try_track_px,
@@ -89,6 +97,7 @@ _THEMED_ROD_SPECS = {
     "Verdant Oath": (_verdant_oath_bar_mask, _detect_verdant_oath_fish, 24),
     "Blade of Glorp": (_blade_glorp_bar_mask, _detect_blade_glorp_fish, 24),
     "Halibut Harpoon": (_halibut_harpoon_bar_mask, _detect_halibut_harpoon_fish, 24),
+    "Santa's Wishkeeper": (_wishkeeper_bar_mask, _detect_wishkeeper_fish, 24),
 }
 
 
@@ -113,6 +122,9 @@ class GameVision:
         self.monitor_pinion = getattr(config, "MONITOR_PINION", config.MONITOR_BAR)
         self.monitor_duskwire = getattr(config, "MONITOR_DUSKWIRE", config.MONITOR_BAR)
         self.monitor_halibut = getattr(config, "MONITOR_HALIBUT", config.MONITOR_BAR)
+        self.monitor_wishkeeper = getattr(config, "MONITOR_WISHKEEPER", getattr(config, "MONITOR_BAR_STANDARD", config.MONITOR_BAR))
+        self.monitor_yarncaster = getattr(config, "MONITOR_YARNCASTER", getattr(config, "MONITOR_BAR_STANDARD", config.MONITOR_BAR))
+        self.monitor_requiem = getattr(config, "MONITOR_REQUIEM", getattr(config, "MONITOR_BAR_STANDARD", config.MONITOR_BAR))
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
         self.last_fish_x = -1
@@ -127,6 +139,7 @@ class GameVision:
         self.lullaby_scanner = LullabyScanner()
         self.pinion_scanner = PinionScanner()
         self.duskwire_scanner = DuskwireScanner()
+        self.wishkeeper_gift_tracker = WishkeeperGiftTracker()
         self.fairy_scanner = FairyScanner(
             getattr(config, "SCREEN_WIDTH", 1920),
             getattr(config, "SCREEN_HEIGHT", 1080),
@@ -169,8 +182,13 @@ class GameVision:
         self.monitor_pinion = getattr(config, "MONITOR_PINION", config.MONITOR_BAR)
         self.monitor_duskwire = getattr(config, "MONITOR_DUSKWIRE", config.MONITOR_BAR)
         self.monitor_halibut = getattr(config, "MONITOR_HALIBUT", config.MONITOR_BAR)
+        self.monitor_wishkeeper = getattr(config, "MONITOR_WISHKEEPER", getattr(config, "MONITOR_BAR_STANDARD", config.MONITOR_BAR))
+        self.monitor_yarncaster = getattr(config, "MONITOR_YARNCASTER", getattr(config, "MONITOR_BAR_STANDARD", config.MONITOR_BAR))
+        self.monitor_requiem = getattr(config, "MONITOR_REQUIEM", getattr(config, "MONITOR_BAR_STANDARD", config.MONITOR_BAR))
         self.monitor_fairy = getattr(config, "MONITOR_FAIRY_REGION", None)
         self.monitor_fairy_combined = getattr(config, "MONITOR_FAIRY_COMBINED", None)
+        if hasattr(self, "wishkeeper_gift_tracker") and self.wishkeeper_gift_tracker:
+            self.wishkeeper_gift_tracker.reset()
         if hasattr(self, "fairy_scanner") and self.fairy_scanner:
             self.fairy_scanner.screen_width = width
             self.fairy_scanner.screen_height = height
@@ -209,6 +227,7 @@ class GameVision:
         self.lullaby_scanner.reset()
         self.pinion_scanner.reset()
         self.duskwire_scanner.reset()
+        self.wishkeeper_gift_tracker.reset()
         fairy_lw_clear()
         self.monitor_ruinous = getattr(config, "MONITOR_BAR_RUINOUS", config.MONITOR_BAR)
         self.monitor_stellarwave = getattr(config, "MONITOR_STELLARWAVE", config.MONITOR_BAR)
@@ -330,6 +349,12 @@ class GameVision:
             mon = getattr(self, "monitor_duskwire", getattr(config, "MONITOR_DUSKWIRE", self.monitor))
         elif canonical == "Halibut Harpoon":
             mon = getattr(self, "monitor_halibut", getattr(config, "MONITOR_HALIBUT", self.monitor))
+        elif canonical == "Santa's Wishkeeper":
+            mon = getattr(self, "monitor_wishkeeper", getattr(config, "MONITOR_WISHKEEPER", getattr(config, "MONITOR_BAR_STANDARD", self.monitor)))
+        elif canonical == "Nico's Yarncaster":
+            mon = getattr(self, "monitor_yarncaster", getattr(config, "MONITOR_YARNCASTER", getattr(config, "MONITOR_BAR_STANDARD", self.monitor)))
+        elif canonical == "Requiem":
+            mon = getattr(self, "monitor_requiem", getattr(config, "MONITOR_REQUIEM", getattr(config, "MONITOR_BAR_STANDARD", self.monitor)))
         elif canonical != "Black Fairy":
             mon = getattr(config, "MONITOR_BAR_STANDARD", self.monitor)
         else:
@@ -778,6 +803,7 @@ class GameVision:
         is_verdant = "verdant" in rod_l
         is_glorp = "glorp" in rod_l or "blade" in rod_l
         is_halibut = "halibut" in rod_l or "harpoon" in rod_l
+        is_wishkeeper = "wishkeeper" in rod_l or "santa" in rod_l
         min_dark = (max(90, int(w * 0.12)) if is_oni else max(180, int(w * 0.28))) if is_ext_crop else 0
         max_bar_frac = 0.88
         scene_bright = is_ext_crop and bool(np.percentile(sub_src[::4, ::8], 80) >= 115) if (is_fab or is_oni) and sub_src.size > 0 else False
@@ -882,7 +908,10 @@ class GameVision:
             else:
                 bf_use = bf
                 drifted = False
-            run, _ = _detect_masked_bar_run(bf_use, w, mask_fn, med_w=med_w, last_bar_l=st["bar_l"], last_bar_r=st["bar_r"], min_bar_w=min_bar_w, max_bar_frac=max_bar_frac)
+            # For Santa's Wishkeeper, scan lower ~60% of the bar band so the wide white sack mouth
+            # stretching over the top edge during gift launch never corrupts red bar edge detection.
+            bf_bar = bf_use[int(bf_use.shape[0] * 0.42):] if (is_wishkeeper and bf_use.shape[0] >= 14) else bf_use
+            run, _ = _detect_masked_bar_run(bf_bar, w, mask_fn, med_w=med_w, last_bar_l=st["bar_l"], last_bar_r=st["bar_r"], min_bar_w=min_bar_w, max_bar_frac=max_bar_frac)
             return run, drifted
 
         best_run, band_drifted = _eval(bar_frame)
@@ -898,7 +927,7 @@ class GameVision:
             cold_frag = is_ext_crop and st["bar_l"] is None and raw_w < max(85, int(w * 0.11))
             min_occl_w = max(16, int(med_w * 0.25)) if (is_ext_crop and med_w >= min_bar_w) else 8
             occl_ratio = 0.88 if is_halibut else 0.72
-            if (not is_glorp) and (not cold_frag) and med_w >= min_bar_w and raw_w < med_w * occl_ratio and raw_w >= min_occl_w:
+            if (not is_glorp) and (not is_wishkeeper) and (not cold_frag) and med_w >= min_bar_w and raw_w < med_w * occl_ratio and raw_w >= min_occl_w:
                 if is_halibut and st["bar_l"] is not None and st["bar_r"] is not None:
                     dl = abs(best_run[0] - st["bar_l"])
                     dr = abs(best_run[1] - st["bar_r"])
@@ -919,13 +948,24 @@ class GameVision:
                 bar_center = (bar_left + bar_right) // 2
                 bar_found = True
             elif not cold_frag and raw_w >= min_bar_w:
-                bar_left, bar_right = best_run[0], best_run[1]
-                if not (len(st["widths"]) >= 4 and med_w >= min_bar_w and raw_w > med_w * 1.25):
-                    st["widths"].append(raw_w)
-                    if len(st["widths"]) > 10:
-                        st["widths"].pop(0)
-                bar_center = (bar_left + bar_right) // 2
-                bar_found = True
+                # For Santa's Wishkeeper, ignore sudden 1-2 frame >28% width drops caused by
+                # a diagonal white slash bisecting the red bar, while still tracking gradual squeezing.
+                prev_wk_w = (st["bar_r"] - st["bar_l"] + 1) if (is_wishkeeper and st["bar_l"] is not None and st["bar_r"] is not None) else 0
+                if is_wishkeeper and prev_wk_w >= 80 and raw_w < prev_wk_w * 0.72 and st.get("wk_slash_hold", 0) < 2:
+                    st["wk_slash_hold"] = st.get("wk_slash_hold", 0) + 1
+                    bar_left, bar_right = st["bar_l"], st["bar_r"]
+                    bar_center = (bar_left + bar_right) // 2
+                    bar_found = True
+                else:
+                    if is_wishkeeper:
+                        st["wk_slash_hold"] = 0
+                    bar_left, bar_right = best_run[0], best_run[1]
+                    if not (len(st["widths"]) >= 4 and med_w >= min_bar_w and raw_w > med_w * 1.25):
+                        st["widths"].append(raw_w)
+                        if len(st["widths"]) > 10:
+                            st["widths"].pop(0)
+                    bar_center = (bar_left + bar_right) // 2
+                    bar_found = True
 
         if bar_found:
             st["bar_l"], st["bar_r"], st["bar_age"] = bar_left, bar_right, 0
@@ -1036,6 +1076,119 @@ class GameVision:
 
     def detect_halibut_harpoon(self, frame_rgb):
         return self._detect_themed_bar_rod(frame_rgb, "Halibut Harpoon", *_THEMED_ROD_SPECS["Halibut Harpoon"])
+
+    def detect_wishkeeper(self, frame_rgb, now=None):
+        """
+        Detect Santa's Wishkeeper red bar & slate fish needle from the lower bar region,
+        plus real airborne/falling presents from the upper sky region (when tall MONITOR_WISHKEEPER
+        capture is supplied).
+        """
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.size == 0 or len(frame_rgb.shape) < 2:
+            return self._detect_themed_bar_rod(frame_rgb, "Santa's Wishkeeper", *_THEMED_ROD_SPECS["Santa's Wishkeeper"])
+
+        h, w = frame_rgb.shape[:2]
+        bar_top_extra = getattr(config, "BAR_TOP_EXTRA", 18)
+        std_h = getattr(config, "MONITOR_BAR_STANDARD", {}).get(
+            "height", getattr(config, "BAR_HEIGHT", 28) + bar_top_extra + getattr(config, "STANDARD_BAR_BOTTOM_EXTRA", 44)
+        )
+        # Tall MONITOR_WISHKEEPER capture: split upper sky (strictly above resting sack/gifts) & lower bar strip
+        if h > std_h + 60:
+            bar_y0 = max(0, h - std_h)
+            bar_crop = frame_rgb[bar_y0:]
+            scale = max(0.5, float(w) / 762.0)
+            sky_gap = int(round(56.0 * scale))  # Exclude resting gifts sitting right above Santa's sack
+            sky_y1 = max(24, bar_y0 + bar_top_extra - sky_gap)
+            sky_crop = frame_rgb[:sky_y1]
+            gift_info = self.wishkeeper_gift_tracker.update(sky_crop, now=now, full_w=w)
+        else:
+            bar_crop = frame_rgb
+            gift_info = {"gifts_up": [], "gifts_down": [], "gift_airborne": False, "gift_drop_x": -1}
+
+        res = self._detect_themed_bar_rod(bar_crop, "Santa's Wishkeeper", *_THEMED_ROD_SPECS["Santa's Wishkeeper"])
+        res.update(gift_info)
+        return res
+
+    def _detect_band_bar_rod(self, frame_rgb, special_rod, bar_fn, fish_fn):
+        """Shared detector for standalone full-band themed rods with 5-frame bar/fish coasting."""
+        st = self._themed_state.setdefault(special_rod, {
+            "bar_l": None, "bar_r": None, "bar_age": 0,
+            "fish_x": -1, "fish_age": 0, "widths": [], "band": None,
+        })
+        if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.size == 0 or len(frame_rgb.shape) < 2:
+            return {
+                "active": False, "bar_found": False,
+                "bar_center": -1, "bar_left": -1, "bar_right": -1,
+                "fish_found": False, "fish_x": -1, "frame_width": 762,
+                "special_rod": special_rod,
+            }
+        h, w = frame_rgb.shape[:2]
+        med_w = int(round(float(np.median(st["widths"])))) if st["widths"] else 0
+        det = bar_fn(
+            frame_rgb,
+            min_bar_w=max(60, int(round(w * 0.14))),
+            med_w=med_w,
+            last_bar_l=st["bar_l"],
+            last_bar_r=st["bar_r"],
+        )
+        bar_found, bar_left, bar_right, bar_center, band_top = False, -1, -1, -1, 0
+        bar_frame = None
+        if det is not None:
+            y0, y1, bar_left, bar_right = det
+            raw_w = bar_right - bar_left + 1
+            if not (len(st["widths"]) >= 4 and med_w >= 60 and raw_w > int(round(med_w * 1.15))):
+                st["widths"].append(raw_w)
+                if len(st["widths"]) > 10:
+                    st["widths"].pop(0)
+            bar_center = (bar_left + bar_right) // 2
+            bar_found = True
+            band_top = y0
+            st["bar_l"], st["bar_r"], st["bar_age"], st["band"] = bar_left, bar_right, 0, (y0, y1)
+            bar_frame = frame_rgb[y0:y1 + 1]
+        else:
+            st["bar_age"] += 1
+            if st["bar_l"] is not None and st["bar_age"] <= 5 and st["band"] is not None:
+                y0, y1 = st["band"]
+                bar_left, bar_right = st["bar_l"], st["bar_r"]
+                bar_center = (bar_left + bar_right) // 2
+                band_top = y0
+                bar_found = True
+                bar_frame = frame_rgb[y0:min(h, y1 + 1)]
+            else:
+                st["bar_l"], st["bar_r"], st["bar_age"], st["band"] = None, None, 0, None
+
+        fish_found, fish_x = False, -1
+        if bar_found:
+            max_fish_jump = max(120, int(round(w * 0.16)))
+            fish_found, fish_x = fish_fn(
+                bar_frame, frame_rgb, w, bar_left, bar_right, st["fish_x"], band_top
+            )
+            if fish_found and st["fish_x"] >= 0 and abs(fish_x - st["fish_x"]) > max_fish_jump and st["fish_age"] < 5:
+                fish_found, fish_x = False, -1
+            if fish_found and fish_x >= 0:
+                st["fish_x"], st["fish_age"] = fish_x, 0
+            else:
+                st["fish_age"] += 1
+                if st["fish_age"] <= 5 and st["fish_x"] >= 0:
+                    fish_found, fish_x = True, st["fish_x"]
+                elif st["fish_age"] > 5:
+                    st["fish_x"] = -1
+        else:
+            st["fish_x"], st["fish_age"] = -1, 0
+
+        return {
+            "active": bar_found, "bar_found": bar_found,
+            "bar_center": bar_center, "bar_left": bar_left, "bar_right": bar_right,
+            "fish_found": fish_found, "fish_x": fish_x, "frame_width": w,
+            "special_rod": special_rod,
+        }
+
+    def detect_yarncaster(self, frame_rgb):
+        """Detect Nico's Yarncaster pastel rainbow bar + overhead pink/red cat-face fish needle."""
+        return self._detect_band_bar_rod(frame_rgb, "Nico's Yarncaster", detect_yarncaster_bar, _detect_yarncaster_fish)
+
+    def detect_requiem(self, frame_rgb):
+        """Detect Requiem emerald-bordered dark-centered bar + needle stem & overhead fish icon."""
+        return self._detect_band_bar_rod(frame_rgb, "Requiem", detect_requiem_bar, _detect_requiem_fish)
 
     def _detect_standard(self, frame_rgb, special_rod, bar_mask_fn=None, translucent_mask_fn=None):
         """Standard (and standard-layout themed) rod bar and fish detection."""
@@ -1336,11 +1489,17 @@ class GameVision:
         canonical = resolve_rod_name(special_rod)
 
         if canonical in _THEMED_ROD_SPECS:
+            if canonical == "Santa's Wishkeeper":
+                return self.detect_wishkeeper(frame_rgb)
             mask_fn, fish_fn, min_bw = _THEMED_ROD_SPECS[canonical]
             return self._detect_themed_bar_rod(frame_rgb, canonical, mask_fn, fish_fn, min_bar_w=min_bw)
 
         if canonical == "Dreambreaker":
             return self.detect_dreambreaker(frame_rgb)
+        if canonical == "Nico's Yarncaster":
+            return self.detect_yarncaster(frame_rgb)
+        if canonical == "Requiem":
+            return self.detect_requiem(frame_rgb)
         if canonical == "Igneous Rupturer":
             return self.detect_igneous(frame_rgb)
         if canonical == "Ruinous Oath":

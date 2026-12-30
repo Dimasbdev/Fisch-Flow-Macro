@@ -761,6 +761,8 @@ class MainWindow(QMainWindow):
                 "Bellona's Waraxe": self.bellona_group,
                 "Black Fairy": self.fairy_group,
                 "Stellarwave Melody": self.stellarwave_group,
+                "Santa's Wishkeeper": self.wishkeeper_group,
+                "Requiem": self.requiem_group,
             }
             self.rod_tuning_slot.setCurrentWidget(rod_page_map.get(rod_text, self.rod_tuning_placeholder))
 
@@ -857,6 +859,22 @@ class MainWindow(QMainWindow):
             config.STELLARWAVE_CLICK_SIGNS = self.chk_stellar_click_signs.isChecked()
         if hasattr(self, "spin_stellar_stopping"):
             config.STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER = self.spin_stellar_stopping.value()
+
+    def update_wishkeeper_config(self):
+        if hasattr(self, "chk_wk_collect_gifts"):
+            config.WISHKEEPER_COLLECT_GIFTS = self.chk_wk_collect_gifts.isChecked()
+        if hasattr(self, "spin_wk_hold_s"):
+            config.WISHKEEPER_GIFT_HOLD_S = self.spin_wk_hold_s.value()
+        if hasattr(self, "spin_wk_stopping"):
+            config.WISHKEEPER_STOPPING_DISTANCE_MULTIPLIER = self.spin_wk_stopping.value()
+
+    def update_requiem_config(self):
+        if hasattr(self, "chk_req_rhythm_tap"):
+            config.REQUIEM_RHYTHM_TAP = self.chk_req_rhythm_tap.isChecked()
+        if hasattr(self, "spin_req_delay_ms"):
+            config.REQUIEM_ACTION_DELAY_MS = self.spin_req_delay_ms.value()
+        if hasattr(self, "spin_req_stopping"):
+            config.REQUIEM_STOPPING_DISTANCE_MULTIPLIER = self.spin_req_stopping.value()
 
     def on_fairy_key_text_changed(self, text):
         if not hasattr(self, "combo_fairy_key"):
@@ -1075,6 +1093,8 @@ class MainWindow(QMainWindow):
             config.SAFETY_AUTO_RETRY = self.chk_safety_auto_retry.isChecked()
             self._sync_safety_retry_widgets()
         self.update_stellarwave_config()
+        self.update_wishkeeper_config()
+        self.update_requiem_config()
         on_appraise_config_changed(self)
         on_shake_config_changed(self)
 
@@ -1119,6 +1139,12 @@ class MainWindow(QMainWindow):
             self.combo_fairy_key,
             self.chk_stellar_click_signs,
             self.spin_stellar_stopping,
+            self.chk_wk_collect_gifts,
+            self.spin_wk_hold_s,
+            self.spin_wk_stopping,
+            self.chk_req_rhythm_tap,
+            self.spin_req_delay_ms,
+            self.spin_req_stopping,
             self.combo_rod,
         ]
         for w in widgets_to_sync:
@@ -1156,6 +1182,12 @@ class MainWindow(QMainWindow):
             self._set_fairy_combo_text(format_fairy_key(config.FAIRY_KEY))
             self.chk_stellar_click_signs.setChecked(config.STELLARWAVE_CLICK_SIGNS)
             self.spin_stellar_stopping.setValue(config.STELLARWAVE_STOPPING_DISTANCE_MULTIPLIER)
+            self.chk_wk_collect_gifts.setChecked(config.WISHKEEPER_COLLECT_GIFTS)
+            self.spin_wk_hold_s.setValue(config.WISHKEEPER_GIFT_HOLD_S)
+            self.spin_wk_stopping.setValue(config.WISHKEEPER_STOPPING_DISTANCE_MULTIPLIER)
+            self.chk_req_rhythm_tap.setChecked(config.REQUIEM_RHYTHM_TAP)
+            self.spin_req_delay_ms.setValue(config.REQUIEM_ACTION_DELAY_MS)
+            self.spin_req_stopping.setValue(config.REQUIEM_STOPPING_DISTANCE_MULTIPLIER)
             self.combo_rod.setCurrentIndex(0)
         finally:
             for w in widgets_to_sync:
@@ -1164,6 +1196,8 @@ class MainWindow(QMainWindow):
         self.update_astraeus_config()
         self.update_fairy_config()
         self.update_stellarwave_config()
+        self.update_wishkeeper_config()
+        self.update_requiem_config()
         sync_appraise_widgets_from_config(self)
         sync_shake_widgets_from_config(self)
         self.set_app_mode(getattr(config, "APP_MODE", "fishing"))

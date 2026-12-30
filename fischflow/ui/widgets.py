@@ -524,6 +524,107 @@ def attach_rod_tuning_panels(owner, parent_layout):
     stellar_wrap.addStretch()
     stack.addWidget(owner.stellarwave_group)
 
+    # 6. Santa's Wishkeeper
+    owner.wishkeeper_group = _make_box()
+    wk_wrap = QVBoxLayout(owner.wishkeeper_group)
+    wk_wrap.setContentsMargins(2, 6, 2, 0)
+    wk_wrap.setSpacing(6)
+
+    wk_row = QHBoxLayout()
+    wk_row.setSpacing(8)
+    owner.chk_wk_collect_gifts = QCheckBox("Gift Charge Burst")
+    owner.chk_wk_collect_gifts.setChecked(getattr(config, "WISHKEEPER_COLLECT_GIFTS", True))
+    owner.chk_wk_collect_gifts.setToolTip(
+        "ON = Hold briefly to spawn more presents safely. "
+        "OFF = Smooth Mode (normal fast clicking, still catches falling gifts)."
+    )
+    owner.chk_wk_collect_gifts.stateChanged.connect(owner.update_wishkeeper_config)
+    wk_row.addWidget(owner.chk_wk_collect_gifts)
+
+    wk_row.addStretch()
+    wk_row.addWidget(QLabel("Charge (s):"))
+    owner.spin_wk_hold_s = QDoubleSpinBox()
+    owner.spin_wk_hold_s.setRange(0.52, 3.55)
+    owner.spin_wk_hold_s.setSingleStep(0.10)
+    owner.spin_wk_hold_s.setMinimumWidth(82)
+    owner.spin_wk_hold_s.setMaximumWidth(92)
+    owner.spin_wk_hold_s.setValue(getattr(config, "WISHKEEPER_GIFT_HOLD_S", 0.75))
+    owner.spin_wk_hold_s.setToolTip("Max safe burst hold (~0.5s per present; 0.75s default, 3.5s = 7 gifts)")
+    owner.spin_wk_hold_s.valueChanged.connect(owner.update_wishkeeper_config)
+    wk_row.addWidget(owner.spin_wk_hold_s)
+
+    wk_row.addWidget(QLabel("Stop:"))
+    owner.spin_wk_stopping = QDoubleSpinBox()
+    owner.spin_wk_stopping.setRange(1.0, 10.0)
+    owner.spin_wk_stopping.setSingleStep(0.2)
+    owner.spin_wk_stopping.setMinimumWidth(82)
+    owner.spin_wk_stopping.setMaximumWidth(92)
+    owner.spin_wk_stopping.setValue(getattr(config, "WISHKEEPER_STOPPING_DISTANCE_MULTIPLIER", 2.6))
+    owner.spin_wk_stopping.valueChanged.connect(owner.update_wishkeeper_config)
+    wk_row.addWidget(owner.spin_wk_stopping)
+    wk_wrap.addLayout(wk_row)
+
+    lbl_wk_info = QLabel(
+        "<span style='color:#8a8a8a; font-size:11px;'>"
+        "<b style='color:#d0d0d0;'>ON:</b> short safe holds for more presents. "
+        "<b style='color:#d0d0d0;'>OFF (Smooth Mode):</b> normal fast clicking &mdash; steadier bar, still catches falling gifts."
+        "</span>"
+    )
+    lbl_wk_info.setWordWrap(True)
+    wk_wrap.addWidget(lbl_wk_info)
+    wk_wrap.addStretch()
+    stack.addWidget(owner.wishkeeper_group)
+
+    # 7. Requiem
+    owner.requiem_group = _make_box()
+    req_wrap = QVBoxLayout(owner.requiem_group)
+    req_wrap.setContentsMargins(2, 6, 2, 0)
+    req_wrap.setSpacing(6)
+
+    req_row = QHBoxLayout()
+    req_row.setSpacing(8)
+    owner.chk_req_rhythm_tap = QCheckBox("Rhythm Boost (+5%/edge)")
+    owner.chk_req_rhythm_tap.setChecked(getattr(config, "REQUIEM_RHYTHM_TAP", True))
+    owner.chk_req_rhythm_tap.setToolTip(
+        "ON = Steady rhythm taps while centered to trigger +5% (+2% if progress-locked) per press/release safely. "
+        "OFF = Pursuit tracking only (still enforces Min Delay)."
+    )
+    owner.chk_req_rhythm_tap.stateChanged.connect(owner.update_requiem_config)
+    req_row.addWidget(owner.chk_req_rhythm_tap)
+
+    req_row.addStretch()
+    req_row.addWidget(QLabel("Delay (ms):"))
+    owner.spin_req_delay_ms = QSpinBox()
+    owner.spin_req_delay_ms.setRange(150, 350)
+    owner.spin_req_delay_ms.setSingleStep(5)
+    owner.spin_req_delay_ms.setMinimumWidth(82)
+    owner.spin_req_delay_ms.setMaximumWidth(92)
+    owner.spin_req_delay_ms.setValue(getattr(config, "REQUIEM_ACTION_DELAY_MS", 180))
+    owner.spin_req_delay_ms.setToolTip("Minimum ms between press and release to prevent snapping the reel (default 180ms)")
+    owner.spin_req_delay_ms.valueChanged.connect(owner.update_requiem_config)
+    req_row.addWidget(owner.spin_req_delay_ms)
+
+    req_row.addWidget(QLabel("Stop:"))
+    owner.spin_req_stopping = QDoubleSpinBox()
+    owner.spin_req_stopping.setRange(1.0, 10.0)
+    owner.spin_req_stopping.setSingleStep(0.2)
+    owner.spin_req_stopping.setMinimumWidth(82)
+    owner.spin_req_stopping.setMaximumWidth(92)
+    owner.spin_req_stopping.setValue(getattr(config, "REQUIEM_STOPPING_DISTANCE_MULTIPLIER", 2.5))
+    owner.spin_req_stopping.valueChanged.connect(owner.update_requiem_config)
+    req_row.addWidget(owner.spin_req_stopping)
+    req_wrap.addLayout(req_row)
+
+    lbl_req_info = QLabel(
+        "<span style='color:#8a8a8a; font-size:11px;'>"
+        "<b style='color:#d0d0d0;'>Anti-Snap Guard:</b> limits press/release speed by Delay (ms) while tracking the emerald bar &amp; pulsing progress."
+        "</span>"
+    )
+    lbl_req_info.setWordWrap(True)
+    req_wrap.addWidget(lbl_req_info)
+    req_wrap.addStretch()
+    stack.addWidget(owner.requiem_group)
+
     owner.rod_tuning_slot = stack
     parent_layout.addWidget(stack)
 
@@ -533,5 +634,7 @@ def attach_rod_tuning_panels(owner, parent_layout):
         "Bellona's Waraxe": owner.bellona_group,
         "Black Fairy": owner.fairy_group,
         "Stellarwave Melody": owner.stellarwave_group,
+        "Santa's Wishkeeper": owner.wishkeeper_group,
+        "Requiem": owner.requiem_group,
     }
     stack.setCurrentWidget(rod_page_map.get(resolve_rod_name(owner.worker.special_rod), owner.rod_tuning_placeholder))

@@ -82,6 +82,14 @@ _SETTING_SCHEMA = {
     "lullaby_stopping_distance_multiplier": ("LULLABY_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
     # Duskwire
     "duskwire_stopping_distance_multiplier": ("DUSKWIRE_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
+    # Santa's Wishkeeper
+    "wishkeeper_collect_gifts": ("WISHKEEPER_COLLECT_GIFTS", bool, None, None),
+    "wishkeeper_gift_hold_s": ("WISHKEEPER_GIFT_HOLD_S", float, 0.52, 3.55),
+    "wishkeeper_stopping_distance_multiplier": ("WISHKEEPER_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
+    # Requiem
+    "requiem_rhythm_tap": ("REQUIEM_RHYTHM_TAP", bool, None, None),
+    "requiem_action_delay_ms": ("REQUIEM_ACTION_DELAY_MS", int, 150, 350),
+    "requiem_stopping_distance_multiplier": ("REQUIEM_STOPPING_DISTANCE_MULTIPLIER", float, 0.5, 10.0),
     # Auto Appraise
     "app_mode": ("APP_MODE", str, None, None),
     "appraise_npc_mode": ("APPRAISE_NPC_MODE", str, None, None),
