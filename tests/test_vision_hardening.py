@@ -358,11 +358,23 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
     def test_update_screen_resolution_syncs_fairy_and_bellona_globals(self):
         orig = (config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y)
         try:
+            config.update_screen_resolution(1920, 1080, window_x=0, window_y=0)
+            self.assertEqual(config.MONITOR_BAR["width"], 762)
+            self.assertEqual(config.MONITOR_BAR["height"], 46)
+            self.assertEqual(config.MONITOR_BAR_STANDARD["height"], 90)
+            self.assertEqual(config.MONITOR_BAR_RUINOUS["height"], 58)
+
             config.update_screen_resolution(1280, 720, window_x=10, window_y=20)
             self.assertEqual(config.BELLONA_BAR_LEFT, 10 + int(round(1280 * 0.05)))
             self.assertEqual(config.MONITOR_FAIRY_REGION["left"], config.FAIRY_NOTE_LEFT)
             self.assertEqual(config.MONITOR_FAIRY_REGION["width"], config.FAIRY_NOTE_WIDTH)
             self.assertEqual(config.MONITOR_FAIRY_REGION["height"], config.FAIRY_NOTE_HEIGHT)
+            # Smaller/windowed screens pad X margins on standard/themed crops & keep minimum bar height
+            self.assertEqual(config.MONITOR_BAR["left"], config.BAR_LEFT)
+            self.assertGreaterEqual(config.MONITOR_BAR["height"], 54)
+            self.assertLessEqual(config.MONITOR_BAR_STANDARD["left"], 10 + 381)
+            self.assertGreaterEqual(config.MONITOR_BAR_STANDARD["left"] + config.MONITOR_BAR_STANDARD["width"], 10 + 899)
+            self.assertGreaterEqual(config.MONITOR_BAR_STANDARD["height"], 80)
         finally:
             config.update_screen_resolution(orig[0], orig[1], orig[2], orig[3])
 

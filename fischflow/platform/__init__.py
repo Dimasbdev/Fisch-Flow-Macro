@@ -62,10 +62,10 @@ def is_roblox_focused():
     return None
 
 
-def detect_display_scaling_pct() -> int:
+def detect_display_scaling_pct(hwnd=None, point=None) -> int:
     """Detect system display scaling percentage (100 = 96 DPI / 1.0x)."""
     if IS_WINDOWS:
-        return detect_display_scaling_windows()
+        return detect_display_scaling_windows(hwnd=hwnd, point=point)
     return detect_display_scaling_linux()
 
 
@@ -93,7 +93,15 @@ def inspect_display_environment(win_info=None, monitor_info=None, scale_pct=None
     mon_h = int(monitor_info["height"]) if monitor_info else 1080
 
     if scale_pct is None:
-        scale_pct = detect_display_scaling_pct()
+        win_pt = (
+            (win_info["x"] + win_info["width"] // 2, win_info["y"] + win_info["height"] // 2)
+            if win_info
+            else None
+        )
+        scale_pct = detect_display_scaling_pct(
+            hwnd=win_info.get("hwnd") if isinstance(win_info, dict) else None,
+            point=win_pt,
+        )
     scale_pct = int(scale_pct)
     scale_ok = (scale_pct == 100)
 

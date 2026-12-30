@@ -121,6 +121,28 @@ class TestFabulousRodProfile(unittest.TestCase):
         self.assertFalse(res["bar_found"])
         self.assertFalse(res["active"])
 
+    def test_rejects_green_cave_and_bait_tooltip_cold_and_after_catch(self):
+        """Cool green cave stone/water + magenta/gold bait tooltip must never trigger or stall Fabulous REELING."""
+        f_idle = np.full((90, 762, 3), (95, 122, 109), dtype=np.uint8)
+        f_idle[48:58, 240:520] = (205, 150, 80)  # Current Bait / Truffle Worm orange text
+        f_idle[60:72, 115:650] = (149, 78, 114)  # Increases Shiny & Sparkling magenta tooltip strip
+        f_idle[74:86, 260:490] = (232, 234, 236)  # Press (G) To Open
+
+        self.gv.reset()
+        res_cold = self.gv.detect_bar_and_fish(f_idle, special_rod="Fabulous Rod")
+        self.assertFalse(res_cold["active"])
+        self.assertFalse(res_cold["bar_found"])
+
+        # Simulate active fight immediately transitioning into the post-catch idle/bait screen
+        self.gv.reset()
+        f_fight = self._make_fabulous_frame(bar_l=245, bar_r=516, fish_x=380, bar_color=(255, 226, 244))
+        self.assertTrue(self.gv.detect_bar_and_fish(f_fight, special_rod="Fabulous Rod")["active"])
+        res_post = None
+        for _ in range(7):
+            res_post = self.gv.detect_bar_and_fish(f_idle, special_rod="Fabulous Rod")
+        self.assertFalse(res_post["active"])
+        self.assertFalse(res_post["bar_found"])
+
 
 class TestFabulousIntegration(unittest.TestCase):
     def test_controller_cli_gui_and_overlay_integration(self):

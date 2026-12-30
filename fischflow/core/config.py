@@ -299,33 +299,42 @@ def update_screen_resolution(width=None, height=None, window_x=0, window_y=0):
     BAR_WIDTH = BAR_RIGHT - BAR_LEFT
     BAR_HEIGHT = BAR_BOTTOM - BAR_TOP
 
+    # Keep exact 1920x1080 crop dimensions and BAR_LEFT alignment (e.g. Black Fairy)
+    # unchanged while padding smaller / non-16:9 captures where track edges & bar height
+    # resist shrinking proportionally.
+    bar_x_pad = 0 if w >= 1920 else min(18, max(8, int(round((1920 - w) * 0.05))))
+    bar_bot_extra = 0 if (w == 1920 and h == 1080) else max(0, 36 - BAR_HEIGHT)
+    cap_left = max(WINDOW_X, BAR_LEFT - bar_x_pad)
+    cap_width = min(w - (cap_left - WINDOW_X), (BAR_RIGHT + bar_x_pad) - cap_left)
+    cap_top = max(WINDOW_Y, BAR_TOP - BAR_TOP_EXTRA)
+
     MONITOR_BAR = {
         "left": BAR_LEFT,
-        "top": BAR_TOP - BAR_TOP_EXTRA,
+        "top": cap_top,
         "width": BAR_WIDTH,
-        "height": BAR_HEIGHT + BAR_TOP_EXTRA,
+        "height": min(h - (cap_top - WINDOW_Y), (BAR_TOP - cap_top) + BAR_HEIGHT + bar_bot_extra),
     }
 
     STANDARD_BAR_BOTTOM_EXTRA = int(round(44 * (h / 1080.0)))
     MONITOR_BAR_STANDARD = {
-        "left": BAR_LEFT,
-        "top": BAR_TOP - BAR_TOP_EXTRA,
-        "width": BAR_WIDTH,
-        "height": BAR_HEIGHT + BAR_TOP_EXTRA + STANDARD_BAR_BOTTOM_EXTRA,
+        "left": cap_left,
+        "top": cap_top,
+        "width": cap_width,
+        "height": min(h - (cap_top - WINDOW_Y), (BAR_TOP - cap_top) + BAR_HEIGHT + bar_bot_extra + STANDARD_BAR_BOTTOM_EXTRA),
     }
 
     MONITOR_BAR_RUINOUS = {
-        "left": BAR_LEFT,
-        "top": BAR_TOP - BAR_TOP_EXTRA,
-        "width": BAR_WIDTH,
-        "height": BAR_HEIGHT + BAR_TOP_EXTRA + int(round(12 * (h / 1080.0))),
+        "left": cap_left,
+        "top": cap_top,
+        "width": cap_width,
+        "height": min(h - (cap_top - WINDOW_Y), (BAR_TOP - cap_top) + BAR_HEIGHT + bar_bot_extra + int(round(12 * (h / 1080.0)))),
     }
 
     MONITOR_BAR_DREAMBREAKER = {
         "left": BAR_LEFT,
-        "top": BAR_TOP - BAR_TOP_EXTRA,
+        "top": cap_top,
         "width": BAR_WIDTH,
-        "height": BAR_HEIGHT + BAR_TOP_EXTRA + BAR_BOTTOM_EXTRA,
+        "height": min(h - (cap_top - WINDOW_Y), (BAR_TOP - cap_top) + BAR_HEIGHT + bar_bot_extra + BAR_BOTTOM_EXTRA),
     }
 
     BELLONA_BAR_LEFT = WINDOW_X + int(round(w * BELLONA_LEFT_PCT))

@@ -385,6 +385,17 @@ class TestShiftLockAndPauseMenuSafety(unittest.TestCase):
         f_hot[1008:1016, 650:718] = (240, 240, 240)
         self.assertTrue(gv.is_hotbar_slot_equipped(1, f_hot))
 
+        # Modern 1080p Roblox Escape menu (blue Resume button at 0.78..0.85)
+        f_esc_mod = np.full((1080, 1920, 3), (32, 34, 38), dtype=np.uint8)
+        f_esc_mod[848:852, 1170:1300] = (240, 240, 240)
+        f_esc_mod[860:888, 1175:1290] = (30, 65, 165)
+        self.assertTrue(gv.is_pause_menu_open(f_esc_mod))
+
+        # Modern 720p Roblox Escape menu (bottom row clipped, active tab white underline inside modal)
+        f_esc_720 = np.full((720, 1280, 3), (28, 30, 34), dtype=np.uint8)
+        f_esc_720[353:356, 320:402] = (245, 245, 245)
+        self.assertTrue(gv.is_pause_menu_open(f_esc_720))
+
     def test_cli_skips_esc_when_pause_menu_closed_and_skips_unequip_on_init(self):
         from pynput.keyboard import Key
         orig_w, orig_h, orig_wx, orig_wy = config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y

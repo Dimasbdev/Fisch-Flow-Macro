@@ -791,14 +791,14 @@ class GameVision:
                 dk = (
                     dk
                     | ((sr < 78) & (sg < 78) & (sb < 80))
-                    | ((sr < 138) & (sg < 120) & (sb < 138) & ((sr - sg) >= 8) & ((sb - sg) >= 5))
-                    | ((sr < 115) & (sg < 96) & (sb < 112) & ((sr - sg) >= 8))
+                    | ((sr < 138) & (sg < 120) & (sb < 138) & (sb >= sr - 12) & ((sr - sg) >= 8) & ((sb - sg) >= 5))
+                    | ((sr < 115) & (sg < 96) & (sb < 112) & (sb >= sr - 20) & ((sr - sg) >= 8))
                 )
                 if scene_bright:
                     mx_f = np.maximum(np.maximum(sr, sg), sb)
                     mn_f = np.minimum(np.minimum(sr, sg), sb)
-                    dk = dk | ((sr < 114) & (sg < 110) & (sb < 114) & ((mx_f - mn_f) <= 22)) | (
-                        (sr < 158) & (sg < 142) & (sb < 158) & ((sr - sg) >= 8) & ((sb - sg) >= 5)
+                    dk = dk | ((sr < 96) & (sg < 92) & (sb < 96) & (sg <= sr + 4) & ((mx_f - mn_f) <= 20)) | (
+                        (sr < 158) & (sg < 142) & (sb < 158) & (sb >= sr - 12) & ((sr - sg) >= 8) & ((sb - sg) >= 5)
                     )
             elif is_evil:
                 dk = dk | ((sr >= 45) & (sr <= 108) & (sg <= 52) & (sb <= 52) & ((sr - sg) >= 20) & (np.abs(sg - sb) <= 15))
@@ -827,7 +827,7 @@ class GameVision:
             row_cond = (row_w >= min_row_w) & (dark_w >= min_dark)
             rr = find_row_runs(row_cond, gap=1)
             if rr:
-                min_band_h = max(14, config_bar_h // 2) if is_ext_crop else max(4, min(7, sub_src.shape[0] // 5))
+                min_band_h = (max(19, int(round(config_bar_h * 0.68))) if is_fab else max(14, config_bar_h // 2)) if is_ext_crop else max(4, min(7, sub_src.shape[0] // 5))
                 filtered = [
                     r for r in rr
                     if (r[1] - r[0] + 1) >= min_band_h and not ((r[1] - r[0] + 1) <= 7 and r[0] >= sub_src.shape[0] - 10)
@@ -870,7 +870,7 @@ class GameVision:
                 dark_px = _track_mask(bf)
                 track_rows = np.sum(dark_px, axis=1) >= min_dark
                 n_tr = int(np.sum(track_rows))
-                min_tr = max(6, min(10, bf.shape[0] // 2))
+                min_tr = max(10, min(14, bf.shape[0] // 2)) if is_fab else max(6, min(10, bf.shape[0] // 2))
                 if n_tr < min_tr:
                     return None, True
                 bf_use = bf[track_rows]
@@ -1378,7 +1378,7 @@ class GameVision:
             return None
 
     def is_pause_menu_open(self, frame_rgb=None):
-        """Detect whether Roblox's Escape pause menu is currently open."""
+        """Detect whether Roblox's Escape pause menu is currently open across legacy & modern layouts."""
         if frame_rgb is None:
             frame_rgb = self._grab_full_window_rgb()
         if frame_rgb is None or not hasattr(frame_rgb, "shape") or frame_rgb.ndim < 3:
@@ -1387,23 +1387,241 @@ class GameVision:
         if w < 300 or h < 300:
             return False
 
-        btn = frame_rgb[int(h * 0.938):int(h * 0.980), int(w * 0.58):int(w * 0.70)]
-        top_l = frame_rgb[int(h * 0.930):int(h * 0.936), int(w * 0.575):int(w * 0.705)]
         panel = frame_rgb[int(h * 0.52):int(h * 0.78), int(w * 0.32):int(w * 0.68)]
-        if btn.size == 0 or top_l.size == 0 or panel.size == 0:
+        if panel.size == 0:
+            return False
+        panel_dark = float(np.mean((panel[:, :, 0] < 65) & (panel[:, :, 1] < 65) & (panel[:, :, 2] < 65)))
+        if panel_dark < 0.78:
             return False
 
-        blue_px = int(np.sum((btn[:, :, 2].astype(np.int16) - btn[:, :, 0].astype(np.int16) >= 45) & (btn[:, :, 2] >= 100)))
-        min_blue = max(250, int(btn.shape[0] * btn.shape[1] * 0.12))
-        top_w = int(np.sum((top_l[:, :, 0] > 200) & (top_l[:, :, 1] > 200) & (top_l[:, :, 2] > 200)))
-        min_top_w = max(80, int(top_l.shape[1] * 0.35))
-        panel_dark = float(np.mean((panel[:, :, 0] < 65) & (panel[:, :, 1] < 65) & (panel[:, :, 2] < 65)))
-        return blue_px >= min_blue and top_w >= min_top_w and panel_dark >= 0.80
+        def _has_blue_btn(btn_band, top_band):
+            if btn_band.size == 0 or top_band.size == 0:
+                return False
+            blue_px = int(
+                np.sum(
+                    (btn_band[:, :, 2].astype(np.int16) - btn_band[:, :, 0].astype(np.int16) >= 45)
+                    & (btn_band[:, :, 2] >= 100)
+                )
+            )
+            min_blue = max(250, int(btn_band.shape[0] * btn_band.shape[1] * 0.12))
+            top_w = int(np.sum((top_band[:, :, 0] > 200) & (top_band[:, :, 1] > 200) & (top_band[:, :, 2] > 200)))
+            min_top_w = max(80, int(top_band.shape[1] * 0.35))
+            return blue_px >= min_blue and top_w >= min_top_w
 
-    def _hotbar_slot_border_score(self, frame_rgb, slot_idx):
+        # Legacy bottom-right blue Resume button (0.938..0.980)
+        if _has_blue_btn(
+            frame_rgb[int(h * 0.938):int(h * 0.980), int(w * 0.58):int(w * 0.70)],
+            frame_rgb[int(h * 0.930):int(h * 0.936), int(w * 0.575):int(w * 0.705)],
+        ):
+            return True
+
+        # Modern Roblox Escape menu blue Resume button (0.780..0.850)
+        if _has_blue_btn(
+            frame_rgb[int(h * 0.780):int(h * 0.850), int(w * 0.56):int(w * 0.72)],
+            frame_rgb[int(h * 0.768):int(h * 0.798), int(w * 0.56):int(w * 0.72)],
+        ):
+            return True
+
+        # Modern Escape menu active tab white underline bar (works even at 720p when bottom row is clipped)
+        if panel_dark >= 0.85:
+            ty0, ty1 = int(h * 0.16), int(h * 0.54)
+            tx0, tx1 = int(w * 0.22), int(w * 0.44)
+            tab_band = frame_rgb[ty0:ty1, tx0:tx1]
+            if tab_band.size > 0:
+                tr = tab_band[:, :, 0].astype(np.int16)
+                tg = tab_band[:, :, 1].astype(np.int16)
+                tb = tab_band[:, :, 2].astype(np.int16)
+                t_sp = np.maximum(np.maximum(tr, tg), tb) - np.minimum(np.minimum(tr, tg), tb)
+                wt = (tr > 220) & (tg > 220) & (tb > 220) & (t_sp <= 25)
+                row_counts = np.sum(wt, axis=1)
+                min_tab_w = max(55, int(w * 0.052))
+                max_tab_w = max(min_tab_w + 20, int(w * 0.14))
+                cand_rows = np.where((row_counts >= min_tab_w) & (row_counts <= max_tab_w))[0]
+                for ry in cand_rows:
+                    xs = np.where(wt[ry])[0]
+                    if xs.size >= min_tab_w and (int(xs[-1]) - int(xs[0]) + 1) <= int(xs.size * 1.18):
+                        abs_y = ty0 + int(ry)
+                        sx0, sx1 = tx0 + int(xs[0]), tx0 + int(xs[-1]) + 1
+                        above = frame_rgb[max(0, abs_y - 18):max(1, abs_y - 4), sx0:sx1]
+                        below = frame_rgb[min(h - 1, abs_y + 6):min(h, abs_y + 22), sx0:sx1]
+                        if above.size > 0 and below.size > 0:
+                            above_dark = float(np.mean((above[:, :, 0] < 65) & (above[:, :, 1] < 65) & (above[:, :, 2] < 65)))
+                            below_dark = float(np.mean((below[:, :, 0] < 65) & (below[:, :, 1] < 65) & (below[:, :, 2] < 65)))
+                            if above_dark >= 0.65 and below_dark >= 0.80:
+                                return True
+
+        return False
+
+    @staticmethod
+    def _hotbar_slot_x_bounds(w, idx, fixed_scale=None, unpadded=False):
+        if fixed_scale is not None:
+            sc = float(fixed_scale)
+            pitch = 68.8 * sc
+            slot_w = int(round(66.0 * sc))
+            x0 = max(0, int(round(w / 2.0 - 309.0 * sc + (idx - 1) * pitch)))
+            x1 = min(w, x0 + slot_w)
+        else:
+            x0 = int(w * (0.338 + (idx - 1) * 0.036))
+            x1 = int(w * (0.338 + (idx - 1) * 0.036 + (0.037 if idx == 1 else 0.034)))
+        if unpadded:
+            return x0, x1
+        pad_x = max(2, int((x1 - x0) * 0.08))
+        xi0 = min(x1 - 1, x0 + pad_x)
+        xi1 = max(xi0 + 1, x1 - pad_x)
+        return xi0, xi1
+
+    @staticmethod
+    def _has_dark_below_row(frame_rgb, row_y, xi0, xi1, h, min_dark=0.35):
+        y0 = min(h, row_y + 2)
+        y1 = min(h, row_y + 18)
+        if y1 <= y0 or xi1 <= xi0:
+            return False
+        band = frame_rgb[y0:y1, xi0:xi1]
+        dark_ratio = float(
+            np.mean((band[:, :, 0] < 95) & (band[:, :, 1] < 95) & (band[:, :, 2] < 95))
+        )
+        return dark_ratio >= min_dark
+
+    def _score_hotbar_slot_bounds(self, frame_rgb, xi0, xi1):
+        """
+        Score how strongly a single slot column slice `[xi0:xi1]` exhibits Roblox's
+        active selection border across 100%/125%/150% UI scales without false-triggering
+        on snow or HUD prompts above the bar.
+        """
+        if xi1 <= xi0:
+            return 0.0
+        h = frame_rgb.shape[0]
+
+        y_top0_rel = int(round(h * 0.9350))
+        y_top1_rel = max(y_top0_rel + 1, int(round(h * 0.9410)))
+        # Windowed clients (h - 70) and DPI-scaled UIs (125% ~ h - 88, 150% ~ h - 105)
+        # anchor the hotbar from the bottom edge rather than strictly by 0.935*h.
+        y_top0_pair = max(0, min(y_top0_rel, h - max(116, int(round(h * 0.110)))))
+        y_top1_pair = min(h, max(y_top1_rel, h - 42))
+        top_band_pair = frame_rgb[y_top0_pair:y_top1_pair, xi0:xi1]
+        top_band = frame_rgb[y_top0_rel:y_top1_rel, xi0:xi1]
+        if top_band_pair.size == 0:
+            return 0.0
+
+        def _best_neutral_row(band, min_ch=225, min_mean=225, max_spread=24):
+            if band.size == 0:
+                return 0.0, -1
+            r = band[:, :, 0].astype(np.int16)
+            g = band[:, :, 1].astype(np.int16)
+            b = band[:, :, 2].astype(np.int16)
+            spread = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+            mean_v = (r + g + b) // 3
+            is_white = (r >= min_ch) & (g >= min_ch) & (b >= min_ch) & (mean_v >= min_mean) & (spread <= max_spread)
+            fracs = np.mean(is_white, axis=1)
+            best_i = int(np.argmax(fracs))
+            return float(fracs[best_i]), best_i
+
+        top_frac, top_idx_pair = _best_neutral_row(top_band_pair)
+        y_bot0 = max(0, min(int(h * 0.9920), h - 12))
+        y_bot1 = max(y_bot0 + 1, h - 2)
+        bot_band = frame_rgb[y_bot0:y_bot1, xi0:xi1]
+        bot_frac, _ = _best_neutral_row(bot_band)
+
+        inner_y0 = max(int(h * 0.9425), h - 62)
+        inner_y1 = max(int(h * 0.9650), h - 38)
+        inner_band = frame_rgb[inner_y0:inner_y1, xi0:xi1]
+        dark_inner = (
+            float(
+                np.mean(
+                    (inner_band[:, :, 0] < 95)
+                    & (inner_band[:, :, 1] < 95)
+                    & (inner_band[:, :, 2] < 95)
+                )
+            )
+            if inner_band.size > 0
+            else 0.0
+        )
+
+        if top_frac >= 0.70 and bot_frac >= 0.55 and dark_inner >= 0.30:
+            top_y = y_top0_pair + top_idx_pair
+            if self._has_dark_below_row(frame_rgb, top_y, xi0, xi1, h, min_dark=0.30):
+                return top_frac + bot_frac, top_y
+
+        # Favorited (★) items/rods render a gold outline over the top edge while keeping
+        # a bright white bottom selection border when equipped.
+        if bot_frac >= 0.75 and dark_inner >= 0.35:
+            tr = top_band_pair[:, :, 0].astype(np.int16)
+            tg = top_band_pair[:, :, 1].astype(np.int16)
+            tb_ch = top_band_pair[:, :, 2].astype(np.int16)
+            is_fav = (tr >= 165) & (tg >= 165) & (tb_ch >= 85) & ((np.minimum(tr, tg) - tb_ch) >= 25)
+            fav_fracs = np.mean(is_fav, axis=1)
+            fav_idx = int(np.argmax(fav_fracs))
+            fav_top = float(fav_fracs[fav_idx])
+            if fav_top >= 0.55 and self._has_dark_below_row(frame_rgb, y_top0_pair + fav_idx, xi0, xi1, h, min_dark=0.30):
+                _, bot_idx = _best_neutral_row(bot_band)
+                return bot_frac + 0.75 * fav_top, y_bot0 + bot_idx
+
+        # Paired soft-white border fallback for 1px semi-transparent/DPI-scaled borders over colored water/snow
+        if dark_inner >= 0.45 and inner_band.size > 0:
+            soft_top, top_row_rel = _best_neutral_row(top_band_pair, min_ch=135, min_mean=150, max_spread=34)
+            soft_bot, bot_row_rel = _best_neutral_row(bot_band, min_ch=135, min_mean=150, max_spread=34)
+            if soft_top >= 0.72 and soft_bot >= 0.65 and top_row_rel >= 0 and bot_row_rel >= 0:
+                top_y = y_top0_pair + top_row_rel
+                bot_y = y_bot0 + bot_row_rel
+                if self._has_dark_below_row(frame_rgb, top_y, xi0, xi1, h, min_dark=0.35):
+                    inner_mean = float(np.mean(inner_band))
+                    top_mean = float(np.mean(frame_rgb[top_y, xi0:xi1]))
+                    bot_mean = float(np.mean(frame_rgb[bot_y, xi0:xi1]))
+                    ref_above_y = max(0, top_y - 3)
+                    above_mean = float(np.mean(frame_rgb[ref_above_y, xi0:xi1]))
+                    if (top_mean - inner_mean >= 55.0) and (bot_mean - inner_mean >= 55.0) and (top_mean - above_mean >= 30.0):
+                        return 0.5 * (soft_top + soft_bot), top_y
+
+        rel_top_frac, rel_idx = _best_neutral_row(top_band)
+        if rel_top_frac < 0.70:
+            return 0.0, -1
+
+        # Support headless/cropped synthetic frames where only the top border + dark slot box are drawn
+        above_band = frame_rgb[max(0, int(h * 0.9280)):int(h * 0.9333), xi0:xi1]
+        above_frac, _ = _best_neutral_row(above_band)
+        if inner_band.size > 0 and above_frac < 0.55 and dark_inner >= 0.45:
+            return rel_top_frac, y_top0_rel + rel_idx
+
+        return 0.0, -1
+
+    @staticmethod
+    def _measure_border_span_x(frame_rgb, row_y, xi0, xi1):
+        """Expand an initial border hit `[xi0:xi1]` on `row_y` to its true contiguous neutral span."""
+        if row_y < 0 or row_y >= frame_rgb.shape[0]:
+            return xi0, xi1
+        w = frame_rgb.shape[1]
+        row = frame_rgb[row_y].astype(np.int16)
+        r, g, b = row[:, 0], row[:, 1], row[:, 2]
+        sp = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+        is_bright = (r >= 135) & (g >= 135) & (b >= 135) & (((r + g + b) // 3) >= 150) & (sp <= 34)
+        mid = max(0, min(w - 1, (xi0 + xi1) // 2))
+        if not is_bright[mid]:
+            return xi0, xi1
+        wl, wr = mid, mid
+        for x in range(mid, max(0, xi0 - 60) - 1, -1):
+            if is_bright[x]:
+                wl = x
+            else:
+                break
+        for x in range(mid, min(w, xi1 + 60)):
+            if is_bright[x]:
+                wr = x + 1
+            else:
+                break
+        return wl, wr
+
+    def _candidate_hotbar_scales(self, w):
+        scales = [None]
+        if w >= 760:
+            for sc in (1.0, 1.25, 1.5, 1.75):
+                if 620.0 * sc <= w * 0.92:
+                    scales.append(sc)
+        return scales
+
+    def _hotbar_slot_border_score(self, frame_rgb, slot_idx, fixed_scale=-1):
         """
         Score how strongly hotbar slot `slot_idx` (1..9) exhibits Roblox's white
-        active selection border without triggering on snow or HUD prompts above the bar.
+        active selection border across proportional and fixed DPI-scaled centered layouts.
         Returns a float score > 0 when equipped, else 0.0.
         """
         try:
@@ -1418,71 +1636,18 @@ class GameVision:
         if w < 300 or h < 300:
             return 0.0
 
-        x0 = int(w * (0.338 + (idx - 1) * 0.036))
-        x1 = int(w * (0.338 + (idx - 1) * 0.036 + (0.037 if idx == 1 else 0.034)))
-        pad_x = max(2, int((x1 - x0) * 0.08))
-        xi0 = min(x1 - 1, x0 + pad_x)
-        xi1 = max(xi0 + 1, x1 - pad_x)
+        if fixed_scale != -1:
+            xi0, xi1 = self._hotbar_slot_x_bounds(w, idx, fixed_scale=fixed_scale)
+            sc_val, _ = self._score_hotbar_slot_bounds(frame_rgb, xi0, xi1)
+            return sc_val
 
-        y_top0 = int(round(h * 0.9350))
-        y_top1 = max(y_top0 + 1, int(round(h * 0.9410)))
-        top_band = frame_rgb[y_top0:y_top1, xi0:xi1]
-        if top_band.size == 0:
-            return 0.0
-
-        def _row_max_white_frac(band):
-            if band.size == 0:
-                return 0.0
-            r = band[:, :, 0].astype(np.int16)
-            g = band[:, :, 1].astype(np.int16)
-            b = band[:, :, 2].astype(np.int16)
-            spread = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
-            is_white = (r >= 225) & (g >= 225) & (b >= 225) & (spread <= 24)
-            return float(np.max(np.mean(is_white, axis=1)))
-
-        top_frac = _row_max_white_frac(top_band)
-        y_bot0 = int(h * 0.9920)
-        y_bot1 = max(y_bot0 + 1, h - max(1, int(round(h * 0.0020))))
-        bot_band = frame_rgb[y_bot0:y_bot1, xi0:xi1]
-        bot_frac = _row_max_white_frac(bot_band)
-
-        if top_frac >= 0.70 and bot_frac >= 0.55:
-            return top_frac + bot_frac
-
-        inner_band = frame_rgb[int(h * 0.9425):int(h * 0.9600), xi0:xi1]
-        dark_inner = (
-            float(
-                np.mean(
-                    (inner_band[:, :, 0] < 95)
-                    & (inner_band[:, :, 1] < 95)
-                    & (inner_band[:, :, 2] < 95)
-                )
-            )
-            if inner_band.size > 0
-            else 0.0
-        )
-
-        # Favorited (★) items/rods render a gold outline over the top edge while keeping
-        # a bright white bottom selection border when equipped.
-        if bot_frac >= 0.75 and dark_inner >= 0.35:
-            tr = top_band[:, :, 0].astype(np.int16)
-            tg = top_band[:, :, 1].astype(np.int16)
-            tb_ch = top_band[:, :, 2].astype(np.int16)
-            is_fav = (tr >= 165) & (tg >= 165) & (tb_ch >= 85) & ((np.minimum(tr, tg) - tb_ch) >= 25)
-            fav_top = float(np.max(np.mean(is_fav, axis=1)))
-            if fav_top >= 0.55:
-                return bot_frac + 0.75 * fav_top
-
-        if top_frac < 0.70:
-            return 0.0
-
-        # Support headless/cropped synthetic frames where only the top border + dark slot box are drawn
-        above_band = frame_rgb[max(0, int(h * 0.9280)):int(h * 0.9333), xi0:xi1]
-        above_frac = _row_max_white_frac(above_band)
-        if inner_band.size > 0 and above_frac < 0.55 and dark_inner >= 0.45:
-            return top_frac
-
-        return 0.0
+        best = 0.0
+        for sc in self._candidate_hotbar_scales(w):
+            xi0, xi1 = self._hotbar_slot_x_bounds(w, idx, fixed_scale=sc)
+            sc_val, _ = self._score_hotbar_slot_bounds(frame_rgb, xi0, xi1)
+            if sc_val > best:
+                best = sc_val
+        return best
 
     def is_hotbar_slot_equipped(self, slot_idx=1, frame_rgb=None):
         """Check whether a hotbar slot (1..9) has the bright active selection border."""
@@ -1494,7 +1659,73 @@ class GameVision:
             return False
         if frame_rgb is None:
             frame_rgb = self._grab_full_window_rgb()
-        return self._hotbar_slot_border_score(frame_rgb, idx) > 0.0
+        hb = self.detect_hotbar_state(frame_rgb)
+        return bool(hb.get("any_equipped") and hb.get("equipped_slot") == idx)
+
+    def _fit_hotbar_slots_from_dark_strip(self, frame_rgb):
+        """
+        Auto-fit hotbar slot boundaries from the contiguous centered dark hotbar strip
+        when fixed 1.0x..1.75x or proportional bounds do not cover an arbitrary DPI scale.
+        """
+        h, w = frame_rgb.shape[:2]
+        yb0 = max(0, min(int(h * 0.90), h - 115))
+        yb1 = max(yb0 + 1, h - 10)
+        strip = frame_rgb[yb0:yb1, :]
+        if strip.size == 0:
+            return None, 0.0
+
+        # Require columns to be dark across most of the lower hotbar middle band
+        mid_strip = frame_rgb[max(0, h - 60):max(1, h - 16), :]
+        if mid_strip.size == 0:
+            return None, 0.0
+        dark_col = np.mean(
+            (mid_strip[:, :, 0] < 95) & (mid_strip[:, :, 1] < 95) & (mid_strip[:, :, 2] < 95),
+            axis=0,
+        ) >= 0.55
+        cx = w // 2
+        # Walk left & right from screen center allowing <=6px gap for slot dividers
+        l, r = cx, cx
+        gap = 0
+        for x in range(cx, max(0, int(w * 0.08)) - 1, -1):
+            if dark_col[x]:
+                l = x
+                gap = 0
+            else:
+                gap += 1
+                if gap > 6:
+                    break
+        gap = 0
+        for x in range(cx, min(w, int(w * 0.92))):
+            if dark_col[x]:
+                r = x
+                gap = 0
+            else:
+                gap += 1
+                if gap > 6:
+                    break
+
+        span_w = r - l + 1
+        if span_w < max(300, int(w * 0.24)) or span_w > int(w * 0.88):
+            return None, 0.0
+
+        pitch = span_w / 9.0
+        best_slot, best_score = None, 0.0
+        for slot in range(1, 10):
+            x0 = int(round(l + (slot - 1) * pitch))
+            x1 = int(round(l + slot * pitch))
+            pad_x = max(2, int((x1 - x0) * 0.10))
+            xi0, xi1 = x0 + pad_x, max(x0 + pad_x + 1, x1 - pad_x)
+            sc, hit_y = self._score_hotbar_slot_bounds(frame_rgb, xi0, xi1)
+            if sc > 0.0:
+                wl, wr = self._measure_border_span_x(frame_rgb, hit_y, xi0, xi1)
+                inter = max(0, min(wr, x1) - max(wl, x0))
+                union = max(1, max(wr, x1) - min(wl, x0))
+                iou = inter / float(union)
+                sc_fit = sc * (0.35 + 0.65 * iou)
+                if sc_fit > best_score:
+                    best_score = sc_fit
+                    best_slot = slot
+        return best_slot, best_score
 
     def detect_hotbar_state(self, frame_rgb=None):
         """
@@ -1513,25 +1744,77 @@ class GameVision:
         if self.is_pause_menu_open(frame_rgb):
             return {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}
 
+        observed_spans = set()
+
+        def _scan_layout(sc_val):
+            best_s = None
+            best_sc = 0.0
+            for slot in range(1, 10):
+                x0, x1 = self._hotbar_slot_x_bounds(w, slot, fixed_scale=sc_val, unpadded=True)
+                xi0, xi1 = self._hotbar_slot_x_bounds(w, slot, fixed_scale=sc_val)
+                raw_sc, hit_y = self._score_hotbar_slot_bounds(frame_rgb, xi0, xi1)
+                if raw_sc > 0.0:
+                    wl, wr = self._measure_border_span_x(frame_rgb, hit_y, xi0, xi1)
+                    span_w = wr - wl
+                    if 40 <= span_w <= 180:
+                        observed_spans.add(span_w)
+                    inter = max(0, min(wr, x1) - max(wl, x0))
+                    union = max(1, max(wr, x1) - min(wl, x0))
+                    iou = inter / float(union)
+                    sc_fit = raw_sc * (0.35 + 0.65 * iou)
+                    if sc_fit > best_sc:
+                        best_sc = sc_fit
+                        best_s = slot
+            return best_s, best_sc
+
         best_slot = None
         best_score = 0.0
-        for slot in range(1, 10):
-            score = self._hotbar_slot_border_score(frame_rgb, slot)
-            if score > best_score:
-                best_score = score
-                best_slot = slot
+        tested_scales = list(self._candidate_hotbar_scales(w))
+        for sc_val in tested_scales:
+            cand_slot, cand_score = _scan_layout(sc_val)
+            if cand_slot is not None and cand_score > best_score + 0.02:
+                best_score = cand_score
+                best_slot = cand_slot
+
+        # If a white border's true width did not closely match 1.0x/1.25x/1.5x/1.75x (e.g. 133% DPI),
+        # evaluate its measured scale and centered dark-strip Auto-Fit as well.
+        if best_score < 1.85 and observed_spans and w >= 760:
+            for sw_px in sorted(observed_spans):
+                est_sc = round(sw_px / 66.0, 3)
+                if 0.75 <= est_sc <= 2.10 and est_sc not in tested_scales and 620.0 * est_sc <= w * 0.92:
+                    cand_slot, cand_score = _scan_layout(est_sc)
+                    if cand_slot is not None and cand_score > best_score + 0.02:
+                        best_score = cand_score
+                        best_slot = cand_slot
+
+        if best_score < 1.85:
+            auto_slot, auto_score = self._fit_hotbar_slots_from_dark_strip(frame_rgb)
+            if auto_slot is not None and auto_score > best_score + 0.02:
+                best_score = auto_score
+                best_slot = auto_slot
+
         if best_slot is not None:
             return {"hotbar_visible": True, "any_equipped": True, "equipped_slot": best_slot}
 
         # Check if dark hotbar boxes exist at bottom center even though nothing is equipped
-        hb_region = frame_rgb[int(h * 0.945):int(h * 0.980), int(w * 0.340):int(w * 0.660)]
-        if hb_region.size > 0:
-            hr = hb_region[:, :, 0].astype(np.int16)
-            hg = hb_region[:, :, 1].astype(np.int16)
-            hb = hb_region[:, :, 2].astype(np.int16)
-            h_spread = np.maximum(np.maximum(hr, hg), hb) - np.minimum(np.minimum(hr, hg), hb)
-            dark_ratio = float(np.mean((hr < 102) & (hg < 102) & (hb < 102) & (h_spread < 35)))
-            if dark_ratio >= 0.45:
-                return {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
+        y_bands = [(int(h * 0.945), int(h * 0.980))]
+        if h >= 650:
+            y_bands.append((max(0, h - 65), max(1, h - 14)))
+        x_spans = [(int(w * 0.340), int(w * 0.660))]
+        if w >= 760:
+            x_spans.append((max(0, w // 2 - 309), min(w, w // 2 + 309)))
+        for yb0, yb1 in y_bands:
+            if yb1 <= yb0:
+                continue
+            for x_a, x_b in x_spans:
+                hb_region = frame_rgb[yb0:yb1, x_a:x_b]
+                if hb_region.size > 0:
+                    hr = hb_region[:, :, 0].astype(np.int16)
+                    hg = hb_region[:, :, 1].astype(np.int16)
+                    hb = hb_region[:, :, 2].astype(np.int16)
+                    h_spread = np.maximum(np.maximum(hr, hg), hb) - np.minimum(np.minimum(hr, hg), hb)
+                    dark_ratio = float(np.mean((hr < 102) & (hg < 102) & (hb < 102) & (h_spread < 35)))
+                    if dark_ratio >= 0.45:
+                        return {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
 
         return {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}

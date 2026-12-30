@@ -221,11 +221,36 @@ def is_roblox_focused_windows():
         return None
 
 
-def detect_display_scaling_windows() -> int:
+def detect_display_scaling_windows(hwnd=None, point=None) -> int:
     if not _HAS_WIN32:
         return 100
     try:
         user32 = ctypes.windll.user32
+        if hwnd and hasattr(user32, "GetDpiForWindow"):
+            try:
+                dpi = int(user32.GetDpiForWindow(wintypes.HWND(int(hwnd))))
+                if dpi > 0:
+                    return int(round((dpi / 96.0) * 100.0))
+            except Exception:
+                pass
+        shcore = getattr(ctypes.windll, "shcore", None)
+        if shcore and hasattr(shcore, "GetDpiForMonitor"):
+            try:
+                hmon = None
+                if hwnd and hasattr(user32, "MonitorFromWindow"):
+                    hmon = user32.MonitorFromWindow(wintypes.HWND(int(hwnd)), 2)
+                elif hasattr(user32, "MonitorFromPoint"):
+                    class _PT(ctypes.Structure):
+                        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+                    px, py = (int(point[0]), int(point[1])) if (point and len(point) >= 2) else (100, 100)
+                    hmon = user32.MonitorFromPoint(_PT(px, py), 2)
+                if hmon:
+                    dx = wintypes.UINT(0)
+                    dy = wintypes.UINT(0)
+                    if shcore.GetDpiForMonitor(hmon, 0, ctypes.byref(dx), ctypes.byref(dy)) == 0 and dx.value > 0:
+                        return int(round((dx.value / 96.0) * 100.0))
+            except Exception:
+                pass
         if hasattr(user32, "GetDpiForSystem"):
             dpi = int(user32.GetDpiForSystem())
             if dpi > 0:

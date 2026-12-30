@@ -159,8 +159,9 @@ def _fabulous_bar_mask(frame_rgb):
     m_pink_slider = (r >= 190) & (g >= 155) & (g <= 215) & (b <= 232) & ((r - g) >= 26) & ((r - b) >= 10)
     m_white_pastel = (r >= 190) & (g >= 175) & (b >= 190) & ((mx - mn) <= 55)
     m_lilac_burst = (r >= 135) & (g >= 110) & (b >= 160) & ((b - g) >= 18) & ((r - g) >= 14)
-    m_brown_out = (r >= 70) & ((r - g) >= 14) & ((r - b) >= 22) & ((g - b) >= 4) & (r * 10 >= mx_gb * 13)
-    m_olive_out = (g >= 84) & (r >= 74) & ((g - r) >= 6) & ((g - b) >= 12)
+    m_brown_out = (r >= 70) & (r <= 165) & ((r - g) >= 14) & ((r - b) >= 22) & ((g - b) >= 4) & (r * 10 >= mx_gb * 13)
+    # Keep muted olive translucent bar over dark track while rejecting cool teal/green cave stone & water
+    m_olive_out = (g >= 84) & (g <= 120) & (r >= 74) & (r <= 112) & (b <= r + 2) & ((g - r) >= 6) & ((g - b) >= 12)
     return (~m_pink_slider) & (m_white_pastel | m_lilac_burst | m_brown_out | m_olive_out)
 
 

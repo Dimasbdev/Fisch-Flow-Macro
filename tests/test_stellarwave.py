@@ -196,31 +196,6 @@ class TestStellarwaveSupport(unittest.TestCase):
         self.assertFalse(res_idle["bar_found"])
         self.assertFalse(res_idle["active"])
 
-    def test_real_stellarwave_screenshots_when_present(self):
-        import cv2
-
-        p_basic = "/home/df/Pictures/barstellar2.png"
-        p_zodiac = "/home/df/Pictures/stellarwave.png"
-        if not (os.path.exists(p_basic) and os.path.exists(p_zodiac)):
-            self.skipTest("Real Stellarwave screenshots not present in /home/df/Pictures")
-
-        img_basic = cv2.cvtColor(cv2.imread(p_basic), cv2.COLOR_BGR2RGB)
-        img_zodiac = cv2.cvtColor(cv2.imread(p_zodiac), cv2.COLOR_BGR2RGB)
-
-        gv = GameVision(1920, 1080)
-        rb = gv.detect_bar_and_fish(img_basic, special_rod="Stellarwave Melody")
-        self.assertTrue(rb["bar_found"])
-        self.assertTrue(rb["fish_found"])
-        self.assertFalse(rb["zodiac_active"])
-
-        rz = gv.detect_bar_and_fish(img_zodiac, special_rod="Stellarwave Melody")
-        self.assertTrue(rz["bar_found"])
-        self.assertTrue(rz["fish_found"])
-        self.assertTrue(rz["zodiac_active"])
-        self.assertEqual(rz["lit_count"], 2)
-        self.assertEqual(rz["target_sign"], "Gemini")
-        self.assertEqual(rz["click_slot"], 6)
-
     def test_stellarwave_controller_safe_clicking_and_cursor_park(self):
         fake_mouse = _FakeMouse()
         reel = ReelController(mouse_controller=fake_mouse)

@@ -252,6 +252,82 @@ class TestRodEquippedPreflightAndSafetyHandlers(unittest.TestCase):
         self.assertTrue(hb_fav["any_equipped"])
         self.assertEqual(hb_fav["equipped_slot"], 5)
 
+        # 6. Windows maximized Windowed client heights (e.g. 1920x1057, 1920x1009, 1280x720)
+        # anchor the ~70px hotbar to the bottom edge (h - 70 .. h - 3), placing y_top above 0.935*h.
+        for wh, ww in ((1057, 1920), (1009, 1920), (720, 1280)):
+            f_win = np.full((wh, ww, 3), (78, 114, 124), dtype=np.uint8)
+            f_win[wh - 70:wh - 2, int(ww * 0.338):int(ww * 0.662)] = (24, 32, 37)
+            s1_a = int(ww * 0.338)
+            s1_b = int(ww * (0.338 + 0.037))
+            f_win[wh - 70, s1_a:s1_b] = (252, 255, 255)
+            f_win[wh - 3, s1_a:s1_b] = (252, 255, 255)
+            hb_win = gv.detect_hotbar_state(f_win)
+            self.assertTrue(hb_win["hotbar_visible"], f"hotbar missing at {ww}x{wh}")
+            self.assertTrue(hb_win["any_equipped"], f"slot 1 missed at {ww}x{wh}")
+            self.assertEqual(hb_win["equipped_slot"], 1, f"wrong slot at {ww}x{wh}")
+
+        # 7. Blended / 1px anti-aliased paired border in 1920x1057 over teal water must still detect Slot 1
+        f_aa = np.full((1057, 1920, 3), (81, 117, 125), dtype=np.uint8)
+        f_aa[1057 - 70:1057 - 2, int(1920 * 0.338):int(1920 * 0.662)] = (22, 30, 36)
+        s1_a = int(1920 * 0.338)
+        s1_b = int(1920 * (0.338 + 0.037))
+        f_aa[1057 - 70, s1_a:s1_b] = (147, 167, 175)
+        f_aa[1057 - 3, s1_a:s1_b] = (144, 163, 172)
+        hb_aa = gv.detect_hotbar_state(f_aa)
+        self.assertTrue(hb_aa["any_equipped"])
+        self.assertEqual(hb_aa["equipped_slot"], 1)
+
+        # 8. Fixed-width (~618px) centered hotbar at 1680x1050 (16:10), 1680x995 (windowed), and 2560x1440 (Slot 9)
+        for ww, wh, slot_idx in ((1680, 1050, 1), (1680, 995, 1), (2560, 1440, 9)):
+            f_fix = np.full((wh, ww, 3), (65, 85, 105), dtype=np.uint8)
+            f_fix[wh - 70:wh - 2, ww // 2 - 309:ww // 2 + 309] = (28, 30, 34)
+            fx0 = int(round(ww / 2.0 - 309.0 + (slot_idx - 1) * 68.8))
+            fx1 = fx0 + 66
+            f_fix[wh - 70, fx0:fx1] = (255, 255, 255)
+            f_fix[wh - 3, fx0:fx1] = (255, 255, 255)
+            hb_fix = gv.detect_hotbar_state(f_fix)
+            self.assertTrue(hb_fix["hotbar_visible"], f"fixed hotbar missing at {ww}x{wh}")
+            self.assertTrue(hb_fix["any_equipped"], f"fixed slot {slot_idx} missed at {ww}x{wh}")
+            self.assertEqual(hb_fix["equipped_slot"], slot_idx, f"wrong slot at {ww}x{wh}")
+            self.assertTrue(gv.is_hotbar_slot_equipped(slot_idx, f_fix))
+            if slot_idx == 9:
+                self.assertFalse(gv.is_hotbar_slot_equipped(8, f_fix))
+
+        # 9. DPI-scaled UIs (125%, 133% Auto-Fit, 150%) and 1366x768 must resolve exact equipped slot
+        for ww, wh, sc, slot_idx in (
+            (1920, 1080, 1.25, 3),
+            (1366, 768, 1.0, 1),
+            (1366, 768, 1.25, 2),
+            (1920, 1080, 1.50, 5),
+            (1920, 1080, 1.33, 2),
+        ):
+            f_dpi = np.full((wh, ww, 3), (80, 110, 125), dtype=np.uint8)
+            total_w = int(round(618 * sc))
+            hb_h = int(round(70 * sc))
+            y0 = wh - hb_h
+            y1 = wh - max(3, int(round(3 * sc)))
+            hb_l = ww // 2 - total_w // 2
+            f_dpi[y0:y1 + 1, hb_l:hb_l + total_w] = (28, 32, 36)
+            pitch = total_w / 9.0
+            sx0 = int(round(hb_l + (slot_idx - 1) * pitch))
+            sx1 = int(round(hb_l + slot_idx * pitch)) - 2
+            f_dpi[y0, sx0:sx1] = (255, 255, 255)
+            f_dpi[y1, sx0:sx1] = (255, 255, 255)
+            hb_dpi = gv.detect_hotbar_state(f_dpi)
+            self.assertTrue(hb_dpi["any_equipped"], f"DPI {sc}x slot {slot_idx} missed at {ww}x{wh}")
+            self.assertEqual(hb_dpi["equipped_slot"], slot_idx, f"DPI {sc}x wrong slot at {ww}x{wh}")
+            self.assertTrue(gv.is_hotbar_slot_equipped(slot_idx, f_dpi))
+
+        # 10. Per-window / per-monitor DPI routing passes hwnd & monitor point when inspecting display env
+        with patch.object(platform_support, "detect_display_scaling_pct", return_value=125) as mock_scale:
+            env = platform_support.inspect_display_environment(
+                win_info={"x": 0, "y": 0, "width": 1920, "height": 1080, "fullscreen": True, "title": "Roblox", "hwnd": 4242},
+                monitor_info={"left": 0, "top": 0, "width": 1920, "height": 1080},
+            )
+            mock_scale.assert_called_once_with(hwnd=4242, point=(960, 540))
+            self.assertEqual(env["scale_pct"], 125)
+            self.assertFalse(env["scale_ok"])
+
     def test_start_macro_blocks_when_hotbar_has_no_equipped_rod_and_never_blind_presses_slot1(self):
         cli = FischFlowCLI()
         pressed = []

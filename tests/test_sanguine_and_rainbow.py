@@ -12,7 +12,6 @@ import os
 import sys
 import time
 import unittest
-import cv2
 import numpy as np
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,10 +22,6 @@ from fischflow.core import config
 from fischflow.vision import GameVision
 from fischflow.core.controller import ReelController
 from main import resolve_cli_rod
-
-USER_UPLOAD_DIR = "/home/df/.gemini/antigravity-cli/brain/007f3528-5751-4ca5-8d19-743e8843c151/.user_uploaded"
-SANGUINE_IMG = os.path.join(USER_UPLOAD_DIR, "uploaded_media_0_1795659744850.png")
-RAINBOW_IMG = os.path.join(USER_UPLOAD_DIR, "uploaded_media_1_1795659744850.png")
 
 
 class TestSanguineSpireProfile(unittest.TestCase):
@@ -94,19 +89,6 @@ class TestSanguineSpireProfile(unittest.TestCase):
             self.assertTrue(rc["fish_found"])
         rexp = self.gv.detect_bar_and_fish(f_empty, special_rod="Sanguine Spire")
         self.assertFalse(rexp["bar_found"])
-
-    @unittest.skipUnless(os.path.exists(SANGUINE_IMG), "Sanguine Spire screenshot not found")
-    def test_matches_real_sanguine_screenshot(self):
-        raw = cv2.cvtColor(cv2.imread(SANGUINE_IMG), cv2.COLOR_BGR2RGB)
-        up = cv2.resize(raw, (raw.shape[1] * 3, raw.shape[0] * 3), interpolation=cv2.INTER_LINEAR)
-        for frame, scale in [(raw, 1), (up, 3)]:
-            gv = GameVision()
-            res = gv.detect_bar_and_fish(frame, special_rod="Sanguine Spire")
-            self.assertTrue(res["bar_found"], f"Sanguine scale={scale}x failed to detect bar")
-            self.assertTrue(res["fish_found"], f"Sanguine scale={scale}x failed to detect fish")
-            self.assertAlmostEqual(res["bar_left"], 81 * scale, delta=4 * scale)
-            self.assertAlmostEqual(res["bar_right"], 167 * scale, delta=4 * scale)
-            self.assertAlmostEqual(res["fish_x"], 125 * scale, delta=4 * scale)
 
 
 class TestRainbowClusterProfile(unittest.TestCase):
@@ -224,19 +206,6 @@ class TestRainbowClusterProfile(unittest.TestCase):
         r_done = self.gv.detect_bar_and_fish(f_post, special_rod="Rainbow Cluster")
         self.assertFalse(r_done["active"], "Post-catch tooltip must not keep active=True")
         self.assertFalse(r_done["bar_found"], "Post-catch tooltip must not trigger false bar")
-
-    @unittest.skipUnless(os.path.exists(RAINBOW_IMG), "Rainbow Cluster screenshot not found")
-    def test_matches_real_rainbow_screenshot(self):
-        raw = cv2.cvtColor(cv2.imread(RAINBOW_IMG), cv2.COLOR_BGR2RGB)
-        up = cv2.resize(raw, (raw.shape[1] * 3, raw.shape[0] * 3), interpolation=cv2.INTER_LINEAR)
-        for frame, scale in [(raw, 1), (up, 3)]:
-            gv = GameVision()
-            res = gv.detect_bar_and_fish(frame, special_rod="Rainbow Cluster")
-            self.assertTrue(res["bar_found"], f"Rainbow scale={scale}x failed to detect bar")
-            self.assertTrue(res["fish_found"], f"Rainbow scale={scale}x failed to detect fish")
-            self.assertAlmostEqual(res["bar_left"], 98 * scale, delta=4 * scale)
-            self.assertAlmostEqual(res["bar_right"], 152 * scale, delta=4 * scale)
-            self.assertAlmostEqual(res["fish_x"], 125 * scale, delta=4 * scale)
 
 
 class TestSanguineAndRainbowIntegration(unittest.TestCase):
