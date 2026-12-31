@@ -175,7 +175,10 @@ def _evil_pitchfork_bar_mask(frame_rgb):
     max_gb = np.maximum(g, b)
     m_crimson_line = (r >= 70) & (g <= 35) & (b <= 35) & ((r - max_gb) >= 40)
     m_white = (r >= 190) & (g >= 190) & (b >= 190) & ((mx - mn) <= 35)
-    m_trans = (r >= 78) & (r <= 148) & (g >= 52) & (g <= 142) & (b >= 45) & (b <= 138) & ((r - g) <= 36) & ((b - r) <= 18) & ((g - b) <= 28)
+    m_trans = (
+        (r >= 78) & (r <= 148) & (g >= 42) & (g <= 142) & (b >= 42) & (b <= 138)
+        & ((r - g) <= 56) & (g >= b) & ((b - r) <= 18) & ((g - b) <= 28)
+    )
     m_claws = (g >= 105) & ((g - r) >= 18) & ((g - b) >= 22)
     return (~m_crimson_line) & (m_white | m_trans | m_claws)
 

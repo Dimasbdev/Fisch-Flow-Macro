@@ -211,6 +211,68 @@ class TestBellonaScan(unittest.TestCase):
         self.assertEqual(res["bel_res"], 1)
         self.assertTrue(res["active"])  # active = bel_res > 0
 
+    def test_bright_snow_and_quest_underline_rejected(self):
+        # Bright snow background (lum ~175) with bright white quest text / dark underline must not set bel_seen=True
+        frame = np.full((self.h, self.w, 3), (168, 172, 186), dtype=np.uint8)
+        frame[18:28, 80:460] = (252, 252, 252)
+        frame[38:41, 60:520] = (55, 58, 66)
+        res = detect_bellona(frame)
+        self.assertFalse(res["bel_seen"])
+        self.assertEqual(res["bel_res"], 0)
+        self.assertFalse(res["active"])
+
+    def test_shake_loop_ignores_weak_bellona_and_barless_active_signals(self):
+        from main import FischFlowCLI
+        orig_w, orig_h, orig_wx, orig_wy = config.SCREEN_WIDTH, config.SCREEN_HEIGHT, config.WINDOW_X, config.WINDOW_Y
+        orig_timeout = config.SHAKE_TIMEOUT
+        orig_no_shake = config.NO_SHAKE
+        try:
+            config.SHAKE_TIMEOUT = 0.08
+            config.NO_SHAKE = True
+
+            # 1) Bellona bel_res == 1 (active=True, bar_found=False) must NOT trigger a strike
+            cli = FischFlowCLI(special_rod="Bellona's Waraxe")
+            try:
+                cli.running = True
+                cli.vision.grab_frame = lambda *a, **k: np.zeros((46, 1728, 3), dtype=np.uint8)
+                cli.vision.detect_bar_and_fish = lambda *a, **k: {
+                    "active": True, "bar_found": False, "bel_res": 1, "bel_seen": True,
+                }
+                self.assertFalse(cli.shake_loop())
+            finally:
+                cli.stop()
+                cli.vision.close()
+
+            # 2) Astraeus active=True without bar_found must NOT trigger a strike
+            cli2 = FischFlowCLI(special_rod="Astraeus Serenade")
+            try:
+                cli2.running = True
+                cli2.vision.grab_frame = lambda *a, **k: np.zeros((46, 762, 3), dtype=np.uint8)
+                cli2.vision.detect_bar_and_fish = lambda *a, **k: {
+                    "active": True, "bar_found": False,
+                }
+                self.assertFalse(cli2.shake_loop())
+            finally:
+                cli2.stop()
+                cli2.vision.close()
+
+            # 3) Bellona bel_res == 2 MUST trigger a strike
+            cli3 = FischFlowCLI(special_rod="Bellona's Waraxe")
+            try:
+                cli3.running = True
+                cli3.vision.grab_frame = lambda *a, **k: np.zeros((46, 1728, 3), dtype=np.uint8)
+                cli3.vision.detect_bar_and_fish = lambda *a, **k: {
+                    "active": True, "bar_found": True, "bel_res": 2, "bel_seen": True,
+                }
+                self.assertTrue(cli3.shake_loop())
+            finally:
+                cli3.stop()
+                cli3.vision.close()
+        finally:
+            config.SHAKE_TIMEOUT = orig_timeout
+            config.NO_SHAKE = orig_no_shake
+            config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
+
     def test_scanner_state_and_reset(self):
         scanner = BellonaScanner()
         frame = make_bellona_frame(self.w, self.h, s1_bar=(200, 450), s1_fish=320)

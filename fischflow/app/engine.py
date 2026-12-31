@@ -559,6 +559,8 @@ class FishingEngine:
         start_time = time.time()
         active_streak = 0
         no_shake = getattr(config, "NO_SHAKE", False)
+        canonical_rod = resolve_rod_name(self.host.special_rod)
+        is_bellona = (canonical_rod == "Bellona's Waraxe")
 
         while self.host.running and not self.host.stop_requested:
             if self._check_focus_guard():
@@ -568,7 +570,12 @@ class FishingEngine:
             info = self.host.vision.detect_bar_and_fish(frame, special_rod=self.host.special_rod)
             self._emit_vision_throttled(info)
 
-            if info["active"]:
+            if is_bellona:
+                strike_ok = (info.get("bel_res", 0) == 2)
+            else:
+                strike_ok = bool(info.get("active") and (info.get("bar_found", False) or info.get("fairy_active", False)))
+
+            if strike_ok:
                 active_streak += 1
                 if active_streak >= (1 if no_shake else 2):
                     self._bobber_out = False
@@ -664,12 +671,13 @@ class FishingEngine:
 
                 if isinstance(info, dict):
                     info["fps"] = loop_fps
-                self._emit_vision_throttled(info)
 
                 if is_bellona:
+                    self._emit_vision_throttled(info)
                     bel_res = info.get("bel_res", 2 if info.get("active") else 0)
                     if bel_res == 2:
                         bel_no_strong = 0
+                        bel_saw_strong = True
                     else:
                         bel_no_strong += 1
 
@@ -679,7 +687,7 @@ class FishingEngine:
                             self.host.bellona_ctrl.release()
                         if minigame_lost >= getattr(config, "BELLONA_FAILSAFE_LOST", 8):
                             break
-                        rem = 0.003 - (time.perf_counter() - loop_t0)
+                        rem = 0.016 - (time.perf_counter() - loop_t0)
                         if rem > 0.0005:
                             time.sleep(rem)
                         continue
@@ -687,11 +695,13 @@ class FishingEngine:
                     minigame_lost = 0
                     if bel_no_strong >= getattr(config, "BELLONA_FAILSAFE_NO_STRONG", 150):
                         self.host.bellona_ctrl.release()
+                        if not bel_saw_strong:
+                            minigame_timed_out = True
                         break
 
                     self.host.bellona_ctrl.update(info)
                     active_frames += 1
-                    rem = 0.003 - (time.perf_counter() - loop_t0)
+                    rem = 0.016 - (time.perf_counter() - loop_t0)
                     if rem > 0.0005:
                         time.sleep(rem)
                     continue
@@ -700,6 +710,7 @@ class FishingEngine:
                     if bar_lost_time is None:
                         bar_lost_time = time.time()
                     elif (time.time() - bar_lost_time) >= getattr(config, "BAR_LOST_TIMEOUT", 0.75):
+                        self._emit_vision_throttled(info)
                         break
                 else:
                     bar_lost_time = None
@@ -709,6 +720,7 @@ class FishingEngine:
                     if no_bar_time is None:
                         no_bar_time = time.time()
                     elif (time.time() - no_bar_time) >= getattr(config, "NO_BAR_TIMEOUT", 2.0):
+                        self._emit_vision_throttled(info)
                         self._on_log(f"[-] Failsafe: Bar not detected for > {getattr(config, 'NO_BAR_TIMEOUT', 2.0)}s.")
                         break
                 else:
@@ -739,6 +751,7 @@ class FishingEngine:
                             vision_state=getattr(self.host.vision, "stellarwave_state", None),
                         )
                         if clicked_sign:
+                            self._emit_vision_throttled(info)
                             self._on_log(
                                 f"[!] Stellarwave: Clicked Zodiac '{clicked_sign}' "
                                 f"({int(info.get('lit_count', 0)) + 1}/12)"
@@ -758,6 +771,8 @@ class FishingEngine:
                     if is_lullaby and getattr(self.host, "lullaby_ctrl", None) is not None:
                         self.host.lullaby_ctrl.release()
                     self.host.reel_ctrl.release()
+
+                self._emit_vision_throttled(info)
 
                 loop_dt = 0.004 if (is_fairy or is_pinion or is_duskwire or is_lullaby or is_halibut or is_wishkeeper or is_yarncaster or is_requiem) else 0.008
                 rem = loop_dt - (time.perf_counter() - loop_t0)

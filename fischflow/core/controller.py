@@ -273,6 +273,25 @@ class _FastKeyboardAdapter:
         self._fast.release_key(key)
 
 
+def _median3_sample(hist, val, reset_on_jump=False, max_jump=16.0):
+    """Return a 3-sample median value for jitter-resistant velocity differentiation."""
+    if hist and reset_on_jump and abs(float(val) - float(hist[-1])) > max_jump:
+        hist.clear()
+    hist.append(float(val))
+    if len(hist) > 3:
+        del hist[:-3]
+    if len(hist) < 3:
+        return float(val)
+    a, b, c = hist[0], hist[1], hist[2]
+    if a > b:
+        a, b = b, a
+    if b > c:
+        b, c = c, b
+    if a > b:
+        a, b = b, a
+    return b
+
+
 class ReelController:
     def __init__(self, mouse_controller=None):
         self.mouse = mouse_controller if mouse_controller is not None else _FastMouseAdapter()
@@ -288,6 +307,7 @@ class ReelController:
         self.ctr_bias = 0.0
         self._in_ctr = False
         self._hold_sent_at = 0.0
+        self._last_forced_rel_t = 0.0
         self._last_toggle_t = 0.0
         self._last_pwm_t = 0.0
         self._prev_is_note = False
@@ -295,6 +315,14 @@ class ReelController:
         self._spawn_bar_x = None
         self._spawn_fish_x = None
         self._start_t = self.prev_time
+        self._bar_hist = []
+        self._fish_hist = []
+        self._vel_bar_x = -1.0
+        self._vel_fish_x = -1.0
+        self._last_raw_bar_x = -1
+        self._last_raw_fish_x = -1
+        self._prev_bar_vel = 0.0
+        self._cmd_hist = [(self.prev_time, False)]
 
     def reset(self):
         """Reset controller state when a new minigame begins."""
@@ -310,6 +338,7 @@ class ReelController:
         self.ctr_bias = 0.0
         self._in_ctr = False
         self._hold_sent_at = 0.0
+        self._last_forced_rel_t = 0.0
         self._last_toggle_t = 0.0
         self._last_pwm_t = 0.0
         self._prev_is_note = False
@@ -317,6 +346,14 @@ class ReelController:
         self._spawn_bar_x = None
         self._spawn_fish_x = None
         self._start_t = self.prev_time
+        self._bar_hist.clear()
+        self._fish_hist.clear()
+        self._vel_bar_x = -1.0
+        self._vel_fish_x = -1.0
+        self._last_raw_bar_x = -1
+        self._last_raw_fish_x = -1
+        self._prev_bar_vel = 0.0
+        self._cmd_hist = [(self.prev_time, False)]
 
     def hold(self, allow_resend=True):
         now = time.perf_counter()
@@ -325,6 +362,9 @@ class ReelController:
             self.is_holding = True
             self._hold_sent_at = now
             self._last_toggle_t = now
+            self._cmd_hist.append((now, True))
+            if len(self._cmd_hist) > 64:
+                del self._cmd_hist[:-64]
         elif allow_resend and (now - self._hold_sent_at) >= 0.40:
             # Periodic hold resend (400ms) so X11/Sober/Windows never drops hold state
             self.mouse.press(Button.left)
@@ -333,8 +373,13 @@ class ReelController:
     def release(self, force=False):
         if self.is_holding or force:
             self.mouse.release(Button.left)
+            now = time.perf_counter()
+            if self.is_holding:
+                self._cmd_hist.append((now, False))
+                if len(self._cmd_hist) > 64:
+                    del self._cmd_hist[:-64]
             self.is_holding = False
-            self._last_toggle_t = time.perf_counter()
+            self._last_toggle_t = now
 
     def update(self, bar_center, fish_x, frame_width, bar_left=-1, bar_right=-1, special_rod=None, inverted=False, is_note=False):
         """
@@ -348,29 +393,52 @@ class ReelController:
         now = time.perf_counter()
         raw_dt = now - self.prev_time
         dt = max(0.004, min(0.25, raw_dt))
+        res_scale = max(0.5, float(frame_width) / 762.0)
+        self._prev_bar_vel = self.bar_vel
 
-        # 1. Compute bar & target velocities with an EMA filter immune to 60Hz duplicate frames
+        # 1. Compute bar & target velocities with a 3-sample median (suppresses ±1-5px jitter spikes)
+        #    and an EMA filter immune to 60Hz duplicate frames. Keep raw bar_center/fish_x for pos_error.
+        max_hist_jump = max(16.0 * res_scale, float(frame_width) * 0.025)
         if raw_dt > 0.25:
-            # Long gap between detections: reset velocities to avoid stale derivatives
+            # Long gap between detections: reset velocities & median buffers to avoid stale derivatives
             self.bar_vel = 0.0
             self.fish_vel = 0.0
             self.last_bar_move_t = now
             self.last_fish_move_t = now
+            self._bar_hist.clear()
+            self._fish_hist.clear()
+            self._bar_hist.append(float(bar_center))
+            self._fish_hist.append(float(fish_x))
+            self._vel_bar_x = float(bar_center)
+            self._vel_fish_x = float(fish_x)
         elif self.prev_bar_x >= 0 and self.prev_fish_x >= 0:
+            # Resync median buffers if prev_bar_x / prev_fish_x were externally reassigned
+            if self.prev_bar_x != self._last_raw_bar_x:
+                self._bar_hist.clear()
+                self._bar_hist.append(float(self.prev_bar_x))
+                self._vel_bar_x = float(self.prev_bar_x)
+            if self.prev_fish_x != self._last_raw_fish_x:
+                self._fish_hist.clear()
+                self._fish_hist.append(float(self.prev_fish_x))
+                self._vel_fish_x = float(self.prev_fish_x)
+
             max_vel = max(1000.0, float(frame_width) * 4.0)
             alpha_cfg = getattr(config, 'VELOCITY_SMOOTHING', 0.45)
             tau = max(0.012, (1.0 - min(0.95, alpha_cfg)) * 0.045)
 
+            bar_m = _median3_sample(self._bar_hist, bar_center, reset_on_jump=True, max_jump=max_hist_jump)
+            ref_bx = self._vel_bar_x if self._vel_bar_x >= 0.0 else float(self.prev_bar_x)
             # Bar velocity: measure interval since the last pixel change so duplicate 60Hz frames do not double derivatives
-            if bar_center != self.prev_bar_x:
+            if bar_m != ref_bx:
                 ref_bt = min(self.prev_time, self.last_bar_move_t) if self.last_bar_move_t > 0 else self.prev_time
                 dt_b = max(0.004, min(0.25, now - ref_bt))
-                raw_bar_vel = max(-max_vel, min(max_vel, (bar_center - self.prev_bar_x) / dt_b))
+                raw_bar_vel = max(-max_vel, min(max_vel, (bar_m - ref_bx) / dt_b))
                 if raw_bar_vel * self.bar_vel < 0:
                     self.bar_vel = 0.0
                 ab = max(0.10, min(0.85, 1.0 - math.exp(-dt_b / tau)))
                 self.bar_vel = (ab * raw_bar_vel) + ((1.0 - ab) * self.bar_vel)
                 self.last_bar_move_t = now
+                self._vel_bar_x = bar_m
             elif (now - self.last_bar_move_t) >= 0.028:
                 ab = max(0.10, min(0.85, 1.0 - math.exp(-dt / tau)))
                 self.bar_vel = (1.0 - ab) * self.bar_vel
@@ -383,30 +451,45 @@ class ReelController:
 
             is_note_now = bool(is_note)
             note_switched = is_note_now != getattr(self, "_prev_is_note", False)
-            target_jumped = abs(fish_x - self.prev_fish_x) > max(65.0, float(frame_width) * 0.085)
+            target_jumped = abs(fish_x - self.prev_fish_x) > max(65.0 * res_scale, float(frame_width) * 0.085)
             if note_switched or (is_note_now and target_jumped):
                 # Do not treat a discrete fish<->note target switch as physical velocity!
                 self.fish_vel = 0.0
                 self.last_fish_move_t = now
-            elif fish_x != self.prev_fish_x:
-                ref_ft = min(self.prev_time, self.last_fish_move_t) if self.last_fish_move_t > 0 else self.prev_time
-                dt_f = max(0.004, min(0.25, now - ref_ft))
-                raw_fish_vel = max(-max_vel, min(max_vel, (fish_x - self.prev_fish_x) / dt_f))
-                if raw_fish_vel * self.fish_vel < 0:
-                    self.fish_vel = 0.0
-                af = max(0.10, min(0.85, 1.0 - math.exp(-dt_f / tau)))
-                self.fish_vel = (af * raw_fish_vel) + ((1.0 - af) * self.fish_vel)
-                self.last_fish_move_t = now
-            elif (now - self.last_fish_move_t) >= 0.028:
-                af = max(0.10, min(0.85, 1.0 - math.exp(-dt / tau)))
-                self.fish_vel = (1.0 - af) * self.fish_vel
+                self._fish_hist.clear()
+                self._fish_hist.append(float(fish_x))
+                self._vel_fish_x = float(fish_x)
+            else:
+                fish_m = _median3_sample(self._fish_hist, fish_x, reset_on_jump=True, max_jump=max_hist_jump)
+                ref_fx = self._vel_fish_x if self._vel_fish_x >= 0.0 else float(self.prev_fish_x)
+                if fish_m != ref_fx:
+                    ref_ft = min(self.prev_time, self.last_fish_move_t) if self.last_fish_move_t > 0 else self.prev_time
+                    dt_f = max(0.004, min(0.25, now - ref_ft))
+                    raw_fish_vel = max(-max_vel, min(max_vel, (fish_m - ref_fx) / dt_f))
+                    if raw_fish_vel * self.fish_vel < 0:
+                        self.fish_vel = 0.0
+                    af = max(0.10, min(0.85, 1.0 - math.exp(-dt_f / tau)))
+                    self.fish_vel = (af * raw_fish_vel) + ((1.0 - af) * self.fish_vel)
+                    self.last_fish_move_t = now
+                    self._vel_fish_x = fish_m
+                elif (now - self.last_fish_move_t) >= 0.028:
+                    af = max(0.10, min(0.85, 1.0 - math.exp(-dt / tau)))
+                    self.fish_vel = (1.0 - af) * self.fish_vel
         else:
             self.last_bar_move_t = now
             self.last_fish_move_t = now
+            self._bar_hist.clear()
+            self._fish_hist.clear()
+            self._bar_hist.append(float(bar_center))
+            self._fish_hist.append(float(fish_x))
+            self._vel_bar_x = float(bar_center)
+            self._vel_fish_x = float(fish_x)
 
         self._prev_is_note = bool(is_note)
         self.prev_bar_x = bar_center
         self.prev_fish_x = fish_x
+        self._last_raw_bar_x = bar_center
+        self._last_raw_fish_x = fish_x
         self.prev_time = now
 
         rod_l = str(special_rod or "").lower()
@@ -448,28 +531,86 @@ class ReelController:
                     _actuate_right()
                     return
 
-        # 2. Compute Position Error & Relative Velocity
-        pos_error = bar_center - fish_x
-        rel_vel = self.bar_vel - self.fish_vel
-
+        # 2. Compute Position Error & Relative Velocity (with lightweight Smith state predictor
+        #    for in-flight press/release commands across Sober/Windows pipeline latency).
+        pos_error_raw = bar_center - fish_x
         if self._spawn_bar_x is None:
             self._spawn_bar_x = bar_center
             self._spawn_fish_x = fish_x
         if (not self._saw_motion) and (
             bool(is_note)
-            or abs(pos_error) >= 3
+            or abs(pos_error_raw) >= 3
             or abs(bar_center - self._spawn_bar_x) >= 3
             or abs(fish_x - self._spawn_fish_x) >= 3
             or (is_requiem and (now - self._start_t) >= req_min_gap)
         ):
             self._saw_motion = True
 
-        # 3. Stopping Distance (inertia prediction via central Rod Registry)
+        smith_lead_s = float(getattr(config, "SMITH_LEAD_S", 0.090))
+        bc_ctrl = float(bar_center)
+        bv_ctrl = float(self.bar_vel)
+        fx_ctrl = float(fish_x)
+        if (
+            smith_lead_s > 0.0
+            and self._saw_motion
+            and (not is_requiem)
+            and bar_left >= 0
+            and bar_right >= bar_left
+            and len(self._cmd_hist) >= 3
+            and (now - self._start_t) >= 0.15
+        ):
+            a_r = 980.0 * res_scale
+            a_l = 980.0 * res_scale
+            t_start = max(self._start_t, now - smith_lead_s)
+            cur_h = False
+            for ct, cs in self._cmd_hist:
+                if ct <= t_start:
+                    cur_h = cs
+                else:
+                    break
+            sim_p = bc_ctrl
+            sim_v = bv_ctrl
+            ct_cur = t_start
+            half_w_pred = run_width / 2.0
+            for ct, cs in self._cmd_hist:
+                if ct <= t_start:
+                    continue
+                if ct >= now:
+                    break
+                seg = ct - ct_cur
+                eff_h = (not cur_h) if inverted else cur_h
+                acc_p = a_r if eff_h else -a_l
+                sim_p += sim_v * seg + 0.5 * acc_p * seg * seg
+                sim_v += acc_p * seg
+                if sim_p < half_w_pred:
+                    sim_p, sim_v = half_w_pred, max(0.0, sim_v)
+                elif sim_p > frame_width - half_w_pred:
+                    sim_p, sim_v = frame_width - half_w_pred, min(0.0, sim_v)
+                ct_cur = ct
+                cur_h = cs
+            seg = now - ct_cur
+            eff_h = (not cur_h) if inverted else cur_h
+            acc_p = a_r if eff_h else -a_l
+            sim_p += sim_v * seg + 0.5 * acc_p * seg * seg
+            sim_v += acc_p * seg
+            if sim_p < half_w_pred:
+                sim_p, sim_v = half_w_pred, max(0.0, sim_v)
+            elif sim_p > frame_width - half_w_pred:
+                sim_p, sim_v = frame_width - half_w_pred, min(0.0, sim_v)
+            bc_ctrl = sim_p
+            bv_ctrl = sim_v
+            if not is_note:
+                fx_ctrl = max(0.0, min(float(frame_width), fx_ctrl + self.fish_vel * (smith_lead_s * 0.5)))
+
+        pos_error = bc_ctrl - fx_ctrl
+        rel_vel = bv_ctrl - self.fish_vel
+
+        # 3. Stopping Distance (inertia prediction via central Rod Registry, scaled to track width)
         stop_mult = get_stopping_multiplier(special_rod)
         if is_note and ("halibut" not in rod_l and "harpoon" not in rod_l):
             stop_mult = min(stop_mult, 1.85)
         stop_scale = getattr(config, 'STOPPING_DISTANCE_SCALE', 0.06)
-        stop_dist = max(abs(rel_vel) * (stop_mult * stop_scale), (rel_vel * rel_vel) / 1400.0)
+        stop_dist = max(abs(rel_vel) * (stop_mult * stop_scale), (rel_vel * rel_vel) / (1400.0 * res_scale))
 
         # 4. Center-Lock PWM + Integral Bias (locks fish near bar center)
         # Lock the fish at the bar center using rapid click pulses around the ~0.463 equilibrium duty.
@@ -492,10 +633,10 @@ class ReelController:
                 self._in_ctr = True
                 self._last_pwm_t = 0.0
             narrow_boost = max(1.0, min(2.4, 80.0 / max(12.0, float(run_width))))
-            ctr_kp = 0.018 * ctr_rs * narrow_boost
-            ctr_kd = 0.0080 * ctr_rs * (1.0 + 0.45 * (narrow_boost - 1.0))
+            ctr_kp = 0.0155 * ctr_rs * narrow_boost
+            ctr_kd = 0.0100 * ctr_rs * (1.0 + 0.45 * (narrow_boost - 1.0))
             if 0.0 < raw_dt < 0.1:
-                self.ctr_bias = max(-0.22, min(0.22, self.ctr_bias - (0.35 * ctr_kp * pos_error * raw_dt)))
+                self.ctr_bias = max(-0.10, min(0.10, self.ctr_bias - (0.16 * ctr_kp * pos_error * raw_dt)))
 
             if is_requiem and getattr(config, "REQUIEM_RHYTHM_TAP", True):
                 # Cooldown-safe asymmetric rhythm taps: keeps every press & release >= req_min_gap
@@ -536,22 +677,51 @@ class ReelController:
             return
         self._in_ctr = False
 
-        # X11 hold-desync recovery (when Sober misses a press during fast transitions):
-        # if hold has been active >= desync_wait (0.75s for Tryhard to avoid breaking high-speed braking)
-        # yet the bar keeps sliding away from the target, release briefly for a clean re-press.
+        # Bidirectional OS input desync recovery (works on both Windows SendInput and X11/Sober):
+        # 1) Dropped press: holding >= desync_wait yet bar keeps accelerating away (not decelerating).
+        # 2) Dropped release (stuck-hold): logically released yet bar keeps speeding right past target.
         if "tryhard" in rod_l:
             desync_wait = 0.75
         elif "duskwire" in rod_l or is_requiem:
             desync_wait = 0.45
         else:
             desync_wait = 0.22
-        stuck_wrong_dir = (
-            (bar_right < frame_width - 5 and pos_error > 20 and self.bar_vel >= 240.0)
+        desync_err = 20.0 * res_scale
+        desync_vel_l = 240.0 * res_scale
+        desync_vel_r = 200.0 * res_scale
+        decel_eps = 15.0 * res_scale
+        not_decelerating_press = (
+            (self.bar_vel >= self._prev_bar_vel - decel_eps)
             if inverted
-            else (bar_left > 4 and pos_error < -20 and self.bar_vel <= -240.0)
+            else (self.bar_vel <= self._prev_bar_vel + decel_eps)
         )
-        if self.is_holding and (now - self._hold_sent_at) >= desync_wait and stuck_wrong_dir:
+        stuck_wrong_dir = (
+            (bar_right < frame_width - 5 and pos_error_raw > desync_err and self.bar_vel >= desync_vel_l)
+            if inverted
+            else (bar_left > 4 and pos_error_raw < -desync_err and self.bar_vel <= -desync_vel_l)
+        )
+        if (
+            self.is_holding
+            and (now - self._hold_sent_at) >= desync_wait
+            and stuck_wrong_dir
+            and not_decelerating_press
+        ):
             _safe_set_hold(False)
+            return
+
+        stuck_release_dir = (
+            (bar_left > 4 and pos_error_raw < -desync_err and self.bar_vel <= -desync_vel_r)
+            if inverted
+            else (bar_right < frame_width - 5 and pos_error_raw > desync_err and self.bar_vel >= desync_vel_r)
+        )
+        if (
+            (not self.is_holding)
+            and stuck_release_dir
+            and (now - self._last_forced_rel_t) >= 0.10
+            and not (is_requiem and self._last_toggle_t > 0.0 and (now - self._last_toggle_t) < req_min_gap)
+        ):
+            self.release(force=True)
+            self._last_forced_rel_t = now
             return
 
         # 5. Pursuit Control Decision (outside the center zone):
@@ -565,22 +735,22 @@ class ReelController:
             if "tryhard" in rod_l:
                 # Tryhard asymmetric braking: leftward drive (hold ~762 px/s^2) is weaker than rightward (release ~907 px/s^2)
                 stop_scale_th = max(0.5, stop_mult / 3.0)
-                brake_den = (1550.0 if rel_vel >= 0 else 1320.0) / stop_scale_th
+                brake_den = ((1550.0 if rel_vel >= 0 else 1320.0) / stop_scale_th) * res_scale
             elif "duskwire" in rod_l:
                 # Duskwire narrow bar: crisp asymmetric braking scaled by stopping distance multiplier
                 stop_scale_dw = max(0.5, stop_mult / 2.8)
-                brake_den = (1580.0 if rel_vel >= 0 else 1360.0) / stop_scale_dw
+                brake_den = ((1580.0 if rel_vel >= 0 else 1360.0) / stop_scale_dw) * res_scale
             elif "halibut" in rod_l or "harpoon" in rod_l:
                 # Wide bar momentum damping so step moves to Dual-Coverage target settle without overshoot
                 stop_scale_hh = max(0.5, stop_mult / 2.6)
-                brake_den = (1180.0 if rel_vel >= 0 else 1040.0) / stop_scale_hh
+                brake_den = ((1180.0 if rel_vel >= 0 else 1040.0) / stop_scale_hh) * res_scale
             elif is_requiem:
                 stop_scale_req = max(0.5, stop_mult / 2.5)
-                brake_den = 1520.0 / stop_scale_req
+                brake_den = (1520.0 / stop_scale_req) * res_scale
             else:
-                brake_den = 1600.0
+                brake_den = 1600.0 * res_scale
             control_out = pos_error + (rel_vel * ctr_look) + ((rel_vel * abs(rel_vel)) / brake_den)
-            if control_out <= 0:
+            if control_out < 0:
                 _actuate_right()
             else:
                 _actuate_left()
@@ -604,10 +774,19 @@ class BellonaController:
         self.side = [0, 0, 0]
         self.acc = [0.0, 0.0, 0.0]
         self.bias = [0.0, 0.0, 0.0]
+        self._bar_hist = [[], [], []]
+        self._fish_hist = [[], [], []]
+        self._last_move_t = [0.0, 0.0, 0.0]
+        self._last_b_move_t = [0.0, 0.0, 0.0]
+        self._vel_f = [-1.0, -1.0, -1.0]
+        self._vel_b = [-1.0, -1.0, -1.0]
+        self._prev_b_vel = [0.0, 0.0, 0.0]
+        self._last_toggle_t = [0.0, 0.0, 0.0]
+        self._last_forced_rel_t = [0.0, 0.0, 0.0]
 
     def reset(self):
         """Reset controller state when a new minigame begins."""
-        self.release()
+        self.release(force=True)
         self.prev_f = [0.0, 0.0, 0.0]
         self.prev_b = [0.0, 0.0, 0.0]
         self.prev_t = [0.0, 0.0, 0.0]
@@ -616,27 +795,38 @@ class BellonaController:
         self.side = [0, 0, 0]
         self.acc = [0.0, 0.0, 0.0]
         self.bias = [0.0, 0.0, 0.0]
+        self._bar_hist = [[], [], []]
+        self._fish_hist = [[], [], []]
+        self._last_move_t = [0.0, 0.0, 0.0]
+        self._last_b_move_t = [0.0, 0.0, 0.0]
+        self._vel_f = [-1.0, -1.0, -1.0]
+        self._vel_b = [-1.0, -1.0, -1.0]
+        self._prev_b_vel = [0.0, 0.0, 0.0]
+        self._last_toggle_t = [0.0, 0.0, 0.0]
+        self._last_forced_rel_t = [0.0, 0.0, 0.0]
 
-    def set_button(self, sd, want):
+    def set_button(self, sd, want, force=False, now=None):
         """
         Set mouse button state for the given side.
         sd = 1 -> Button.left (LButton)
         sd = 2 -> Button.right (RButton)
         """
         btn = Button.left if sd == 1 else Button.right
-        if want and not self.down[sd]:
+        if want and (not self.down[sd] or force):
             self.mouse.press(btn)
             self.down[sd] = True
-        elif not want and self.down[sd]:
+            self._last_toggle_t[sd] = time.perf_counter() if now is None else float(now)
+        elif (not want) and (self.down[sd] or force):
             self.mouse.release(btn)
             self.down[sd] = False
+            self._last_toggle_t[sd] = time.perf_counter() if now is None else float(now)
 
-    def release(self):
+    def release(self, force=False):
         """Release both LButton and RButton."""
-        if self.down[1]:
+        if self.down[1] or force:
             self.mouse.release(Button.left)
             self.down[1] = False
-        if self.down[2]:
+        if self.down[2] or force:
             self.mouse.release(Button.right)
             self.down[2] = False
 
@@ -668,11 +858,52 @@ class BellonaController:
             now = time.perf_counter()
 
         dt = 0.0
+        self._prev_b_vel[sd] = self.b_vel[sd]
+        max_vel = max(1000.0, float(window_width) * 4.0)
+        max_jump = max(16.0 * (rs / 0.75), float(window_width) * 0.025)
         if self.prev_t[sd] > 0:
             dt = now - self.prev_t[sd]
-            if 0.0005 < dt < 0.5:
-                self.vel[sd] = self.vel[sd] * 0.4 + ((fish - self.prev_f[sd]) / dt) * 0.6
-                self.b_vel[sd] = self.b_vel[sd] * 0.4 + ((bar - self.prev_b[sd]) / dt) * 0.6
+            if dt >= 0.5:
+                self.vel[sd] = 0.0
+                self.b_vel[sd] = 0.0
+                self._bar_hist[sd].clear()
+                self._fish_hist[sd].clear()
+                self._bar_hist[sd].append(float(bar))
+                self._fish_hist[sd].append(float(fish))
+                self._vel_b[sd] = float(bar)
+                self._vel_f[sd] = float(fish)
+                self._last_move_t[sd] = now
+                self._last_b_move_t[sd] = now
+            elif 0.0005 < dt < 0.5:
+                fish_m = _median3_sample(self._fish_hist[sd], fish, reset_on_jump=True, max_jump=max_jump)
+                bar_m = _median3_sample(self._bar_hist[sd], bar, reset_on_jump=True, max_jump=max_jump)
+                ref_f = self._vel_f[sd] if self._vel_f[sd] >= 0.0 else float(self.prev_f[sd])
+                ref_b = self._vel_b[sd] if self._vel_b[sd] >= 0.0 else float(self.prev_b[sd])
+                if fish_m != ref_f:
+                    dt_f = max(0.004, min(0.5, now - min(self.prev_t[sd], self._last_move_t[sd] or self.prev_t[sd])))
+                    raw_fv = max(-max_vel, min(max_vel, (fish_m - ref_f) / dt_f))
+                    self.vel[sd] = self.vel[sd] * 0.4 + raw_fv * 0.6
+                    self._vel_f[sd] = fish_m
+                    self._last_move_t[sd] = now
+                elif (now - (self._last_move_t[sd] or self.prev_t[sd])) >= 0.028:
+                    self.vel[sd] *= 0.5
+                if bar_m != ref_b:
+                    dt_b = max(0.004, min(0.5, now - min(self.prev_t[sd], self._last_b_move_t[sd] or self.prev_t[sd])))
+                    raw_bv = max(-max_vel, min(max_vel, (bar_m - ref_b) / dt_b))
+                    self.b_vel[sd] = self.b_vel[sd] * 0.4 + raw_bv * 0.6
+                    self._vel_b[sd] = bar_m
+                    self._last_b_move_t[sd] = now
+                elif (now - (self._last_b_move_t[sd] or self.prev_t[sd])) >= 0.028:
+                    self.b_vel[sd] *= 0.5
+        else:
+            self._bar_hist[sd].clear()
+            self._fish_hist[sd].clear()
+            self._bar_hist[sd].append(float(bar))
+            self._fish_hist[sd].append(float(fish))
+            self._vel_b[sd] = float(bar)
+            self._vel_f[sd] = float(fish)
+            self._last_move_t[sd] = now
+            self._last_b_move_t[sd] = now
 
         self.prev_t[sd] = now
         self.prev_f[sd] = fish
@@ -680,6 +911,27 @@ class BellonaController:
 
         e = bar - fish
         rel = self.b_vel[sd] - self.vel[sd]
+
+        # Symmetric desync recovery per side (avoids stuck hold-right or dropped press)
+        sc_b = max(0.5, window_width / 1920.0)
+        if (
+            (not self.down[sd])
+            and e > 20.0 * sc_b
+            and self.b_vel[sd] >= 220.0 * sc_b
+            and (now - self._last_forced_rel_t[sd]) >= 0.12
+        ):
+            self.set_button(sd, False, force=True, now=now)
+            self._last_forced_rel_t[sd] = now
+            return False
+        if (
+            self.down[sd]
+            and (now - self._last_toggle_t[sd]) >= 0.35
+            and e < -20.0 * sc_b
+            and self.b_vel[sd] <= -220.0 * sc_b
+            and self.b_vel[sd] <= self._prev_b_vel[sd] + 15.0 * sc_b
+        ):
+            self.set_button(sd, False, now=now)
+            return False
 
         zone_e = getattr(config, 'BELLONA_ZONE_E', 36) * rs
         zone_rel = getattr(config, 'BELLONA_ZONE_REL', 120) * rs
@@ -711,7 +963,7 @@ class BellonaController:
         else:
             want = bool((e + (rel * 0.5)) < 0)
 
-        self.set_button(sd, want)
+        self.set_button(sd, want, now=now)
         return want
 
     def update(self, detection_info, window_width=None, now=None):

@@ -675,6 +675,24 @@ class GameVision:
         bar_top_extra = getattr(config, "BAR_TOP_EXTRA", 18)
         config_bar_h = getattr(config, "BAR_HEIGHT", 28)
 
+        def _has_ruinous_track(bf_sub):
+            if bf_sub is None or bf_sub.size == 0:
+                return False
+            sr = bf_sub[:, :, 0].astype(np.int16)
+            sg = bf_sub[:, :, 1].astype(np.int16)
+            sb = bf_sub[:, :, 2].astype(np.int16)
+            # Require neutral/cool dark track so warm brown cave mud [65,51,49] / [74,59,54] never passes
+            dk = (sr < 64) & (sg < 64) & (sb < 72) & ((sr - sb) <= 8)
+            dark_w = np.sum(dk, axis=1)
+            mask_s, _, _ = _ruinous_bar_mask(bf_sub)
+            mask_w = np.sum(mask_s, axis=1)
+            min_dark_px = max(80, int(w * 0.14))
+            wide_bar_px = max(180, int(w * 0.45))
+            min_edge_dark = max(40, int(w * 0.08))
+            good_rows = (dark_w >= min_dark_px) | ((mask_w >= wide_bar_px) & (dark_w >= min_edge_dark))
+            min_dark_rows = max(4, min(8, bf_sub.shape[0] // 4))
+            return int(np.sum(good_rows)) >= min_dark_rows
+
         if h > config_bar_h + bar_top_extra + 10:
             scan_limit = min((h - bar_top_extra), config_bar_h + max(14, int(round(config_bar_h * 0.6))))
             sub_std = frame_rgb[bar_top_extra:bar_top_extra + scan_limit]
@@ -683,8 +701,18 @@ class GameVision:
                 bar_frame = sub_std[b_s:min(sub_std.shape[0], b_e + 1)]
             else:
                 mask_all, _, _ = _ruinous_bar_mask(sub_std)
+                sr_s = sub_std[:, :, 0].astype(np.int16)
+                sg_s = sub_std[:, :, 1].astype(np.int16)
+                sb_s = sub_std[:, :, 2].astype(np.int16)
+                dark_s = np.sum((sr_s < 64) & (sg_s < 64) & (sb_s < 72) & ((sr_s - sb_s) <= 8), axis=1)
                 row_w = np.sum(mask_all, axis=1)
-                row_runs = find_row_runs(row_w >= 4, gap=2)
+                min_dark_px = max(80, int(w * 0.14))
+                wide_bar_px = max(180, int(w * 0.45))
+                min_edge_dark = max(40, int(w * 0.08))
+                row_ok = (row_w >= 4) & (
+                    (dark_s >= min_dark_px) | ((row_w >= wide_bar_px) & (dark_s >= min_edge_dark))
+                )
+                row_runs = find_row_runs(row_ok, gap=2)
                 if row_runs:
                     best_band = max(row_runs, key=lambda r: int(np.sum(row_w[r[0]:r[1] + 1])))
                     b_s, b_e = best_band
@@ -702,9 +730,12 @@ class GameVision:
             bar_frame = frame_rgb
 
         min_bw = getattr(config, "RUINOUS_MIN_BAR_WIDTH", 8)
-        best_run, passive_red = _detect_ruinous_bar(
-            bar_frame, w, last_bar_l=self.last_ruinous_bar_l, last_bar_r=self.last_ruinous_bar_r, min_bar_w=min_bw
-        )
+        if _has_ruinous_track(bar_frame):
+            best_run, passive_red = _detect_ruinous_bar(
+                bar_frame, w, last_bar_l=self.last_ruinous_bar_l, last_bar_r=self.last_ruinous_bar_r, min_bar_w=min_bw
+            )
+        else:
+            best_run, passive_red = None, False
 
         bar_found, bar_left, bar_right, bar_center = False, -1, -1, -1
         if best_run is not None:
@@ -804,9 +835,13 @@ class GameVision:
         is_glorp = "glorp" in rod_l or "blade" in rod_l
         is_halibut = "halibut" in rod_l or "harpoon" in rod_l
         is_wishkeeper = "wishkeeper" in rod_l or "santa" in rod_l
-        min_dark = (max(90, int(w * 0.12)) if is_oni else max(180, int(w * 0.28))) if is_ext_crop else 0
+        is_rainbow = "rainbow" in rod_l or "cluster" in rod_l
+        scene_bright = is_ext_crop and bool(np.percentile(sub_src[::4, ::8], 80) >= 115) if (is_fab or is_oni or is_rainbow) and sub_src.size > 0 else False
+        min_dark = (
+            max(90, int(w * 0.12)) if is_oni
+            else (max(120, int(w * 0.16)) if (is_rainbow and scene_bright) else max(180, int(w * 0.28)))
+        ) if is_ext_crop else 0
         max_bar_frac = 0.88
-        scene_bright = is_ext_crop and bool(np.percentile(sub_src[::4, ::8], 80) >= 115) if (is_fab or is_oni) and sub_src.size > 0 else False
 
         def _track_mask(bf_sub):
             sr = bf_sub[:, :, 0].astype(np.int16)
@@ -827,7 +862,7 @@ class GameVision:
                         (sr < 158) & (sg < 142) & (sb < 158) & (sb >= sr - 12) & ((sr - sg) >= 8) & ((sb - sg) >= 5)
                     )
             elif is_evil:
-                dk = dk | ((sr >= 45) & (sr <= 108) & (sg <= 52) & (sb <= 52) & ((sr - sg) >= 20) & (np.abs(sg - sb) <= 15))
+                dk = dk | ((sr >= 45) & (sr <= 112) & (sg <= 68) & (sb <= 74) & ((sr - sg) >= 18) & (np.abs(sg - sb) <= 15))
             elif is_oni:
                 dk = dk | ((sr < 84) & (sg < 84) & (sb < 88))
                 if scene_bright:
@@ -838,6 +873,12 @@ class GameVision:
                 dk = dk | ((sr <= 88) & (sg <= 94) & (sb <= 56)) | ((sr <= 148) & (sg <= 96) & (sb <= 68) & ((sr - sb) >= 40))
             elif is_glorp:
                 dk = dk | ((sr < 76) & (sg < 76) & (sb < 78))
+            elif is_rainbow:
+                dk = dk | ((sr < 76) & (sg < 76) & (sb < 80))
+                if scene_bright:
+                    mx_r = np.maximum(np.maximum(sr, sg), sb)
+                    mn_r = np.minimum(np.minimum(sr, sg), sb)
+                    dk = dk | ((sr < 92) & (sg < 92) & (sb < 96) & ((mx_r - mn_r) <= 18))
             elif is_halibut:
                 dk = dk | (
                     (sr >= 18) & (sr <= 120) & (sg >= 16) & (sg <= 112) & (sb >= 82) & (sb <= 215)

@@ -200,7 +200,7 @@ def detect_bellona(frame_rgb, bar_offset_y=None, bar_height=None, step=4):
         best_in = float(pref[best_e + 1] - pref[best_s]) / barw if best_s >= 0 else 0.0
         best_sc = best_in - bg
 
-        if best_s >= 0 and minw <= barw <= maxw and best_sc >= 28:
+        if best_s >= 0 and minw <= barw <= maxw and best_sc >= 28 and bg <= 110:
             bel_seen = True
 
         if best_s >= 0 and minw <= barw <= maxw and best_sc >= 120:

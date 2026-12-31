@@ -105,6 +105,26 @@ class TestRuinousVision(unittest.TestCase):
         self.assertTrue(res["fish_found"])
         self.assertAlmostEqual(res["fish_x"], 294, delta=2)
 
+    def test_rejects_orange_bait_text_on_bright_snow_without_track(self):
+        """Warm orange 'Current Bait: Instant Catcher' glyphs on bright snow without dark track must not trigger active."""
+        frame = np.full((58, 762, 3), (185, 190, 210), dtype=np.uint8)
+        for x in range(330, 462, 10):
+            frame[46:55, x:x + 5] = (230, 145, 55)
+            frame[46:55, x + 5:x + 7] = (35, 35, 42)
+        res = self.gv.detect_ruinous(frame)
+        self.assertFalse(res["active"])
+        self.assertFalse(res["bar_found"])
+        self.assertFalse(res["ruinous_active"])
+
+    def test_rejects_warm_brown_cave_mud_without_cool_track(self):
+        """Warm brown cave mud [65,51,49] / [74,59,54] (r-b=+16..+20) must not trigger Ruinous active/bar_found."""
+        frame = np.full((58, 762, 3), (74, 59, 54), dtype=np.uint8)
+        frame[18:46, 634:748] = (65, 51, 49)
+        res = self.gv.detect_ruinous(frame)
+        self.assertFalse(res["active"])
+        self.assertFalse(res["bar_found"])
+        self.assertFalse(res["ruinous_active"])
+
     def test_coasting_and_reset(self):
         """On brief frame drop, Ruinous bar persists for 5 frames and expires on frame 6."""
         f_red = np.zeros((46, 762, 3), dtype=np.uint8)
@@ -268,8 +288,10 @@ class TestRuinousIntegration(unittest.TestCase):
 
         config.update_resolution(1920, 1080)
         orig_pc = ctrl_mod.time.perf_counter
+        orig_lead = getattr(config, "SMITH_LEAD_S", 0.090)
         t_sim = [100.0]
         ctrl_mod.time.perf_counter = lambda: t_sim[0]
+        config.SMITH_LEAD_S = 0.0  # Synchronous 0ms-latency synthetic plant (no in-flight OS/render lag)
         try:
             rc = ReelController(mouse_controller=_DummyMouse())
             rc.reset()
@@ -291,6 +313,7 @@ class TestRuinousIntegration(unittest.TestCase):
             self.assertLess(max(errs), 12.0)
         finally:
             ctrl_mod.time.perf_counter = orig_pc
+            config.SMITH_LEAD_S = orig_lead
 
     def test_taupe_olive_recovery_and_progress_bar_rejection(self):
         """Live taupe [81,76,62] / olive [77,104,78] bars remain tracked and lower white progress bar is rejected."""

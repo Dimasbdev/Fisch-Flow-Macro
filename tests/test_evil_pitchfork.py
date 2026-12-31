@@ -113,6 +113,20 @@ class TestEvilPitchforkProfile(unittest.TestCase):
         self.assertFalse(res["active"])
         self.assertFalse(res["bar_found"])
 
+    def test_translucent_bar_on_bright_snow_does_not_flip_to_empty_track(self):
+        """Dark warm translucent bar [94,48,47] on snow must be detected instead of cool empty track [81,52,55]."""
+        frame = np.full((90, 762, 3), (178, 194, 210), dtype=np.uint8)
+        frame[18:46, :] = (81, 52, 55)       # snow-blended empty crimson track (B > G)
+        frame[18:46, 0:323] = (94, 48, 47)   # real translucent Evil Pitchfork bar (G >= B)
+        frame[18:46, 378:384] = (103, 21, 21)
+        res = self.gv.detect_bar_and_fish(frame, special_rod="Evil Pitchfork")
+        self.assertTrue(res["active"])
+        self.assertTrue(res["bar_found"])
+        self.assertLessEqual(res["bar_left"], 5)
+        self.assertAlmostEqual(res["bar_right"], 322, delta=8)
+        self.assertTrue(res["fish_found"])
+        self.assertAlmostEqual(res["fish_x"], 380, delta=6)
+
     def test_controller_uses_evil_pitchfork_multiplier(self):
         with patch.object(config, "EVIL_PITCHFORK_STOPPING_DISTANCE_MULTIPLIER", 2.4, create=True):
             self.ctrl.update(500, 300, 762, bar_left=350, bar_right=650, special_rod="Evil Pitchfork")

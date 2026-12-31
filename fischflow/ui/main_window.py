@@ -389,8 +389,12 @@ class MainWindow(QMainWindow):
         self.update_banner.setStyleSheet(
             "QFrame#update_banner { background-color:#231f16; border:1px solid #5c4318; border-radius:8px; }"
         )
-        banner_lay = QHBoxLayout(self.update_banner)
-        banner_lay.setContentsMargins(12, 6, 12, 6)
+        banner_outer = QVBoxLayout(self.update_banner)
+        banner_outer.setContentsMargins(12, 6, 12, 6)
+        banner_outer.setSpacing(4)
+
+        banner_lay = QHBoxLayout()
+        banner_lay.setContentsMargins(0, 0, 0, 0)
         banner_lay.setSpacing(8)
 
         self.lbl_update_msg = QLabel("Update available")
@@ -411,6 +415,13 @@ class MainWindow(QMainWindow):
         self.btn_update_dismiss.setObjectName("btn_ghost")
         self.btn_update_dismiss.clicked.connect(self.dismiss_update_banner)
         banner_lay.addWidget(self.btn_update_dismiss)
+        banner_outer.addLayout(banner_lay)
+
+        self.lbl_update_notes = QLabel("")
+        self.lbl_update_notes.setWordWrap(True)
+        self.lbl_update_notes.setStyleSheet("color:#c7b999; font-size:11px; background:transparent;")
+        self.lbl_update_notes.setVisible(False)
+        banner_outer.addWidget(self.lbl_update_notes)
 
         self.update_banner.setVisible(False)
         root.addWidget(self.update_banner)
@@ -1503,6 +1514,16 @@ class MainWindow(QMainWindow):
             else:
                 self.lbl_update_msg.setText(f"New GitHub release: v{latest} (current: v{__version__})")
                 self.btn_update_action.setText("Open Release")
+            notes_raw = str(info.get("notes") or "").strip()
+            notes_preview = self._format_update_notes_preview(notes_raw)
+            if notes_preview:
+                self.lbl_update_notes.setText(notes_preview)
+                self.lbl_update_notes.setVisible(True)
+                self.update_banner.setToolTip(notes_raw[:1500])
+            else:
+                self.lbl_update_notes.clear()
+                self.lbl_update_notes.setVisible(False)
+                self.update_banner.setToolTip("")
             self.btn_update_action.setEnabled(True)
             self.update_banner.setVisible(True)
             self.overlay_manager.set_update_available(latest)
@@ -1510,11 +1531,40 @@ class MainWindow(QMainWindow):
             self.append_log(f"[*] Update available: v{latest} -> {info.get('release_url')}")
         else:
             self._update_info = None
+            self.lbl_update_notes.clear()
+            self.lbl_update_notes.setVisible(False)
+            self.update_banner.setToolTip("")
             self.update_banner.setVisible(False)
             self.overlay_manager.set_update_available(None)
             if self._manual_update_check:
                 self.lbl_settings_status.setText("Up to date")
                 self.append_log(f"[✓] FischFlow v{__version__} is up to date.")
+
+    @staticmethod
+    def _format_update_notes_preview(notes: str, max_lines: int = 3, max_chars: int = 260) -> str:
+        """Return a compact plain-text summary of GitHub release notes for the update banner."""
+        if not notes:
+            return ""
+        lines = []
+        for raw in notes.splitlines():
+            ln = raw.strip()
+            if not ln:
+                continue
+            if ln.startswith("#"):
+                ln = ln.lstrip("#").strip()
+            if not ln:
+                continue
+            lines.append(ln)
+            if len(lines) >= max_lines:
+                break
+        if not lines:
+            return ""
+        preview = "\n".join(lines)
+        if len(preview) > max_chars:
+            preview = preview[: max_chars - 1].rstrip() + "…"
+        elif sum(1 for raw in notes.splitlines() if raw.strip()) > max_lines:
+            preview += "…"
+        return preview
 
     def _notify_system_tray_update(self, latest_version):
         if not self._persist_settings or self._notified_update_version == latest_version:

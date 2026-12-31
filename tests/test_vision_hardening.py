@@ -517,6 +517,117 @@ class TestOverlayNonOverlappingAndConfig(unittest.TestCase):
             gv.close()
             config.update_screen_resolution(orig_w, orig_h, orig_wx, orig_wy)
 
+    def test_all_controllers_jitter_suppression_and_stuck_release_recovery(self):
+        from pynput.mouse import Button
+        from fischflow.core.controller import BellonaController
+
+        class _RecMouse:
+            def __init__(self):
+                self.events = []
+            def press(self, btn):
+                self.events.append(("press", btn))
+            def release(self, btn):
+                self.events.append(("release", btn))
+
+        # 1. ReelController: 3-sample median ignores single-frame ±4px jitter spike in bar_vel
+        from unittest.mock import patch
+        rm = _RecMouse()
+        rc = ReelController(mouse_controller=rm)
+        t0 = 100.0
+        with patch("fischflow.core.controller.time.perf_counter", side_effect=lambda: t_box[0]):
+            t_box = [t0]
+            rc.reset()
+            rc.update(300, 300, 762, bar_left=220, bar_right=380)
+            t_box[0] = t0 + 0.01
+            rc.update(300, 300, 762, bar_left=220, bar_right=380)
+            t_box[0] = t0 + 0.02
+            rc.update(304, 300, 762, bar_left=224, bar_right=384)
+            t_box[0] = t0 + 0.03
+            rc.update(300, 300, 762, bar_left=220, bar_right=380)
+            self.assertEqual(rc.bar_vel, 0.0)
+
+            # 2. ReelController: stuck-release recovery forces release when bar speeds right while not holding
+            rc.reset()
+            rm.events.clear()
+            rc.is_holding = False
+            rc.prev_bar_x = 400
+            rc.prev_fish_x = 300
+            rc._last_raw_bar_x = 400
+            rc._last_raw_fish_x = 300
+            rc._vel_bar_x = 400.0
+            rc._vel_fish_x = 300.0
+            rc._bar_hist = [400.0, 400.0, 400.0]
+            rc._fish_hist = [300.0, 300.0, 300.0]
+            rc.bar_vel = 260.0
+            rc.prev_time = t_box[0] - 0.01
+            rc.last_bar_move_t = rc.prev_time
+            rc.last_fish_move_t = rc.prev_time
+            rc._last_forced_rel_t = 0.0
+            rc.update(400, 300, 762, bar_left=320, bar_right=480)
+            self.assertIn(("release", Button.left), rm.events)
+
+            # 3. ReelController: deceleration guard prevents dropping hold when bar is actively slowing down
+            rc.reset()
+            rm.events.clear()
+            rc.is_holding = True
+            rc._hold_sent_at = t_box[0] - 0.30
+            rc.prev_bar_x = 260
+            rc.prev_fish_x = 320
+            rc._last_raw_bar_x = 260
+            rc._last_raw_fish_x = 320
+            rc._vel_bar_x = 260.0
+            rc._vel_fish_x = 320.0
+            rc._bar_hist = [260.0, 260.0, 260.0]
+            rc._fish_hist = [320.0, 320.0, 320.0]
+            rc.bar_vel = -360.0
+            rc.prev_time = t_box[0] - 0.016
+            rc.last_bar_move_t = rc.prev_time
+            rc.last_fish_move_t = rc.prev_time
+            t_box[0] += 0.016
+            # Moving left more slowly (-360 -> ~-250 px/s) means braking is working; must stay holding
+            rc.update(257, 320, 762, bar_left=177, bar_right=337)
+            self.assertTrue(rc.is_holding)
+            self.assertNotIn(("release", Button.left), rm.events)
+
+            # 4. ReelController: tie-breaker control_out == 0 defaults to release (not hold-right)
+            rc.reset()
+            rc.is_holding = False
+            rc._saw_motion = True
+            rc.prev_bar_x = 380
+            rc.prev_fish_x = 380
+            rc.bar_vel = 200.0
+            rc.fish_vel = 200.0
+            rc.prev_time = t_box[0] - 0.01
+            # Force outside center zone by setting high bar/fish velocities while rel_vel == 0 & pos_error == 0
+            rc.update(380, 380, 762, bar_left=-1, bar_right=-1)
+            self.assertFalse(rc.is_holding)
+
+
+        # 6. BellonaController: force-release on reset & stuck-release recovery per side + velocity clamp
+        bm = _RecMouse()
+        bc = BellonaController(mouse_controller=bm)
+        bc.down = [False, False, False]
+        bc.reset()
+        self.assertIn(("release", Button.left), bm.events)
+        self.assertIn(("release", Button.right), bm.events)
+
+        bm.events.clear()
+        bc.prev_t[1] = 99.99
+        bc.prev_f[1] = 300.0
+        bc.prev_b[1] = 400.0
+        bc._vel_f[1] = 300.0
+        bc._vel_b[1] = 400.0
+        bc._bar_hist[1] = [400.0, 400.0, 400.0]
+        bc._fish_hist[1] = [300.0, 300.0, 300.0]
+        bc.b_vel[1] = 320.0
+        bc.drive_side(1, ok=True, bar_a=320, bar_b=480, fish=300, window_width=1920, now=100.0)
+        self.assertIn(("release", Button.left), bm.events)
+
+        bc.reset()
+        bc.drive_side(2, ok=True, bar_a=1100, bar_b=1300, fish=1200, window_width=1920, now=10.0)
+        bc.drive_side(2, ok=True, bar_a=1400, bar_b=1600, fish=1200, window_width=1920, now=10.001)
+        self.assertLessEqual(abs(bc.b_vel[2]), 1920 * 4.0)
+
 
 if __name__ == "__main__":
     unittest.main()

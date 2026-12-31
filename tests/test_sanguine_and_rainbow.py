@@ -207,6 +207,25 @@ class TestRainbowClusterProfile(unittest.TestCase):
         self.assertFalse(r_done["active"], "Post-catch tooltip must not keep active=True")
         self.assertFalse(r_done["bar_found"], "Post-catch tooltip must not trigger false bar")
 
+    def test_detects_wide_rainbow_bar_over_bright_snow_with_lifted_track(self):
+        """Wide Rainbow Cluster bar (~416px) on bright snow with semi-transparent lifted dark track (64,64,62) stays locked."""
+        self.gv.reset()
+        f = np.full((90, 762, 3), (186, 192, 198), dtype=np.uint8)
+        f[36:67, :] = (64, 64, 62)  # snow-lifted dark track (~346px visible outside wide bar)
+        palette = np.array([
+            [237, 160, 140], [212, 213, 153], [184, 230, 208],
+            [160, 205, 242], [151, 141, 209],
+        ], dtype=np.uint8)
+        for col in range(173, 589):
+            t = (col - 173) / 415.0
+            f[36:67, col] = palette[min(len(palette) - 1, int(t * len(palette)))]
+        f[32:70, 380:384] = (232, 236, 228)
+        res = self.gv.detect_bar_and_fish(f, special_rod="Rainbow Cluster")
+        self.assertTrue(res["active"])
+        self.assertTrue(res["bar_found"])
+        self.assertAlmostEqual(res["bar_left"], 173, delta=4)
+        self.assertAlmostEqual(res["bar_right"], 588, delta=4)
+
 
 class TestSanguineAndRainbowIntegration(unittest.TestCase):
     def test_controller_uses_custom_stopping_multipliers(self):
