@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fischflow"
-version = "1.2.2"
+version = "1.2.3"
 description = "Cross-platform open-source computer-vision fishing automation for Roblox Fisch (Linux-first & Windows)"
 readme = "README.md"
 license = {file = "LICENSE"}
