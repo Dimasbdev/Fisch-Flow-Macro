@@ -584,7 +584,7 @@ UNSTICK_AFTER = 2
 
 # Safety & Usability Handlers
 AUTO_EQUIP_ON_START = False      # Require user to hold/equip their rod first instead of blindly pressing Slot 1
-REQUIRE_EQUIPPED_ROD = True      # Warn/block start if hotbar is visible with no slot equipped
+REQUIRE_EQUIPPED_ROD = False     # Optional startup check for a hotbar selection
 FOCUS_GUARD_ENABLED = True       # Auto-pause & release inputs if Roblox loses window focus
 MAX_CONSECUTIVE_FAILS = 6        # Safety fail threshold (unstick / disconnect / no-water guard)
 SAFETY_AUTO_RETRY = True         # Cool down and auto-retry before permanent Safety Pause (for long AFK)
@@ -593,7 +593,7 @@ SAFETY_MAX_RETRIES = 3           # Consecutive cooldown-retry cycles without a c
 ALWAYS_ON_TOP = True
 AUTO_CHECK_UPDATES = True        # Non-blocking GitHub Releases check on startup
 
-# Hotbar Slots (used only during unstick recovery when configured)
+# Set a distinct bag key to opt into swapping when the configured rod slot is highlighted.
 ROD_SLOT_KEY = "1"
 BAG_SLOT_KEY = ""
 SLOT_SWAP_DELAY_1 = 0.20

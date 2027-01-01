@@ -129,6 +129,23 @@ class TestPersistentSettings(unittest.TestCase):
     def tearDown(self):
         settings_manager.apply_settings_dict(self._orig)
 
+    def test_legacy_forced_check_is_ignored_and_new_choice_round_trips(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "settings.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"require_equipped_rod": true, "cast_hold_duration": 2.5}')
+            settings_manager.reset_to_defaults(persist=False)
+            settings_manager.load_settings(path)
+            self.assertFalse(config.REQUIRE_EQUIPPED_ROD)
+            self.assertEqual(config.CAST_HOLD_DURATION, 2.5)
+            config.REQUIRE_EQUIPPED_ROD = True
+            self.assertTrue(settings_manager.save_settings(path))
+            settings_manager.reset_to_defaults(persist=False)
+            self.assertFalse(config.REQUIRE_EQUIPPED_ROD)
+            settings_manager.load_settings(path)
+            self.assertTrue(config.REQUIRE_EQUIPPED_ROD)
+            self.assertEqual(config.CAST_HOLD_DURATION, 2.5)
+
     def test_save_load_and_clamp_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = os.path.join(tmpdir, "settings.json")
@@ -196,6 +213,7 @@ class TestRodEquippedPreflightAndSafetyHandlers(unittest.TestCase):
         self.assertTrue(hb_empty["hotbar_visible"])
         self.assertFalse(hb_empty["any_equipped"])
         self.assertIsNone(hb_empty["equipped_slot"])
+        self.assertGreaterEqual(hb_empty["dark_ratio"], 0.45)
 
         # 2. Slot 3 equipped (white top border on slot 3)
         f_slot3 = f_empty_hb.copy()
@@ -316,6 +334,7 @@ class TestRodEquippedPreflightAndSafetyHandlers(unittest.TestCase):
             hb_dpi = gv.detect_hotbar_state(f_dpi)
             self.assertTrue(hb_dpi["any_equipped"], f"DPI {sc}x slot {slot_idx} missed at {ww}x{wh}")
             self.assertEqual(hb_dpi["equipped_slot"], slot_idx, f"DPI {sc}x wrong slot at {ww}x{wh}")
+            self.assertGreater(hb_dpi["border_score"], 0)
             self.assertTrue(gv.is_hotbar_slot_equipped(slot_idx, f_dpi))
 
         # 10. Per-window / per-monitor DPI routing passes hwnd & monitor point when inspecting display env
@@ -328,6 +347,29 @@ class TestRodEquippedPreflightAndSafetyHandlers(unittest.TestCase):
             self.assertEqual(env["scale_pct"], 125)
             self.assertFalse(env["scale_ok"])
 
+    def test_default_start_skips_hotbar_and_never_presses_a_slot(self):
+        cli = FischFlowCLI()
+        self.addCleanup(cli.vision.close)
+        self.assertFalse(config.REQUIRE_EQUIPPED_ROD)
+        with patch.object(cli.vision, "detect_hotbar_state") as detect, patch.object(
+            cli.engine, "check_display_environment", return_value={"summary": "ok", "roblox_found": False}
+        ), patch.object(cli.kb_ctrl, "press") as press, patch.object(cli.mouse_ctrl, "release"):
+            cli.start_macro()
+            self.assertTrue(cli.running)
+            detect.assert_not_called()
+            press.assert_not_called()
+
+    def test_optional_check_logs_capture_failure_and_allows_start(self):
+        config.REQUIRE_EQUIPPED_ROD = True
+        cli = FischFlowCLI()
+        self.addCleanup(cli.vision.close)
+        with patch.object(cli.vision, "detect_hotbar_state", side_effect=RuntimeError("capture failed")), patch.object(
+            cli.engine, "_on_log"
+        ) as log:
+            self.assertTrue(cli.engine.verify_rod_equipped_preflight())
+            self.assertIn("capture failed", log.call_args.args[0])
+
+    @patch.object(config, "REQUIRE_EQUIPPED_ROD", True)
     def test_start_macro_blocks_when_hotbar_has_no_equipped_rod_and_never_blind_presses_slot1(self):
         cli = FischFlowCLI()
         pressed = []
@@ -412,6 +454,7 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             hud.close()
 
     def test_main_window_new_controls_and_settings_buttons(self):
+        self.addCleanup(settings_manager.apply_settings_dict, settings_manager.snapshot_config())
         win = MainWindow(persist_settings=False)
         try:
             self.assertTrue(hasattr(win, "btn_resync"))
@@ -425,7 +468,10 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             win.chk_safety_auto_retry.setChecked(False)
             self.assertFalse(config.SAFETY_AUTO_RETRY)
             self.assertFalse(win.spin_safety_cooldown.isEnabled())
-            self.assertFalse(hasattr(win, "chk_require_rod"))
+            self.assertFalse(win.chk_require_rod.isChecked())
+            self.assertFalse(config.REQUIRE_EQUIPPED_ROD)
+            win.chk_require_rod.setChecked(True)
+            win.update_config_settings()
             self.assertTrue(config.REQUIRE_EQUIPPED_ROD)
             self.assertTrue(hasattr(win, "lbl_display_pill"))
             # Button label tracks status (START <-> PAUSE), stats color only when > 0, and rod slot keeps height fixed
@@ -478,6 +524,7 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             win.spin_restart.setValue(2.0)
             win.spin_max_fails.setValue(12)
             win.chk_no_shake.setChecked(True)
+            win.chk_require_rod.setChecked(True)
             win.chk_focus_guard.setChecked(False)
             win.txt_try_bar_col.setText("0x112233")
             win.chk_safety_auto_retry.setChecked(False)
@@ -504,7 +551,8 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             self.assertTrue(win.chk_safety_auto_retry.isChecked())
             self.assertAlmostEqual(win.spin_safety_cooldown.value(), 25.0)
             self.assertEqual(win.spin_safety_retries.value(), 3)
-            self.assertTrue(config.REQUIRE_EQUIPPED_ROD)
+            self.assertFalse(config.REQUIRE_EQUIPPED_ROD)
+            self.assertFalse(win.chk_require_rod.isChecked())
             self.assertEqual(win.txt_try_bar_col.text(), "")
             self.assertEqual(win.combo_fairy_key.currentText(), "Shift")
             self.assertEqual(win.spin_fairy_key_ms.value(), 40)
@@ -514,7 +562,8 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             win.close()
             settings_manager.apply_settings_dict(orig)
 
-    def test_start_macro_focus_grace_from_gui_and_slot_remembered_for_unstick(self):
+    @patch.object(config, "REQUIRE_EQUIPPED_ROD", True)
+    def test_start_macro_focus_grace_and_missed_highlight_during_recovery(self):
         orig = settings_manager.snapshot_config()
         cli = FischFlowCLI()
         try:
@@ -537,12 +586,11 @@ class TestMinimalistHudAndGui(unittest.TestCase):
 
             self.assertTrue(cli.running)
             self.assertGreater(cli.engine._waiting_for_focus_until, 0.0)
-            self.assertEqual(cli.engine._last_equipped_slot, "3")
-
-            # Unstick recovery must keep user's equipped slot 3 intact without toggling slot 1 or 3->3
-            cli.force_unstick_recovery()
+            # A later missed highlight must never toggle the slot seen at startup.
+            cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
+            with patch("fischflow.app.engine.is_roblox_focused", return_value=True):
+                cli.force_unstick_recovery()
             self.assertEqual(pressed, [])
-            self.assertNotIn(("press", "1"), pressed)
         finally:
             cli.stop()
             cli.vision.close()
@@ -565,7 +613,25 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             config.WINDOW_X, config.WINDOW_Y = orig_wx, orig_wy
             hud.close()
 
-    def test_unstick_skips_slot_toggle_when_slot_unknown_and_auto_equip_disabled(self):
+    @patch.object(config, "BAG_SLOT_KEY", "9")
+    @patch.object(config, "ROD_SLOT_KEY", "3")
+    def test_unstick_stops_before_rod_key_if_paused_during_bag_swap(self):
+        cli = FischFlowCLI()
+        self.addCleanup(cli.vision.close)
+        cli.running = True
+        cli.vision.is_pause_menu_open = lambda: False
+        cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": True, "equipped_slot": 3}
+        with (
+            patch.object(cli.kb_ctrl, "press") as press,
+            patch.object(cli.kb_ctrl, "release"),
+            patch.object(cli.mouse_ctrl, "release"),
+            patch.object(cli.engine, "_sleep_interruptible", side_effect=lambda *a, **kw: cli.engine.pause_macro()),
+        ):
+            cli.force_unstick_recovery()
+            press.assert_called_once_with("9")
+            self.assertFalse(cli.running)
+
+    def test_unstick_only_swaps_when_configured_rod_is_selected(self):
         orig = settings_manager.snapshot_config()
         orig_auto = config.AUTO_EQUIP_ON_START
         orig_bag = config.BAG_SLOT_KEY
@@ -583,7 +649,6 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             cli.vision.is_hotbar_slot_equipped = lambda *a, **kw: False
             cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}
             cli.cast_fail_count = 2
-            cli.engine._last_equipped_slot = None
             cli.engine._bobber_out = False
 
             config.AUTO_EQUIP_ON_START = False
@@ -601,7 +666,7 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             self.assertEqual(len(clicked), 1)
             self.assertFalse(cli.engine._bobber_out)
 
-            # When hotbar shows NO rod equipped and AUTO_EQUIP_ON_START is enabled, press ROD_SLOT_KEY once (not twice!)
+            # Startup auto-equip must never trigger during recovery.
             clicked.clear()
             pressed.clear()
             config.AUTO_EQUIP_ON_START = True
@@ -609,24 +674,19 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
             cli.cast_fail_count = 2
             cli.force_unstick_recovery()
-            self.assertEqual(pressed, [("press", "1"), ("release", "1")])
+            self.assertEqual(pressed, [])
             self.assertEqual(clicked, [])
             self.assertEqual(cli.cast_fail_count, 0)
 
-            # When detected_slot="3" is currently UNEQUIPPED, press "3" only once to re-equip (not twice!)
-            pressed.clear()
+            # A configured bag swap needs a fresh match for the configured rod.
             config.AUTO_EQUIP_ON_START = False
-            config.BAG_SLOT_KEY = ""
-            cli.engine._last_equipped_slot = "3"
-            cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
-            cli.force_unstick_recovery()
-            self.assertEqual(pressed, [("press", "3"), ("release", "3")])
-            self.assertEqual(clicked, [])
-
-            # When BAG_SLOT_KEY="9" swaps away from slot "3", press "9" once then "3" once (not "3" twice!)
-            pressed.clear()
             config.BAG_SLOT_KEY = "9"
+            cli.force_unstick_recovery()
+            self.assertEqual(pressed, [])
             cli.vision.detect_hotbar_state = lambda: {"hotbar_visible": True, "any_equipped": True, "equipped_slot": 3}
+            cli.force_unstick_recovery()
+            self.assertEqual(pressed, [])
+            config.ROD_SLOT_KEY = "3"
             cli.force_unstick_recovery()
             self.assertEqual(
                 pressed,
@@ -634,10 +694,6 @@ class TestMinimalistHudAndGui(unittest.TestCase):
             )
             self.assertEqual(clicked, [])
 
-            # Disabling REQUIRE_EQUIPPED_ROD clears stale _last_equipped_slot on preflight
-            config.REQUIRE_EQUIPPED_ROD = False
-            self.assertTrue(cli.engine.verify_rod_equipped_preflight())
-            self.assertIsNone(cli.engine._last_equipped_slot)
         finally:
             config.AUTO_EQUIP_ON_START = orig_auto
             config.BAG_SLOT_KEY = orig_bag
@@ -1328,9 +1384,9 @@ class TestAutoUpdater(unittest.TestCase):
             cli.vision.close()
             settings_manager.apply_settings_dict(orig)
 
-    def test_hotbar_snow_immunity_and_same_slot_unstick_prevents_cast_phase_inversion(self):
+    @patch.object(config, "BAG_SLOT_KEY", "")
+    def test_hotbar_snow_and_no_slot_toggles_on_unstick_or_shake_timeout(self):
         import threading
-        import time
 
         orig = settings_manager.snapshot_config()
         cli = FischFlowCLI()
@@ -1345,9 +1401,7 @@ class TestAutoUpdater(unittest.TestCase):
             self.assertFalse(hb_snow["any_equipped"])
             self.assertIsNone(hb_snow["equipped_slot"])
 
-            # When BAG_SLOT_KEY is empty and slot 1 is equipped, force_unstick_recovery resets via
-            # slot-1 unequip/re-equip instead of leaving stale/phase-inverted bobber active.
-            config.BAG_SLOT_KEY = ""
+            # Even a positive detection must not trigger a same-slot reset.
             config.CAST_HOLD_DURATION = 0.01
             config.BOBBER_WAIT_DELAY = 0.01
             config.RESTART_DELAY = 0.01
@@ -1364,14 +1418,10 @@ class TestAutoUpdater(unittest.TestCase):
             cli.engine._bobber_out = False
             cli.cast_fail_count = 2
             cli.force_unstick_recovery()
-            self.assertEqual(
-                [ev for ev in pressed if ev[1] == "1"],
-                [("press", "1"), ("release", "1"), ("press", "1"), ("release", "1")],
-            )
+            self.assertEqual(pressed, [])
             self.assertEqual(clicked, [])
 
-            # On Shake timeout in run_loop with visible equipped slot 1, engine resets via slot toggle
-            # (never clicking Button.left blindly and throwing an accidental 0% cast!).
+            # Shake timeout recalls only the tracked bobber.
             pressed.clear()
             clicked.clear()
             shake_calls = {"n": 0}
@@ -1390,14 +1440,10 @@ class TestAutoUpdater(unittest.TestCase):
             cli.stop_requested = False
             t = threading.Thread(target=cli.main_loop, daemon=True)
             t.start()
-            deadline = time.time() + 3.0
-            while time.time() < deadline and t.is_alive():
-                time.sleep(0.02)
-            self.assertEqual(clicked, [])
-            self.assertEqual(
-                [ev for ev in pressed if ev[1] == "1"],
-                [("press", "1"), ("release", "1"), ("press", "1"), ("release", "1")],
-            )
+            t.join(timeout=3.0)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(len(clicked), 1)
+            self.assertFalse(any(action == "press" for action, _ in pressed), pressed)
         finally:
             cli.stop()
             cli.vision.close()

@@ -47,7 +47,6 @@ class FishingEngine:
         self._last_emitted_active = None
         self._last_focus_check = 0.0
         self._waiting_for_focus_until = 0.0
-        self._last_equipped_slot = None
         self.wishkeeper_ctrl = WishkeeperGiftController()
         self._last_minigame_end_t = 0.0
         self._last_minigame_ok = True
@@ -190,31 +189,27 @@ class FishingEngine:
             time.sleep(0.45)
         self.host.rod_equipped_once = True
 
-    def verify_rod_equipped_preflight(self):
-        """
-        Check hotbar state before starting. If the Roblox hotbar is clearly visible
-        and NO slot is selected, warn and block start so the user equips their rod first.
-        """
-        self._last_equipped_slot = None
-        if not getattr(config, "REQUIRE_EQUIPPED_ROD", True):
-            return True
-        detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
-        if not callable(detect_fn):
-            return True
+    def _read_hotbar(self, reason):
         try:
-            hb = detect_fn()
-        except Exception:
+            state = self.host.vision.detect_hotbar_state()
+        except Exception as exc:
+            self._on_log(f"[!] {reason} hotbar check failed ({exc}).")
+            return {}
+        self._on_log(f"[*] {reason} hotbar estimate: {state}")
+        return state if isinstance(state, dict) else {}
+
+    def verify_rod_equipped_preflight(self):
+        """Only block on an explicit empty reading when the user opts in."""
+        if not getattr(config, "REQUIRE_EQUIPPED_ROD", False):
+            self._on_log("[*] Rod verification off. Start with your rod in hand.")
             return True
-        if isinstance(hb, dict) and hb.get("hotbar_visible") and not hb.get("any_equipped"):
-            self._on_log("[!] Equip/hold your fishing rod first before starting FischFlow!")
+
+        hb = self._read_hotbar("Startup")
+        if hb.get("hotbar_visible") and hb.get("any_equipped") is False and not hb.get("equipped_slot"):
+            self._on_log("[!] No slot highlight detected. Equip your rod or turn off Verify rod on start.")
             self._on_status("PAUSED", "#f59e0b")
             self._on_state("Equip Rod First")
             return False
-        if isinstance(hb, dict) and hb.get("any_equipped") and hb.get("equipped_slot"):
-            self._last_equipped_slot = str(hb["equipped_slot"])
-            self._on_log(f"[*] Rod equipped in hotbar slot {hb['equipped_slot']}.")
-        else:
-            self._on_log("[*] Ensure your fishing rod is held in hand before casting.")
         return True
 
     def start_macro(self):
@@ -367,46 +362,18 @@ class FishingEngine:
             return 0.02
         return 0.95
 
-    def _reset_rod_via_slot(self, slot_key: str) -> bool:
-        """Unequip then re-equip `slot_key` so orphaned bobbers/phase desyncs clear idempotently."""
-        key_str = str(slot_key or "").strip()
-        if not key_str:
-            return False
-        fast_test = float(getattr(config, "CAST_HOLD_DURATION", 1.0)) < 0.05
-        req_run = bool(self.host.running)
-        d1 = 0.01 if fast_test else max(0.40, float(getattr(config, "SLOT_SWAP_DELAY_1", 0.20)))
-        d2 = 0.01 if fast_test else max(0.80, float(getattr(config, "SLOT_SWAP_DELAY_2", 0.35)))
-
-        self.host.kb_ctrl.press(key_str)
-        time.sleep(0.05)
-        self.host.kb_ctrl.release(key_str)
-        self._sleep_interruptible(d1, require_running=req_run)
-        if self.host.stop_requested or (req_run and not self.host.running):
-            self._bobber_out = False
-            return False
-
-        self.host.kb_ctrl.press(key_str)
-        time.sleep(0.05)
-        self.host.kb_ctrl.release(key_str)
-        self._sleep_interruptible(d2, require_running=req_run)
-
-        # Verify hotbar did not leave slot unequipped if equip key dropped or animated slowly
-        detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
-        if callable(detect_fn) and not fast_test and not self.host.stop_requested and (not req_run or self.host.running):
-            try:
-                hb_chk = detect_fn()
-                if isinstance(hb_chk, dict) and hb_chk.get("hotbar_visible") and not hb_chk.get("any_equipped"):
-                    self.host.kb_ctrl.press(key_str)
-                    time.sleep(0.05)
-                    self.host.kb_ctrl.release(key_str)
-                    self._sleep_interruptible(d2, require_running=req_run)
-            except Exception:
-                pass
-
+    def _recover_cast(self):
+        # A blind click with no bobber out starts a new cast and inverts the next cycle.
+        self._on_log(f"[*] Recovery: bobber_out={self._bobber_out}, leaving hotbar unchanged.")
+        if not self._bobber_out or self.host.stop_requested or self._check_focus_guard(force=True):
+            return
+        ensure_safe_cast_cursor(self.host.mouse_ctrl)
+        self.host.mouse_ctrl.click(mouse.Button.left)
         self._bobber_out = False
-        return True
+        self._sleep_interruptible(self._safe_retract_delay(), require_running=True)
 
     def force_unstick_recovery(self):
+        generation = self._run_generation
         self._on_state("Unsticking")
         fails = self._get_fail_count()
         self._on_log(f"[!] Unstick Recovery ({fails}x consecutive failures)...")
@@ -414,74 +381,46 @@ class FishingEngine:
         self.host.mouse_ctrl.release(mouse.Button.right)
         time.sleep(0.12)
 
+        if self.host.stop_requested or self._run_generation != generation or self._check_focus_guard(force=True):
+            return
         if self.host.vision.is_pause_menu_open():
             self.host.kb_ctrl.press(Key.esc)
             time.sleep(0.04)
             self.host.kb_ctrl.release(Key.esc)
             time.sleep(0.15)
 
-        detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
-        hb = None
-        if callable(detect_fn):
-            try:
-                hb = detect_fn()
-            except Exception:
-                hb = None
-
-        live_slot = ""
-        hotbar_visible = isinstance(hb, dict) and bool(hb.get("hotbar_visible"))
-        any_equipped = isinstance(hb, dict) and bool(hb.get("any_equipped"))
-        if any_equipped and hb.get("equipped_slot"):
-            live_slot = str(hb["equipped_slot"]).strip()
-            self._last_equipped_slot = live_slot
-
-        detected_slot = live_slot or (str(self._last_equipped_slot).strip() if self._last_equipped_slot else "")
-        if detected_slot:
-            slot_key = detected_slot
-        elif getattr(config, "AUTO_EQUIP_ON_START", False):
-            slot_key = str(getattr(config, "ROD_SLOT_KEY", "1")).strip()
-        else:
-            slot_key = ""
-
-        did_equip_action = False
+        # Never infer a key from a highlight or its absence. A slot key toggles
+        # the held item, so a false negative could put away an equipped rod.
         bag_key = str(getattr(config, "BAG_SLOT_KEY", "") or "").strip()
+        rod_key = str(getattr(config, "ROD_SLOT_KEY", "") or "").strip()
+        swap = False
+        if bag_key and rod_key and bag_key != rod_key:
+            hb = self._read_hotbar("Bag swap")
+            swap = (
+                hb.get("hotbar_visible") is True
+                and hb.get("any_equipped") is True
+                and str(hb.get("equipped_slot")) == rod_key
+            )
 
-        if hotbar_visible and not any_equipped:
-            # Rod actually became unequipped: re-equip it once if we know its slot.
-            if slot_key:
-                equip_wait = 0.01 if float(getattr(config, "CAST_HOLD_DURATION", 1.0)) < 0.05 else max(0.75, float(config.SLOT_SWAP_DELAY_2))
-                self.host.kb_ctrl.press(slot_key)
-                time.sleep(0.05)
-                self.host.kb_ctrl.release(slot_key)
-                time.sleep(equip_wait)
-                did_equip_action = True
-                self._bobber_out = False
-            else:
-                self._on_log("[!] Hotbar shows no item equipped — equip your rod before casting.")
-        elif slot_key and bag_key and bag_key != slot_key:
-            # Explicit bag swap configured by user: swap to bag then back to rod once.
+        if self.host.stop_requested or self._run_generation != generation:
+            return
+        if swap:
+            if self._check_focus_guard(force=True):
+                return
+            self._on_log(f"[*] Configured bag swap: {bag_key} -> {rod_key}.")
             self.host.kb_ctrl.press(bag_key)
             time.sleep(0.05)
             self.host.kb_ctrl.release(bag_key)
-            time.sleep(config.SLOT_SWAP_DELAY_1)
-            self.host.kb_ctrl.press(slot_key)
+            self._bobber_out = False
+            self._sleep_interruptible(config.SLOT_SWAP_DELAY_1)
+            if self.host.stop_requested or self._run_generation != generation or self._check_focus_guard(force=True):
+                return
+            self.host.kb_ctrl.press(rod_key)
             time.sleep(0.05)
-            self.host.kb_ctrl.release(slot_key)
-            time.sleep(max(0.75, float(config.SLOT_SWAP_DELAY_2)) if float(getattr(config, "CAST_HOLD_DURATION", 1.0)) >= 0.05 else config.SLOT_SWAP_DELAY_2)
-            did_equip_action = True
-            self._bobber_out = False
-        elif hotbar_visible and any_equipped and slot_key and fails >= max(1, int(getattr(config, "UNSTICK_AFTER", 2))):
-            # Without a separate bag slot, unequip+re-equip the rod slot idempotently to clear
-            # any phase-inverted bobber or stuck rod state on all rods.
-            did_equip_action = self._reset_rod_via_slot(slot_key)
-
-        # Never left-click blindly after re-equipping or when idle: a stray click drops a 0% cast
-        # and flips the next cast_rod() into reeling instead of casting. Only recall if _bobber_out.
-        ensure_safe_cast_cursor(self.host.mouse_ctrl)
-        if self._bobber_out and not did_equip_action:
-            self.host.mouse_ctrl.click(mouse.Button.left)
-            self._bobber_out = False
-            self._sleep_interruptible(self._safe_retract_delay(), require_running=True)
+            self.host.kb_ctrl.release(rod_key)
+            self._sleep_interruptible(max(0.75, float(config.SLOT_SWAP_DELAY_2)), require_running=True)
+        else:
+            self._recover_cast()
 
         self._set_fail_count(0)
 
@@ -905,21 +844,7 @@ class FishingEngine:
                     if not self.host.running or self.host.stop_requested or self._run_generation != cycle_gen:
                         self._recall_bobber_on_pause()
                         continue
-                    reset_done = False
-                    detect_fn = getattr(self.host.vision, "detect_hotbar_state", None)
-                    if callable(detect_fn):
-                        try:
-                            hb = detect_fn()
-                            if isinstance(hb, dict) and hb.get("hotbar_visible") and hb.get("any_equipped") and hb.get("equipped_slot"):
-                                self._last_equipped_slot = str(hb["equipped_slot"])
-                                reset_done = self._reset_rod_via_slot(self._last_equipped_slot)
-                        except Exception:
-                            reset_done = False
-                    if (not reset_done) and self._bobber_out:
-                        ensure_safe_cast_cursor(self.host.mouse_ctrl)
-                        self.host.mouse_ctrl.click(mouse.Button.left)
-                        self._bobber_out = False
-                        self._sleep_interruptible(self._safe_retract_delay(), require_running=True)
+                    self._recover_cast()
                     continue
 
                 self._bobber_out = False
