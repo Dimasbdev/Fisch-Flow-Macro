@@ -64,7 +64,7 @@ Quick start with `FischFlow.exe`:
   - Filters by target mutations (with typo/non-appraisable warnings), `Alpha`, `Shiny`, `Sparkling`, `Big`/`Giant`, minimum weight (`kg`), `ANY` vs `ALL` match mode, max rolls, and max budget.
   - Pre-click anti-overwrite guard catches late-arriving toasts before clicking re-appraise again.
 - **Safety & AFK Handlers**
-  - **Hold Rod First**: Automatically checks your hotbar and requires holding an equipped rod before starting Auto Fishing.
+  - **Verify rod on start** is off by default. Equip your rod before starting Auto Fishing. Enable this check to pause if the hotbar looks empty. It can miss a highlight and cannot identify the selected item. If you previously edited `require_equipped_rod` manually, use the new checkbox to opt in again.
   - **Live Display & Window Sync**: Auto-tracks scaling (`100%` recommended), resolution (`1920×1080` fullscreen / `1920×1060` or custom windowed), and fullscreen state.
   - **Focus Guard**: Automatically releases held inputs and pauses if Roblox loses active window focus.
   - **AFK Auto-Retry & Safety Pause**: Runs configurable safety cooldown + auto-retry cycles (`25s`, max `3x`) for transient lag/popups before pausing cleanly on persistent failures or window close.

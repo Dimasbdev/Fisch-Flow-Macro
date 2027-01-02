@@ -572,6 +572,12 @@ class MainWindow(QMainWindow):
         self.chk_bar_overlay.stateChanged.connect(self.toggle_bar_overlay)
         cfg_lay.addWidget(self.chk_bar_overlay)
 
+        self.chk_require_rod = QCheckBox("Verify rod on start (hotbar detection)")
+        self.chk_require_rod.setChecked(config.REQUIRE_EQUIPPED_ROD)
+        self.chk_require_rod.setToolTip("Pause if the hotbar looks empty. This check cannot tell which item is selected.")
+        self.chk_require_rod.stateChanged.connect(self.update_config_settings)
+        cfg_lay.addWidget(self.chk_require_rod)
+
         self.chk_focus_guard = QCheckBox("Focus Guard (Auto-pause if Roblox loses focus)")
         self.chk_focus_guard.setChecked(getattr(config, "FOCUS_GUARD_ENABLED", True))
         self.chk_focus_guard.stateChanged.connect(self.update_config_settings)
@@ -1085,7 +1091,8 @@ class MainWindow(QMainWindow):
         config.BOBBER_WAIT_DELAY = self.spin_bobber.value()
         config.RESTART_DELAY = self.spin_restart.value()
         config.AUTO_ZOOM_CAMERA = False
-        config.REQUIRE_EQUIPPED_ROD = True
+        if hasattr(self, "chk_require_rod"):
+            config.REQUIRE_EQUIPPED_ROD = self.chk_require_rod.isChecked()
         if hasattr(self, "spin_max_fails"):
             config.MAX_CONSECUTIVE_FAILS = self.spin_max_fails.value()
         if hasattr(self, "spin_safety_cooldown"):
@@ -1131,6 +1138,7 @@ class MainWindow(QMainWindow):
             self.chk_no_shake,
             self.chk_overlay,
             self.chk_bar_overlay,
+            self.chk_require_rod,
             self.chk_focus_guard,
             self.chk_safety_auto_retry,
             self.chk_ontop,
@@ -1170,6 +1178,7 @@ class MainWindow(QMainWindow):
             self.chk_no_shake.setChecked(config.NO_SHAKE)
             self.chk_overlay.setChecked(config.ENABLE_SCREEN_OVERLAY)
             self.chk_bar_overlay.setChecked(config.ENABLE_BAR_OVERLAY)
+            self.chk_require_rod.setChecked(config.REQUIRE_EQUIPPED_ROD)
             self.chk_focus_guard.setChecked(config.FOCUS_GUARD_ENABLED)
             self.chk_safety_auto_retry.setChecked(config.SAFETY_AUTO_RETRY)
             self.chk_ontop.setChecked(config.ALWAYS_ON_TOP)

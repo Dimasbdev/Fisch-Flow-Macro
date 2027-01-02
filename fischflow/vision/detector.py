@@ -1930,7 +1930,9 @@ class GameVision:
     def detect_hotbar_state(self, frame_rgb=None):
         """
         Inspect the Roblox bottom hotbar to determine if the hotbar is visible and
-        whether any slot (1..9) is currently held/equipped.
+        whether a selection border is visible. A missed border does not prove
+        an empty hand, and a selected slot does not identify its contents.
+        Include the winning border score or dark pixel ratio for diagnostics.
         Returns {"hotbar_visible": bool, "any_equipped": bool, "equipped_slot": int | None}.
         """
         if frame_rgb is None:
@@ -1994,9 +1996,12 @@ class GameVision:
                 best_slot = auto_slot
 
         if best_slot is not None:
-            return {"hotbar_visible": True, "any_equipped": True, "equipped_slot": best_slot}
+            return {
+                "hotbar_visible": True, "any_equipped": True, "equipped_slot": best_slot,
+                "border_score": round(best_score, 3),
+            }
 
-        # Check if dark hotbar boxes exist at bottom center even though nothing is equipped
+        # Dark boxes can indicate a visible hotbar even when we missed the highlight.
         y_bands = [(int(h * 0.945), int(h * 0.980))]
         if h >= 650:
             y_bands.append((max(0, h - 65), max(1, h - 14)))
@@ -2015,6 +2020,9 @@ class GameVision:
                     h_spread = np.maximum(np.maximum(hr, hg), hb) - np.minimum(np.minimum(hr, hg), hb)
                     dark_ratio = float(np.mean((hr < 102) & (hg < 102) & (hb < 102) & (h_spread < 35)))
                     if dark_ratio >= 0.45:
-                        return {"hotbar_visible": True, "any_equipped": False, "equipped_slot": None}
+                        return {
+                            "hotbar_visible": True, "any_equipped": False, "equipped_slot": None,
+                            "dark_ratio": round(dark_ratio, 3),
+                        }
 
         return {"hotbar_visible": False, "any_equipped": False, "equipped_slot": None}
